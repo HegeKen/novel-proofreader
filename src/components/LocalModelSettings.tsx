@@ -37,9 +37,9 @@ export function LocalModelSettings() {
 	const setLocalModelConfig = useAIConfigStore((s) => s.setLocalModelConfig);
 	const { state: localState, checkService, fetchModels, testInference, builtin, refreshBuiltinStatus, downloadBuiltinModel, loadBuiltinModel, unloadBuiltinModel, deleteBuiltinModel, importBuiltinModel, openModelsDir, listenDownloadProgress } = useLocalModelStore();
 	const [selectedModel, setSelectedModel] = useState(localModelConfig.externalModel);
+	const [previousExternalModel, setPreviousExternalModel] = useState(localModelConfig.externalModel);
 	const { copiedId: copiedCmd, copy: copyCmd } = useCopyToClipboard();
 	const showToast = useUIStore((s) => s.showToast);
-	const [listenCleanup, setListenCleanup] = useState<(() => void) | null>(null);
 
 	// 当选中本地外部服务时，自动检测服务并获取模型列表
 	useEffect(() => {
@@ -52,19 +52,29 @@ export function LocalModelSettings() {
 
 	// 内置模型：挂载时拉取状态并监听下载进度
 	useEffect(() => {
+		let active = true;
+		let cleanup: (() => void) | undefined;
 		if (localModelConfig.enabled && localModelConfig.modelSource === "local-builtin") {
 			refreshBuiltinStatus();
-			listenDownloadProgress().then((cleanup) => setListenCleanup(() => cleanup));
+			void listenDownloadProgress().then((fn) => {
+				if (active) {
+					cleanup = fn;
+				} else {
+					fn();
+				}
+			});
 		}
 		return () => {
-			listenCleanup?.();
+			active = false;
+			cleanup?.();
 		};
 	}, [localModelConfig.enabled, localModelConfig.modelSource, refreshBuiltinStatus, listenDownloadProgress]);
 
-	// 同步外部模型选择到配置
-	useEffect(() => {
+	// 外部配置变化时同步草稿选择，避免在 Effect 中级联更新状态
+	if (previousExternalModel !== localModelConfig.externalModel) {
+		setPreviousExternalModel(localModelConfig.externalModel);
 		setSelectedModel(localModelConfig.externalModel);
-	}, [localModelConfig.externalModel]);
+	}
 
 	const handleRefresh = useCallback(async () => {
 		const ok = await checkService(localModelConfig.externalEndpoint, localModelConfig.externalApiKey || undefined);

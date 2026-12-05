@@ -508,7 +508,7 @@ export function parseChapterErrors(
 
 		// 提取行号（支持 string 和 number 类型），验证是否在该批次范围内
 		let lineNumber = fields.lineNumber ?? -1;
-		let isValidLineNumber = lineNumber >= batchStart && lineNumber < batchEnd;
+		const isValidLineNumber = lineNumber >= batchStart && lineNumber < batchEnd;
 
 		if (!isValidLineNumber) {
 			logger.proofread(`[章节模式] 行号 ${lineNumber} 不在批次范围 ${batchStart}-${batchEnd}，尝试文本匹配定位`);
@@ -520,7 +520,6 @@ export function parseChapterErrors(
 
 			if (foundInBatch >= 0) {
 				lineNumber = foundInBatch;
-				isValidLineNumber = true;
 				logger.proofread(`[章节模式] 在批次内找到匹配段落: ${lineNumber}`);
 			} else {
 				// 在整个章节范围内搜索
@@ -529,7 +528,6 @@ export function parseChapterErrors(
 				);
 				if (foundInChapter >= 0) {
 					lineNumber = foundInChapter;
-					isValidLineNumber = true;
 					logger.proofread(`[章节模式] 在章节范围内找到匹配段落: ${lineNumber}`);
 				} else {
 					logger.proofread(`[章节模式-过滤] 无法定位错误: matchText="${matchText.slice(0, 30)}${matchText.length > 30 ? '...' : ''}", lineNumber=${lineNumber}`);

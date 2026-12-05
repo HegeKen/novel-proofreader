@@ -696,8 +696,6 @@ export function useAICheck() {
 			localModelConfig,
 			promptConfig,
 			proofreadConfig,
-			setResults,
-			updateParagraphResult,
 			getIgnoredWords,
 			getCharacters,
 		],

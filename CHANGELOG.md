@@ -1,5 +1,23 @@
 # Proof Reader Changelog
 
+## v0.21.1 (2026-12-05)
+
+### 🐛 Bug 修复
+
+- 修复首页「文本对比」左侧粘贴外部文本后被默认当前小说覆盖的问题；默认小说仅在每次打开弹窗时初始化，粘贴或清空后不再重复回填
+- 修复本地模型下载进度监听在组件卸载后可能残留的问题，并补齐 Hooks 依赖，避免过期闭包与无效订阅
+
+### 🛠️ 工程与工具链
+
+- 升级 Tauri 前端与 Rust 依赖并统一版本：`tauri` / `@tauri-apps/api` 2.13.0、文件插件 2.8.0、对话框插件 2.9.0、通知插件 2.8.1，修复桌面构建的版本不匹配检查
+- Rust 工具链切换到 stable（当前 1.100.1），满足新版 Tauri crate 的最低工具链要求；`local-llm` 完整桌面构建通过
+- 升级 TypeScript 7.0.2、Vite 8.4.1、Vitest 5.1.2、ESLint 10.16.0、typescript-eslint 8.74.0、lucide-react 1.87.0、chinese-conv 4.1.0 等依赖
+- TypeScript 7 与 TS 6 API 并存：构建使用 TS 7，typescript-eslint 继续使用兼容 API，消除 peer 依赖冲突
+- 适配新版 ESLint 推荐规则：保留异常 `cause`，清理无效赋值与正则转义；全部 Hooks 依赖警告已修复，Lint 达到 0 错误、0 警告
+- Docker 发布工作流新增 Docker Hub 仓库短描述与 Overview 同步；使用独立 Hub README 避开 25,000 字符限制，描述同步失败不阻断镜像发布
+- 前端测试：339 个通过；TypeScript / Vite 构建、ESLint、`local-llm` Tauri 发布构建均通过
+- 版本号提升至 `0.21.1`
+
 ## v0.21.0 (2026-11-09)
 
 ### ✨ 功能更新

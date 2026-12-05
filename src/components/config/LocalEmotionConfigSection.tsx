@@ -1,7 +1,7 @@
 // ============================================================
 // 本地情感分析配置：RoBERTa 多标签模型（离线，无需 API Key）
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useCharacterStore } from "../../stores/characterStore";
 import { useConfigStore } from "../../stores/configStore";
 import { useNovelStore } from "../../stores/novelStore";
@@ -66,7 +66,8 @@ export function LocalEmotionConfigSection() {
 	const showToast = useUIStore((s) => s.showToast);
 	const currentNovelId = useNovelStore((s) => s.currentNovelId);
 	const getCharacters = useCharacterStore((s) => s.getCharacters);
-	const replacements = useWordReplacementStore((s) => s.replacements);
+	// 订阅替换规则，规则变化时重新计算展示文本
+	useWordReplacementStore((s) => s.replacements);
 	const { copiedId, copy } = useCopyToClipboard();
 	const enabled = ttsConfig.localEmotionEnabled === true;
 	const inTauri = isTauriRuntime();
@@ -87,8 +88,16 @@ export function LocalEmotionConfigSection() {
 	}, []);
 
 	useEffect(() => {
-		void refresh();
-	}, [refresh]);
+		let active = true;
+		if (isTauriRuntime()) {
+			void getLocalEmotionStatus().then((latest) => {
+				if (active) setStatus(latest);
+			});
+		}
+		return () => {
+			active = false;
+		};
+	}, []);
 
 	useEffect(() => {
 		let unlistenDownload: (() => void) | undefined;
@@ -203,10 +212,7 @@ export function LocalEmotionConfigSection() {
 		: 0;
 	const topScores = testResult?.labels.slice(0, 6) ?? [];
 	const annotatedText = testAnnotated?.segments.map((segment) => segment.text).join("") ?? "";
-	const replacedText = useMemo(
-		() => (annotatedText ? applyWordReplacements(annotatedText) : ""),
-		[annotatedText, replacements],
-	);
+	const replacedText = annotatedText ? applyWordReplacements(annotatedText) : "";
 
 	return (
 		<div className="local-emotion-section">
