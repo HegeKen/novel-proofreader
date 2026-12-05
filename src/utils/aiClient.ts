@@ -818,7 +818,7 @@ async function callBuiltinChat(
 		return output;
 	} catch (err: unknown) {
 		const msg = err instanceof Error ? err.message : String(err);
-		throw new Error(`内置模型推理失败: ${msg}`);
+		throw new Error(`内置模型推理失败: ${msg}`, { cause: err });
 	}
 }
 

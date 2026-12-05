@@ -34,11 +34,13 @@ jobs:
             dockerfile: Dockerfile
             image: novel-proofreader
             ghcr_suffix: ''
+            hub_desc: 小说校对工具桌面版：noVNC 网页访问，内置 llama.cpp 本地推理
           # Web 版：axum 服务端，浏览器直接访问
           - id: web
             dockerfile: Dockerfile.web
             image: novel-proofreader-web
             ghcr_suffix: -web
+            hub_desc: 小说校对工具 Web 版：浏览器直接访问，内置 llama.cpp 本地推理
 
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -75,6 +77,8 @@ jobs:
             if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
               TAGS="${TAGS}"$'\n'"${HUB_IMAGE}:latest"
             fi
+            # 供同步 Docker Hub 仓库描述的步骤使用（不含 docker.io 前缀）
+            printf 'hub_repo=%s\n' "${HUB_USER_LOWER}/${{ matrix.variant.image }}" >> "$GITHUB_OUTPUT"
           fi
 
           # tar 文件名包含镜像名（区分 desktop / web 变体）与版本号
@@ -116,6 +120,20 @@ jobs:
           # 两个变体的构建缓存用 scope 隔离，避免互相覆盖
           cache-from: type=gha,scope=${{ matrix.variant.id }}
           cache-to: type=gha,mode=max,scope=${{ matrix.variant.id }}
+
+      # 同步 Docker Hub 仓库的短描述与 Overview（README.md 有 26k+ 字符，超出
+      # Hub 的 25,000 字符上限，故单独维护 docker/DOCKER_HUB_README.md）。
+      # 该步骤只是装饰性操作，失败不应阻断发布，故 continue-on-error。
+      - name: Sync Docker Hub description
+        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
+        continue-on-error: true
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+          repository: ${{ steps.prep.outputs.hub_repo }}
+          short-description: ${{ matrix.variant.hub_desc }}
+          readme-filepath: ./docker/DOCKER_HUB_README.md
 
       # 拉回刚推送的镜像并换成本地短名再导出，
       # 使 docker load 后直接得到 novel-proofreader(-web):<version>

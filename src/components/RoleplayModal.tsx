@@ -655,7 +655,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 		}
 		setEditingMsgId(null);
 		setEditText("");
-	}, [activeSession, editingMsgId, editText, novelId, editMessageBranch, requestReply]);
+	}, [activeSession, editingMsgId, editText, novelId, editMessageBranch, regenerateBranch, requestReply]);
 
 	/** 切换用户消息的激活分支 */
 	const handleSwitchBranch = useCallback((msg: RoleplayMessage, branchIndex: number) => {

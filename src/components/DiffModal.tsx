@@ -45,18 +45,25 @@ export function DiffModal({ open, onClose }: Props) {
 	const diffLeftRef = useRef<HTMLDivElement>(null);
 	const diffRightRef = useRef<HTMLDivElement>(null);
 	const isSyncingScroll = useRef(false);
+	const hasInitializedDefaultRef = useRef(false);
 
-	// 初始化默认选中当前小说（弹窗首次打开时同步设置初始选择，是合法的初始化场景）
+	// 默认小说仅在每次打开弹窗时初始化，避免清空选择后覆盖手动粘贴的内容
 	useEffect(() => {
+		if (!open) {
+			hasInitializedDefaultRef.current = false;
+			return;
+		}
+		if (hasInitializedDefaultRef.current || !currentNovelId || novels.length === 0) return;
+		hasInitializedDefaultRef.current = true;
+		if (novel1Id) return;
+
 		/* eslint-disable react-hooks/set-state-in-effect */
-		if (open && currentNovelId && !novel1Id && novels.length > 0) {
-			setNovel1Id(currentNovelId);
-			setSource1("novel");
-			const n = novels.find((nv) => nv.id === currentNovelId);
-			if (n) {
-				setText1(n.fullText || "");
-				setName1(n.name);
-			}
+		setNovel1Id(currentNovelId);
+		setSource1("novel");
+		const n = novels.find((nv) => nv.id === currentNovelId);
+		if (n) {
+			setText1(n.fullText || "");
+			setName1(n.name);
 		}
 		/* eslint-enable react-hooks/set-state-in-effect */
 	}, [open, currentNovelId, novels, novel1Id]);

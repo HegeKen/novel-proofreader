@@ -5,3 +5,8 @@ packages:
 # 修复 GHSA-* minimatch <11.0.1 的 glob 放大 DoS（仅开发依赖链）
 overrides:
   minimatch@<11.0.1: 11.0.1
+
+# typescript-eslint 8.74 使用 TS 6 API，其可选 native peer 仅面向 TS 7.1+
+peerDependencyRules:
+  allowedVersions:
+    "@typescript/native": "7.0.2"

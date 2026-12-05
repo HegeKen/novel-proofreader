@@ -78,7 +78,7 @@ export function useTTS() {
 			return false;
 		}
 		return true;
-	}, [localEmotionEnabled, getEffectiveAiApiKey, ttsCredentialHint]);
+	}, [localEmotionEnabled, getEffectiveAiApiKey]);
 
 	const [ttsPlaying, setTtsPlaying] = useState(false);
 	const [ttsHighlightedPara, setTtsHighlightedPara] = useState(-1);
@@ -700,7 +700,7 @@ export function useTTS() {
 			setBatchTTSPreparing(false);
 			scriptTTSRef.current = null;
 		}
-	}, [chapter, ttsConfig, hasTtsCredentials, ttsCredentialHint, localEmotionEnabled, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeBatchParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, applyDialectLabel]);
+	}, [chapter, ttsConfig, hasTtsCredentials, hasEmotionAnalyzer, ttsCredentialHint, localEmotionEnabled, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeBatchParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, applyDialectLabel]);
 
 	const handleEnhancedChapterTTS = useCallback(async (startFromParagraph?: number) => {
 		if (!hasTtsCredentials || !hasEmotionAnalyzer || !chapter) {
@@ -825,7 +825,7 @@ export function useTTS() {
 			setEnhancedTTSPreparing(false);
 			scriptTTSRef.current = null;
 		}
-	}, [chapter, ttsConfig, hasTtsCredentials, ttsCredentialHint, localEmotionEnabled, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, applyDialectLabel]);
+	}, [chapter, ttsConfig, hasTtsCredentials, hasEmotionAnalyzer, ttsCredentialHint, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, applyDialectLabel]);
 
 	// 更新通知栏标题（章节变化时）
 	useEffect(() => {

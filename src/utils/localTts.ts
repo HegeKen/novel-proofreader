@@ -141,7 +141,7 @@ export async function ensureLocalTtsServer(config: TTSConfig): Promise<LocalTtsS
 			serverPromise = null;
 			serverKey = "";
 		}
-		throw new Error(errorMessage(err));
+		throw new Error(errorMessage(err), { cause: err });
 	}
 }
 
@@ -246,7 +246,7 @@ export async function ensureVoiceDesignServer(config: TTSConfig): Promise<VoiceD
 			vdServerPromise = null;
 			vdServerKey = "";
 		}
-		throw new Error(errorMessage(err));
+		throw new Error(errorMessage(err), { cause: err });
 	}
 }
 
@@ -359,14 +359,14 @@ function stripAngleTags(text: string): string {
 /** 把常见的括号情绪提示转换为情感标签（仅在外部服务开启情感标签时使用） */
 function convertEmotionCuesToTags(text: string): string {
 	const rules: Array<[RegExp, string]> = [
-		[/[\[（(](?:大笑|笑)[\]）)]/g, "<laugh>"],
-		[/[\[（(](?:轻笑|偷笑|嗤笑)[\]）)]/g, "<chuckle>"],
-		[/[\[（(](?:叹气|叹息)[\]）)]/g, "<sigh>"],
-		[/[\[（(]咳嗽[\]）)]/g, "<cough>"],
-		[/[\[（(](?:抽泣|吸鼻子)[\]）)]/g, "<sniffle>"],
-		[/[\[（(]呻吟[\]）)]/g, "<groan>"],
-		[/[\[（(]哈欠[\]）)]/g, "<yawn>"],
-		[/[\[（(](?:倒吸一口气|惊呼)[\]）)]/g, "<gasp>"],
+		[/[[（(](?:大笑|笑)[\]）)]/g, "<laugh>"],
+		[/[[（(](?:轻笑|偷笑|嗤笑)[\]）)]/g, "<chuckle>"],
+		[/[[（(](?:叹气|叹息)[\]）)]/g, "<sigh>"],
+		[/[[（(]咳嗽[\]）)]/g, "<cough>"],
+		[/[[（(](?:抽泣|吸鼻子)[\]）)]/g, "<sniffle>"],
+		[/[[（(]呻吟[\]）)]/g, "<groan>"],
+		[/[[（(]哈欠[\]）)]/g, "<yawn>"],
+		[/[[（(](?:倒吸一口气|惊呼)[\]）)]/g, "<gasp>"],
 	];
 	let result = text;
 	for (const [pattern, tag] of rules) {
