@@ -117,18 +117,18 @@ export function TTSConfigSection() {
 						href="https://platform.xiaomimimo.com/docs/zh-CN/usage-guide/speech-synthesis-v2.5"
 						target="_blank"
 						rel="noopener noreferrer"
-						style={{ fontSize: "12px", color: "var(--accent)" }}
+						className="accent-link"
 					>
 						获取 MiMo API Key →
 					</a>
 				</>
 			)}
 
-			<div className="local-tts-hint" style={{ marginTop: 4 }}>
+			<div className="local-tts-hint local-tts-hint--tight">
 				段落情绪与朗读标签的生成方式（AI 大模型 / 本地离线模型）在「情感分析」标签中配置。
 			</div>
 
-			<div className="form-field" style={{ marginTop: isLocal ? 12 : 0 }}>
+			<div className={`form-field tts-speed-field${isLocal ? " tts-speed-field--spaced" : ""}`}>
 				<label>
 					语速 ({ttsConfig.speed}){" "}
 					<span className="label-hint">

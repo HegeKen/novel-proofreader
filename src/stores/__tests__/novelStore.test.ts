@@ -112,3 +112,22 @@ describe('replaceTextInParagraph', () => {
 		expect(result.result).toBe('hello world')
 	})
 })
+
+describe('replaceParagraphTextBatch', () => {
+	it('同一段落出现重复字词时按 startIndex 定位，不会改错位置', async () => {
+		const { useNovelStore } = await import('../novelStore')
+		useNovelStore.setState({
+			chapters: [{ id: 1, title: '第一章', startIndex: 0, endIndex: 8, content: '她说道。他说道。' }],
+			currentNovelId: null,
+			novels: [],
+		})
+
+		const count = useNovelStore.getState().replaceParagraphTextBatch(1, 0, [
+			// 第二处「说道」位于索引 5-7
+			{ oldText: '说道', newText: '喊道', startIndex: 5, endIndex: 7 },
+		])
+
+		expect(count).toBe(1)
+		expect(useNovelStore.getState().chapters[0].content).toBe('她说道。他喊道。')
+	})
+})

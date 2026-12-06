@@ -17,6 +17,41 @@ let initPromise: Promise<void> | null = null;
 // 通过 http://<局域网IP> 访问时为 undefined，此时降级为明文存储
 const subtleAvailable = typeof crypto !== 'undefined' && typeof crypto.subtle !== 'undefined';
 
+/** 当前环境是否启用了 AES-GCM 加密（false 表示已降级为明文存储） */
+export function isSecureStorageEncrypted(): boolean {
+	return subtleAvailable;
+}
+
+// v0.10.x 及以前的 XOR 密钥，仅用于一次性迁移旧数据
+const LEGACY_XOR_KEY = 'novel-proofreader-secure-key';
+
+/** 旧版 XOR 解密，仅用于迁移历史数据 */
+function legacyXorDecrypt(data: string): string {
+	let result = '';
+	for (let i = 0; i < data.length; i++) {
+		result += String.fromCharCode(data.charCodeAt(i) ^ LEGACY_XOR_KEY.charCodeAt(i % LEGACY_XOR_KEY.length));
+	}
+	return result;
+}
+
+/** 迁移安全阀：只接受可打印 ASCII（API Key 均为 ASCII），避免把乱码当成配置项 */
+function isPrintableAscii(value: string): boolean {
+	if (value.length === 0) return false;
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code > 0x7e) return false;
+	}
+	return true;
+}
+
+/** 原始值是否含控制字符（旧版 XOR 密文的特征；AES-GCM 的 base64 与明文都不含） */
+function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i++) {
+		if (value.charCodeAt(i) < 0x20) return true;
+	}
+	return false;
+}
+
 // IndexedDB 用于存储加密密钥（比 localStorage 更安全）
 function openDB(): Promise<IDBDatabase> {
 	return new Promise((resolve, reject) => {
@@ -92,11 +127,44 @@ async function decrypt(cipherBase64: string): Promise<string> {
 	return new TextDecoder().decode(plaintext);
 }
 
+/**
+ * 读取并解密一条记录。
+ * 解密顺序：AES-GCM → 旧版 XOR（仅当原始值含控制字符，即确实是旧密文）。
+ * 都失败时返回 null 且**不删除原值**，避免历史数据被静默丢弃（用户重新填写后会自动覆盖）。
+ */
+async function readAndDecrypt(
+	encrypted: string,
+): Promise<{ value: string; needsRewrite: boolean } | null> {
+	const key = await ensureKey();
+	// 非安全上下文：数据本身就是明文
+	if (!key) return { value: encrypted, needsRewrite: false };
+	try {
+		return { value: await decrypt(encrypted), needsRewrite: false };
+	} catch {
+		// 旧版 XOR 密文通常含控制字符；AES 的 base64 容器与明文都不含，可安全区分
+		if (hasControlChars(encrypted)) {
+			const legacy = legacyXorDecrypt(encrypted);
+			if (isPrintableAscii(legacy)) {
+				logger.warn('[SecureStorage] 检测到旧版加密数据，已自动迁移为 AES-GCM');
+				return { value: legacy, needsRewrite: true };
+			}
+		}
+		logger.warn('[SecureStorage] 存在无法解密的历史数据，已保留原值；重新填写该配置后会自动覆盖');
+		return null;
+	}
+}
+
+/** 把明文重新加密后写回（用于旧数据迁移） */
+async function rewriteEncrypted(key: string, plaintext: string): Promise<void> {
+	const encrypted = await encrypt(plaintext);
+	localStorage.setItem(`${STORAGE_PREFIX}${key}`, encrypted);
+}
+
 // ============================================================
 // 同步 API（基于内存缓存，写入时异步持久化）
 // ============================================================
 
-/** 从 localStorage 迁移旧 XOR 数据到加密存储 */
+/** 从 localStorage 迁移旧版（XOR/明文）数据到加密存储 */
 async function migrateOldData(): Promise<void> {
 	try {
 		for (let i = 0; i < localStorage.length; i++) {
@@ -105,12 +173,11 @@ async function migrateOldData(): Promise<void> {
 				const realKey = rawKey.slice(STORAGE_PREFIX.length);
 				const oldData = localStorage.getItem(rawKey);
 				if (oldData && !memoryCache.has(realKey)) {
-					try {
-						const decrypted = await decrypt(oldData);
-						memoryCache.set(realKey, decrypted);
-					} catch {
-						// 旧 XOR 数据无法用 AES-GCM 解密，删除
-						localStorage.removeItem(rawKey);
+					const result = await readAndDecrypt(oldData);
+					if (!result) continue;
+					memoryCache.set(realKey, result.value);
+					if (result.needsRewrite) {
+						await rewriteEncrypted(realKey, result.value);
 					}
 				}
 			}
@@ -148,11 +215,11 @@ export async function preloadSecureStorage(): Promise<void> {
 			if (!memoryCache.has(key)) {
 				const encrypted = localStorage.getItem(`${STORAGE_PREFIX}${key}`);
 				if (encrypted) {
-					try {
-						const decrypted = await decrypt(encrypted);
-						memoryCache.set(key, decrypted);
-					} catch {
-						localStorage.removeItem(`${STORAGE_PREFIX}${key}`);
+					const result = await readAndDecrypt(encrypted);
+					if (!result) continue;
+					memoryCache.set(key, result.value);
+					if (result.needsRewrite) {
+						await rewriteEncrypted(key, result.value);
 					}
 				}
 			}
@@ -199,11 +266,15 @@ export function secureStorageGet(key: string): string | null {
 		// 异步解密并缓存（首次读取可能稍慢）
 		ensureInit();
 		initPromise!.then(async () => {
-			try {
-				const decrypted = await decrypt(encrypted);
-				memoryCache.set(key, decrypted);
-			} catch {
-				localStorage.removeItem(`${STORAGE_PREFIX}${key}`);
+			const result = await readAndDecrypt(encrypted);
+			if (!result) return;
+			memoryCache.set(key, result.value);
+			if (result.needsRewrite) {
+				try {
+					await rewriteEncrypted(key, result.value);
+				} catch (e) {
+					logger.errorGeneric('secureStorage - Rewrite failed:', e);
+				}
 			}
 		});
 		return null;

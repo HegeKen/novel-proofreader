@@ -2,6 +2,7 @@
 // Web 模式下的 Tauri invoke 适配：POST /api/rpc
 // 仅在 Web 构建时通过 Vite alias 替换 @tauri-apps/api/core
 // ============================================================
+import { authHeaders } from "./auth";
 
 /** RPC 请求体 */
 interface RpcRequest {
@@ -14,7 +15,7 @@ export async function invoke<T>(command: string, args?: Record<string, unknown>)
 	const payload: RpcRequest = { command, args: args ?? {} };
 	const response = await fetch("/api/rpc", {
 		method: "POST",
-		headers: { "content-type": "application/json" },
+		headers: { "content-type": "application/json", ...authHeaders() },
 		body: JSON.stringify(payload),
 	});
 	const text = await response.text();

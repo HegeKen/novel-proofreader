@@ -3,6 +3,8 @@
 // 仅在 Web 构建时通过 Vite alias 替换 @tauri-apps/api/event
 // ============================================================
 
+import { withAuthQuery } from "./auth";
+
 type EventHandler = (event: { event: string; payload: unknown }) => void;
 
 interface Envelope {
@@ -15,7 +17,7 @@ let source: EventSource | null = null;
 
 function ensureSource(): void {
 	if (source) return;
-	source = new EventSource("/api/events");
+	source = new EventSource(withAuthQuery("/api/events"));
 	source.onmessage = (message) => {
 		try {
 			const envelope = JSON.parse(message.data) as Envelope;

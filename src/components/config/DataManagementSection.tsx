@@ -175,7 +175,7 @@ export function DataManagementSection() {
 
 			{/* macOS 完全磁盘访问权限 */}
 			{isMacOS && (
-				<div className="data-action-card" style={{ marginBottom: 16 }}>
+				<div className="data-action-card data-action-card--spaced">
 					<div className="action-header">
 						<div className="action-icon"><Icons.laptop size={20} /></div>
 						<div className="action-title">

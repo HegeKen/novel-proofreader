@@ -18,9 +18,9 @@ services:
         LLAMA_CPP_MIRROR: ${LLAMA_CPP_MIRROR:-https://github.com/ggml-org/llama.cpp/releases/download}
         CRISPASR_MIRROR: ${CRISPASR_MIRROR:-https://github.com/CrispStrobe/CrispASR/releases/download}
     # NAS 离线部署：下载 CI 导出的 tar 包后执行
-    #   docker load -i novel-proofreader-web-0.21.1.tar
+    #   docker load -i novel-proofreader-web-0.22.0.tar
     #   docker compose -f docker-compose.web-example.yml up -d --no-build
-    image: novel-proofreader-web:0.21.1
+    image: novel-proofreader-web:0.22.0
     container_name: novel-proofreader-web
     user: "0:0"
     ports:
@@ -28,6 +28,8 @@ services:
     environment:
       TZ: Asia/Shanghai
       PROOFREADER_LLM_GPU_LAYERS: "0"
+      # 访问令牌：设置后需通过 ?token=<令牌> 访问（建议对外暴露时必填）
+      PROOFREADER_AUTH_TOKEN: ${PROOFREADER_AUTH_TOKEN:-}
       PROOFREADER_NOVELS_DIRS: /novels
     volumes:
       # 应用数据目录（模型、运行时、日志），建议放在 SSD / 快照盘上

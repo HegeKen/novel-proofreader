@@ -22,6 +22,18 @@ export interface DiffLine {
 /** diffChars 的最大文本长度，超过此值不做逐字符 diff，直接返回整段 added/removed */
 const MAX_DIFF_CHARS = 2000;
 
+/** 行级 LCS 的 DP 单元格上限（约 2000×2000 行），超过则降级为块级对比，避免 O(n*m) 卡死 */
+const MAX_DIFF_CELLS = 4_000_000;
+
+/** 精细配对时允许的行位置距离上限，避免远处的行被错误配对 */
+const MAX_PAIR_DISTANCE = 20;
+
+/** 精细配对的最大配对数，防止差异行很多时退化为 O(n²) */
+const MAX_PAIR_COUNT = 200;
+
+/** 相似度计算的总次数预算，控制极端差异文本的耗时上限 */
+const MAX_SIMILARITY_CALLS = 1200;
+
 /**
  * 逐字符 LCS diff 算法
  * 将两段文本按字符级别对比，返回 diff 片段数组
@@ -110,6 +122,12 @@ export function diffLines(text1: string, text2: string): DiffLine[] {
 	// 行级 LCS
 	const len1 = lines1.length;
 	const len2 = lines2.length;
+
+	// 行数过多时不做 O(n*m) 的 DP（整本小说对比会占满内存并卡死），改走块级对比
+	if ((len1 + 1) * (len2 + 1) > MAX_DIFF_CELLS) {
+		return diffLinesByBlock(lines1, lines2);
+	}
+
 	const dp: number[][] = Array(len1 + 1)
 		.fill(null)
 		.map(() => Array(len2 + 1).fill(0));
@@ -238,6 +256,73 @@ export function diffLines(text1: string, text2: string): DiffLine[] {
 	return result;
 }
 
+/**
+ * 行数过多时的降级对比：先剥离公共前后缀，中间部分整体视为删除 + 新增。
+ * 保证整本小说级别的文本对比不会卡死页面，代价是中间差异不做逐行对齐。
+ */
+function diffLinesByBlock(lines1: string[], lines2: string[]): DiffLine[] {
+	let prefix = 0;
+	while (
+		prefix < lines1.length &&
+		prefix < lines2.length &&
+		lines1[prefix] === lines2[prefix]
+	) {
+		prefix++;
+	}
+
+	let suffix = 0;
+	while (
+		suffix < lines1.length - prefix &&
+		suffix < lines2.length - prefix &&
+		lines1[lines1.length - 1 - suffix] === lines2[lines2.length - 1 - suffix]
+	) {
+		suffix++;
+	}
+
+	const result: DiffLine[] = [];
+	for (let k = 0; k < prefix; k++) {
+		result.push({
+			lineNumberOld: k + 1,
+			lineNumberNew: k + 1,
+			parts: [{ type: "equal", text: lines1[k] }],
+			type: "equal",
+		});
+	}
+
+	const oldMiddleEnd = lines1.length - suffix;
+	for (let k = prefix; k < oldMiddleEnd; k++) {
+		result.push({
+			lineNumberOld: k + 1,
+			lineNumberNew: null,
+			parts: [{ type: "removed", text: lines1[k] }],
+			type: "removed",
+		});
+	}
+
+	const newMiddleEnd = lines2.length - suffix;
+	for (let k = prefix; k < newMiddleEnd; k++) {
+		result.push({
+			lineNumberOld: null,
+			lineNumberNew: k + 1,
+			parts: [{ type: "added", text: lines2[k] }],
+			type: "added",
+		});
+	}
+
+	for (let k = 0; k < suffix; k++) {
+		const oldIndex = lines1.length - suffix + k;
+		const newIndex = lines2.length - suffix + k;
+		result.push({
+			lineNumberOld: oldIndex + 1,
+			lineNumberNew: newIndex + 1,
+			parts: [{ type: "equal", text: lines1[oldIndex] }],
+			type: "equal",
+		});
+	}
+
+	return result;
+}
+
 /** 精细对比相似度阈值，低于此值不配对 */
 const FINE_SIMILARITY_THRESHOLD = 0.2;
 
@@ -296,9 +381,14 @@ export function diffLinesFine(text1: string, text2: string): DiffLine[] {
 	}
 
 	// 计算所有配对的相似度，按相似度降序排列
+	// 只考虑位置相近的行，并限制相似度计算总次数，避免差异行很多时退化为 O(n²)
 	const pairs: { rPos: number; aPos: number; sim: number }[] = [];
+	let similarityBudget = MAX_SIMILARITY_CALLS;
 	for (const rPos of removedIndices) {
+		if (similarityBudget <= 0) break;
 		for (const aPos of addedIndices) {
+			if (Math.abs(rPos - aPos) > MAX_PAIR_DISTANCE) continue;
+			similarityBudget--;
 			const sim = similarity(
 				baseDiff[rPos].parts[0].text,
 				baseDiff[aPos].parts[0].text,
@@ -306,6 +396,7 @@ export function diffLinesFine(text1: string, text2: string): DiffLine[] {
 			if (sim >= FINE_SIMILARITY_THRESHOLD) {
 				pairs.push({ rPos, aPos, sim });
 			}
+			if (similarityBudget <= 0) break;
 		}
 	}
 	pairs.sort((a, b) => b.sim - a.sim);
@@ -318,6 +409,8 @@ export function diffLinesFine(text1: string, text2: string): DiffLine[] {
 
 	for (const { rPos, aPos } of pairs) {
 		if (usedRemoved.has(rPos) || usedAdded.has(aPos)) continue;
+		// 配对数量达到上限后停止，剩余行按删除/新增展示
+		if (usedRemoved.size >= MAX_PAIR_COUNT) break;
 		usedRemoved.add(rPos);
 		usedAdded.add(aPos);
 

@@ -78,8 +78,7 @@ function EventEditFormContent({
 				<label>时间顺序</label>
 				<input
 					type="number"
-					className="config-input"
-					style={{ width: 100 }}
+					className="config-input input-narrow"
 					value={formData.timeOrder}
 					onChange={(e) =>
 						setFormData({ ...formData, timeOrder: Math.max(1, parseInt(e.target.value) || 1) })
@@ -91,8 +90,7 @@ function EventEditFormContent({
 				<label>章节顺序</label>
 				<input
 					type="number"
-					className="config-input"
-					style={{ width: 100 }}
+					className="config-input input-narrow"
 					value={formData.chapterOrder}
 					onChange={(e) =>
 						setFormData({ ...formData, chapterOrder: Math.max(1, parseInt(e.target.value) || 1) })

@@ -22,6 +22,7 @@ export function AutoResizeTextarea({
 	minHeight,
 	onReady,
 	style,
+	className,
 	...rest
 }: AutoResizeTextareaProps) {
 	const { setRef, resize } = useAutoResizeTextarea(value, { maxHeight, minHeight });
@@ -44,7 +45,8 @@ export function AutoResizeTextarea({
 			{...rest}
 			ref={handleRef}
 			value={value}
-			style={{ resize: "none", ...style }}
+			className={className ? `auto-resize-textarea ${className}` : "auto-resize-textarea"}
+			style={style}
 		/>
 	);
 }

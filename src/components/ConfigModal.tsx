@@ -20,15 +20,18 @@ import { getLogHistory, clearLogHistory, type LogEntry } from "../utils/logger";
 import { detectProvider, DUAL_FORMAT_PROVIDERS, ANTHROPIC_BASE_URLS } from "../utils/aiClient";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 
+// 服务商品牌色（数据，不随主题变化）；未识别服务商时使用中性品牌绿
+const DEFAULT_PROVIDER_COLOR = "var(--brand-default)";
+
 const PROVIDERS: { value: AIProvider; label: string; logo: string; color: string }[] = [
-	{ value: "openai", label: "OpenAI", logo: "https://avatars.githubusercontent.com/u/14957082?s=200&v=4", color: "#0ea561" },
-	{ value: "deepseek", label: "DeepSeek", logo: "https://sf-maas-uat-prod.oss-cn-shanghai.aliyuncs.com/Model_LOGO/DeepSeek.svg", color: "#0ea561" },
-	{ value: "siliconflow", label: "SiliconFlow", logo: "https://siliconflow.cn/logo-new.svg", color: "#0ea561" },
-	{ value: "mimo", label: "Xiaomi MiMo", logo: "https://aistudio.xiaomimimo.com/favicon.0619b0d2.png", color: "#0ea561" },
-	{ value: "qwen", label: "通义千问", logo: "https://img.alicdn.com/imgextra/i3/O1CN01JLF4IJ1yAv1ZE7bfQ_!!6000000006539-2-tps-180-48.png", color: "#615ced" },
-	{ value: "glm", label: "智谱GLM", logo: "https://cdn.bigmodel.cn/static/logo/dark.svg", color: "#3b5998" },
-	{ value: "openrouter", label: "OpenRouter", logo: "https://mintcdn.com/openrouter-d02e98a0/ksNSeB_K7gD-BUDh/assets/logo-v2-dark.svg?fit=max&auto=format&n=ksNSeB_K7gD-BUDh&q=85&s=8ba2f49b11cd9839c37dd03c62537ebd", color: "#615ced" },
-	{ value: "custom", label: "自定义", logo: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="%236b7280" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"%3E%3Cpath d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"%3E%3C/path%3E%3Ccircle cx="12" cy="12" r="3"%3E%3C/circle%3E%3C/svg%3E', color: "#0ea561" },
+	{ value: "openai", label: "OpenAI", logo: "https://avatars.githubusercontent.com/u/14957082?s=200&v=4", color: DEFAULT_PROVIDER_COLOR },
+	{ value: "deepseek", label: "DeepSeek", logo: "https://sf-maas-uat-prod.oss-cn-shanghai.aliyuncs.com/Model_LOGO/DeepSeek.svg", color: DEFAULT_PROVIDER_COLOR },
+	{ value: "siliconflow", label: "SiliconFlow", logo: "https://siliconflow.cn/logo-new.svg", color: DEFAULT_PROVIDER_COLOR },
+	{ value: "mimo", label: "Xiaomi MiMo", logo: "https://aistudio.xiaomimimo.com/favicon.0619b0d2.png", color: DEFAULT_PROVIDER_COLOR },
+	{ value: "qwen", label: "通义千问", logo: "https://img.alicdn.com/imgextra/i3/O1CN01JLF4IJ1yAv1ZE7bfQ_!!6000000006539-2-tps-180-48.png", color: "var(--brand-qwen)" },
+	{ value: "glm", label: "智谱GLM", logo: "https://cdn.bigmodel.cn/static/logo/dark.svg", color: "var(--brand-glm)" },
+	{ value: "openrouter", label: "OpenRouter", logo: "https://mintcdn.com/openrouter-d02e98a0/ksNSeB_K7gD-BUDh/assets/logo-v2-dark.svg?fit=max&auto=format&n=ksNSeB_K7gD-BUDh&q=85&s=8ba2f49b11cd9839c37dd03c62537ebd", color: "var(--brand-qwen)" },
+	{ value: "custom", label: "自定义", logo: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="%236b7280" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"%3E%3Cpath d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"%3E%3C/path%3E%3Ccircle cx="12" cy="12" r="3"%3E%3C/circle%3E%3C/svg%3E', color: "var(--brand-default)" },
 ];
 
 const PRESETS: Record<AIProvider, { baseUrl: string; model: string }> = {
@@ -154,7 +157,7 @@ function ConfigModalContent({
 						<>
 							<div className="config-section">
 								<div className="section-label"><Icons.server size={14} />推理模型来源</div>
-								<div className="provider-grid" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+								<div className="provider-grid provider-grid--three">
 									{([
 										["cloud", "云端 API", "DeepSeek / OpenAI 等"],
 										["local-external", "本地服务", "Ollama / LM Studio"],
@@ -163,9 +166,9 @@ function ConfigModalContent({
 										<button key={value}
 											className={`provider-card ${modelSource === value ? "active" : ""}`}
 											onClick={() => handleSourceChange(value)}
-											style={{ "--provider-color": modelSource === value ? "var(--accent)" : "#0ea561" } as React.CSSProperties}>
+											style={{ "--provider-color": modelSource === value ? "var(--accent)" : DEFAULT_PROVIDER_COLOR } as React.CSSProperties}>
 											<span className="provider-name">{label}</span>
-											<span style={{ fontSize: "11px", color: "var(--text-muted)" }}>{hint}</span>
+											<span className="provider-hint">{hint}</span>
 										</button>
 									))}
 								</div>
@@ -322,7 +325,7 @@ function ConfigModalContent({
 							</div>
 							<div className="config-section">
 								<div className="section-label"><Icons.info size={14} />关于</div>
-								<div style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
+								<div className="about-info">
 									<div>版本：{__APP_VERSION__}</div>
 								</div>
 							</div>

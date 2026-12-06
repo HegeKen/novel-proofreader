@@ -24,6 +24,58 @@ import { Modal, CloseButton } from "./Modal";
 import { PeakHourBanner } from "./PeakHourBanner";
 import { logger } from "../utils/logger";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
+import type { ReadingBackground } from "../types";
+
+// ============================================================
+// 阅读主题配色数据（用户可选的阅读面配色，属于内容数据，不走 UI 令牌）
+// ============================================================
+interface ReadingThemePreset {
+	value: Exclude<ReadingBackground, "custom" | "image">;
+	label: string;
+	/** 阅读面背景色 */
+	color: string;
+	/** 该背景下的文字色 */
+	textColor: string;
+}
+
+const READING_THEME_PRESETS: ReadingThemePreset[] = [
+	{ value: "auto", label: "跟随主题", color: "var(--reading-bg)", textColor: "var(--reading-text)" },
+	{ value: "white", label: "白底", color: "var(--reading-white-bg)", textColor: "var(--reading-white-text)" },
+	{ value: "cream", label: "护眼", color: "var(--reading-cream-bg)", textColor: "var(--reading-cream-text)" },
+	{ value: "sepia", label: "棕黄", color: "var(--reading-sepia-bg)", textColor: "var(--reading-sepia-text)" },
+	{ value: "mint", label: "薄荷", color: "var(--reading-mint-bg)", textColor: "var(--reading-mint-text)" },
+	{ value: "sky", label: "淡蓝", color: "var(--reading-sky-bg)", textColor: "var(--reading-sky-text)" },
+	{ value: "lavender", label: "薰衣草", color: "var(--reading-lavender-bg)", textColor: "var(--reading-lavender-text)" },
+	{ value: "peach", label: "桃色", color: "var(--reading-peach-bg)", textColor: "var(--reading-peach-text)" },
+	{ value: "sage", label: "鼠尾草", color: "var(--reading-sage-bg)", textColor: "var(--reading-sage-text)" },
+	{ value: "slate", label: "石板", color: "var(--reading-slate-bg)", textColor: "var(--reading-slate-text)" },
+	{ value: "dark", label: "深色", color: "var(--reading-dark-bg)", textColor: "var(--reading-dark-text)" },
+];
+
+/** 阅读区默认文字色（白底 / 护眼 / 棕黄 / 图片背景沿用） */
+const READING_TEXT_COLOR_DEFAULT = "var(--reading-default-text)";
+
+/** 使用预设文字色的背景；其余背景保持默认深灰，与原逻辑一致 */
+const READING_TEXT_PRESET_VALUES = new Set<string>([
+	"auto",
+	"dark",
+	"mint",
+	"sky",
+	"lavender",
+	"peach",
+	"sage",
+	"slate",
+]);
+
+/** value → 预设背景色（custom / image 不在表内） */
+const READING_BACKGROUND_COLORS: Record<string, string> = Object.fromEntries(
+	READING_THEME_PRESETS.map((preset) => [preset.value, preset.color]),
+);
+
+/** 按 value 查找阅读主题预设 */
+function getReadingPreset(value: string): ReadingThemePreset | undefined {
+	return READING_THEME_PRESETS.find((preset) => preset.value === value);
+}
 
 export function ReaderPanel({
 	showReadingModeToggle = false,
@@ -102,29 +154,17 @@ export function ReaderPanel({
 
 	const readingTextColor = useMemo(() => {
 		if (!readingMode) return undefined;
-		switch (readingBackground) {
-			case "auto":
-				// 由 CSS 变量按主题决定（深色主题 -> 浅色文字，亮色主题 -> 深色文字）
-				return "var(--reading-text)";
-			case "dark":
-				return "#E0E0E0";
-			case "mint":
-				return "#2E4A3E";
-			case "sky":
-				return "#1565C0";
-			case "lavender":
-				return "#6A1B9A";
-			case "peach":
-				return "#B71C1C";
-			case "sage":
-				return "#4E342E";
-			case "slate":
-				return "#37474F";
-			case "custom":
-				return customTextColor;
-			default:
-				return "#333333";
+		// 自定义配色直接使用用户选择的文字色
+		if (readingBackground === "custom") return customTextColor;
+		// 预设背景：从阅读主题数据中取文字色
+		if (READING_TEXT_PRESET_VALUES.has(readingBackground)) {
+			return (
+				getReadingPreset(readingBackground)?.textColor ??
+				READING_TEXT_COLOR_DEFAULT
+			);
 		}
+		// 白底 / 护眼 / 棕黄 / 图片背景沿用默认深灰
+		return READING_TEXT_COLOR_DEFAULT;
 	}, [readingMode, readingBackground, customTextColor]);
 
 	useEffect(() => {
@@ -133,7 +173,7 @@ export function ReaderPanel({
 			container.style.setProperty('--line-height', `${lineSpacing}px`);
 			container.style.setProperty('--font-size', `${fontSize}px`);
 			container.style.setProperty('--text-indent', `${paragraphIndent}em`);
-			container.style.setProperty('--text-color', readingTextColor || '#333333');
+			container.style.setProperty('--text-color', readingTextColor || READING_TEXT_COLOR_DEFAULT);
 		}
 	}, [lineSpacing, fontSize, paragraphIndent, readingTextColor, readingMode]);
 
@@ -188,19 +228,19 @@ export function ReaderPanel({
 
 	// 当章节列表弹窗打开时，滚动到 active 项并居中
 	useEffect(() => {
-		if (showChapterList && activeChapterItemRef.current && chapterListContentRef.current) {
-			setTimeout(() => {
-				if (activeChapterItemRef.current && chapterListContentRef.current) {
-					const container = chapterListContentRef.current;
-					const activeItem = activeChapterItemRef.current;
-					const containerRect = container.getBoundingClientRect();
-					const itemRect = activeItem.getBoundingClientRect();
-					const relativeTop = itemRect.top - containerRect.top;
-					const targetScrollTop = container.scrollTop + relativeTop - container.offsetHeight / 2 + itemRect.height / 2;
-					container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' });
-				}
-			}, 50);
-		}
+		if (!showChapterList || !activeChapterItemRef.current || !chapterListContentRef.current) return;
+		const timer = setTimeout(() => {
+			if (activeChapterItemRef.current && chapterListContentRef.current) {
+				const container = chapterListContentRef.current;
+				const activeItem = activeChapterItemRef.current;
+				const containerRect = container.getBoundingClientRect();
+				const itemRect = activeItem.getBoundingClientRect();
+				const relativeTop = itemRect.top - containerRect.top;
+				const targetScrollTop = container.scrollTop + relativeTop - container.offsetHeight / 2 + itemRect.height / 2;
+				container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' });
+			}
+		}, 50);
+		return () => clearTimeout(timer);
 	}, [showChapterList]);
 
 	// AI生成章节之间的桥接内容
@@ -641,31 +681,9 @@ export function ReaderPanel({
 				style={{
 					...(readingMode && {
 						backgroundColor:
-							readingBackground === "auto"
-								? "var(--reading-bg)"
-								: readingBackground === "white"
-								? "#FFFFFF"
-								: readingBackground === "cream"
-									? "#FDF6E3"
-									: readingBackground === "sepia"
-										? "#F4E4BC"
-										: readingBackground === "mint"
-											? "#E8F5E9"
-											: readingBackground === "sky"
-												? "#E3F2FD"
-												: readingBackground === "lavender"
-													? "#F3E5F5"
-													: readingBackground === "peach"
-														? "#FFEBEE"
-														: readingBackground === "sage"
-															? "#EFEBE9"
-															: readingBackground === "slate"
-																? "#ECEFF1"
-																: readingBackground === "dark"
-																	? "#2C2C2C"
-																	: readingBackground === "custom"
-																		? customBgColor
-																		: undefined,
+							readingBackground === "custom"
+								? customBgColor
+								: READING_BACKGROUND_COLORS[readingBackground],
 						backgroundImage:
 							readingBackground === "image" ? `url(${bgImageUrl})` : undefined,
 						backgroundSize: readingBackground === "image" ? "cover" : undefined,
@@ -982,94 +1000,12 @@ export function ReaderPanel({
 							<div className="setting-item">
 								<span className="setting-label">阅读背景</span>
 								<div className="setting-control background-options">
-									{[
-										{
-											value: "auto",
-											label: "跟随主题",
-											color: "var(--reading-bg)",
-											textColor: "var(--reading-text)",
-										},
-										{
-											value: "white",
-											label: "白底",
-											color: "#FFFFFF",
-											textColor: "#333333",
-										},
-										{
-											value: "cream",
-											label: "护眼",
-											color: "#FDF6E3",
-											textColor: "#5C4A32",
-										},
-										{
-											value: "sepia",
-											label: "棕黄",
-											color: "#F4E4BC",
-											textColor: "#5C4033",
-										},
-										{
-											value: "mint",
-											label: "薄荷",
-											color: "#E8F5E9",
-											textColor: "#2E4A3E",
-										},
-										{
-											value: "sky",
-											label: "淡蓝",
-											color: "#E3F2FD",
-											textColor: "#1565C0",
-										},
-										{
-											value: "lavender",
-											label: "薰衣草",
-											color: "#F3E5F5",
-											textColor: "#6A1B9A",
-										},
-										{
-											value: "peach",
-											label: "桃色",
-											color: "#FFEBEE",
-											textColor: "#B71C1C",
-										},
-										{
-											value: "sage",
-											label: "鼠尾草",
-											color: "#EFEBE9",
-											textColor: "#4E342E",
-										},
-										{
-											value: "slate",
-											label: "石板",
-											color: "#ECEFF1",
-											textColor: "#37474F",
-										},
-										{
-											value: "dark",
-											label: "深色",
-											color: "#2C2C2C",
-											textColor: "#E0E0E0",
-										},
-									].map((bg) => (
+									{READING_THEME_PRESETS.map((bg) => (
 										<button
 											key={bg.value}
 											className={`background-option${readingBackground === bg.value ? " active" : ""}`}
 											style={{ backgroundColor: bg.color }}
-											onClick={() =>
-												setReadingBackground(
-													bg.value as
-														| "auto"
-														| "white"
-														| "cream"
-														| "sepia"
-														| "mint"
-														| "sky"
-														| "lavender"
-														| "peach"
-														| "sage"
-														| "slate"
-														| "dark",
-												)
-											}
+											onClick={() => setReadingBackground(bg.value)}
 											title={bg.label}
 										>
 											{readingBackground === bg.value && "✓"}
@@ -1124,7 +1060,7 @@ export function ReaderPanel({
 										type="file"
 										accept="image/*"
 										id="bg-image-upload"
-										style={{ display: "none" }}
+										className="hidden-file-input"
 										onChange={(e) => {
 											const file = e.target.files?.[0];
 											if (file) {
@@ -1212,13 +1148,13 @@ export function ReaderPanel({
 								<div className="tts-setting-item">
 									<label>音色</label>
 									{ttsConfig.provider === "local" ? (
-										<span className="local-tts-hint" style={{ marginTop: 0 }}>
+										<span className="local-tts-hint local-tts-hint--flush">
 											{ttsConfig.localEngine === "qwen3-voicedesign"
 												? "音色由「设置 → TTS → 音色描述」决定"
 												: "音色由「设置 → TTS → 参考音频」决定"}
 										</span>
 									) : ttsConfig.provider === "external" ? (
-										<span className="local-tts-hint" style={{ marginTop: 0 }}>
+										<span className="local-tts-hint local-tts-hint--flush">
 											音色由外部 TTS 服务配置决定
 										</span>
 									) : (
@@ -1272,7 +1208,7 @@ export function ReaderPanel({
 								<div className="tts-setting-item">
 									<label>情感分析</label>
 									<div className="tts-emotion-row">
-										<span className="local-tts-hint" style={{ marginTop: 0 }}>
+										<span className="local-tts-hint local-tts-hint--flush">
 											{ttsConfig.localEmotionEnabled ? "本地离线模型（无需 API Key）" : "AI 大模型"}
 										</span>
 										<button
@@ -1658,7 +1594,7 @@ export function ReaderPanel({
 			{/* 阅读时长提醒弹窗 */}
 			<Modal open={showReadingReminder} onClose={() => setShowReadingReminder(false)} title="温馨提醒" icon={<Icons.eye size={16} />}>
 				<div className="config-section">
-					<p className="modal-description" style={{ textAlign: "center", fontSize: "14px", margin: "16px 0" }}>
+					<p className="modal-description modal-description--center">
 						您已阅读 {Math.floor(readingTimeElapsed / 60000)} 分钟，请注意休息，保护眼睛！
 					</p>
 				</div>

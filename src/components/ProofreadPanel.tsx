@@ -34,15 +34,6 @@ const ERROR_TYPE_LABELS: Record<string, { icon: keyof typeof Icons; label: strin
 	network: { icon: "alertCircle", label: "网络错误" },
 };
 
-const ERROR_TYPE_COLORS: Record<string, string> = {
-	typo: "#ff4d4f",
-	format: "#faad14",
-	grammar: "#1677ff",
-	punctuation: "#52c41a",
-	variant: "#9254de",
-	network: "#722ed1",
-};
-
 /** 采纳动画时长（ms） */
 const ANIM_OLD_MS = 600;
 const ANIM_REPLACE_MS = 300;
@@ -260,24 +251,24 @@ export function ProofreadPanel() {
 
 	// 监听 highlightedParagraph 变化，自动滚动到对应段落
 	useEffect(() => {
-		if (highlightedParagraph !== null) {
-			logger.proofread(`highlightedParagraph changed: ${highlightedParagraph}`);
-			setTimeout(() => {
-				scrollToParagraph(highlightedParagraph);
-			}, 50);
-		}
+		if (highlightedParagraph === null) return;
+		logger.proofread(`highlightedParagraph changed: ${highlightedParagraph}`);
+		const timer = setTimeout(() => {
+			scrollToParagraph(highlightedParagraph);
+		}, 50);
+		return () => clearTimeout(timer);
 	}, [highlightedParagraph, scrollToParagraph]);
 
 	// TTS 高亮段落变化时自动滚动
 	useEffect(() => {
-		if (ttsHighlightedPara !== -1) {
-			logger.tts(
-				`highlighted paragraph changed: ${ttsHighlightedPara}`,
-			);
-			setTimeout(() => {
-				scrollToParagraph(ttsHighlightedPara);
-			}, 50);
-		}
+		if (ttsHighlightedPara === -1) return;
+		logger.tts(
+			`highlighted paragraph changed: ${ttsHighlightedPara}`,
+		);
+		const timer = setTimeout(() => {
+			scrollToParagraph(ttsHighlightedPara);
+		}, 50);
+		return () => clearTimeout(timer);
 	}, [ttsHighlightedPara, scrollToParagraph]);
 
 	// 当切换章节时，重置高亮段落
@@ -1014,10 +1005,7 @@ export function ProofreadPanel() {
 											>
 												<div className="error-header">
 													<span
-														className="error-type-badge"
-														style={{
-															backgroundColor: ERROR_TYPE_COLORS[err.errorType],
-														}}
+														className={`error-type-badge ${err.errorType}`}
 													>
 														{IconComponent && <IconComponent size={12} />}
 														{typeInfo ? ` ${typeInfo.label}` : err.errorType}

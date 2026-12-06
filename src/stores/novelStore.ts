@@ -76,13 +76,64 @@ function syncNovelsFromChapters(chapters: Chapter[], novels: Novel[], novelId: s
 	});
 }
 
+/** 落盘防抖间隔：避免每接受一处修订就重写整本小说 */
+const SAVE_DEBOUNCE_MS = 1200;
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSave: { name: string; fullText: string } | null = null;
+
+/** 立即把待写入的小说全文落盘（无待写入内容时为空操作） */
+function flushPendingSave(): void {
+	if (saveTimer !== null) {
+		clearTimeout(saveTimer);
+		saveTimer = null;
+	}
+	const pending = pendingSave;
+	pendingSave = null;
+	if (!pending) return;
+	void saveNovelToStorage(`${pending.name}.txt`, pending.fullText);
+	// 同步到 IndexedDB（防止 localStorage 溢出后数据丢失）
+	void saveNovelText(getNovelStorageKey(pending.name), pending.fullText);
+}
+
+/** 丢弃待写入内容（删除小说/清空缓存时调用，避免已删除的内容被重新写回） */
+function cancelPendingSave(): void {
+	if (saveTimer !== null) {
+		clearTimeout(saveTimer);
+		saveTimer = null;
+	}
+	pendingSave = null;
+}
+
 function saveCurrentNovel(state: { currentNovelId: string | null; novels: Novel[] }): void {
+	// 先写掉更早的待写入内容，保证写入顺序
+	flushPendingSave();
 	const novel = state.novels.find(n => n.id === state.currentNovelId);
 	if (novel) {
 		void saveNovelToStorage(`${novel.name}.txt`, novel.fullText);
 		// 同步到 IndexedDB（防止 localStorage 溢出后数据丢失）
 		void saveNovelText(getNovelStorageKey(novel.name), novel.fullText);
 	}
+}
+
+/** 延迟落盘：连续修订只在停止操作后写一次全书 */
+function scheduleNovelSave(state: { currentNovelId: string | null; novels: Novel[] }): void {
+	const novel = state.novels.find(n => n.id === state.currentNovelId);
+	if (!novel) return;
+	pendingSave = { name: novel.name, fullText: novel.fullText };
+	if (saveTimer !== null) clearTimeout(saveTimer);
+	saveTimer = setTimeout(() => {
+		saveTimer = null;
+		flushPendingSave();
+	}, SAVE_DEBOUNCE_MS);
+}
+
+// 页面隐藏/卸载时立刻落盘，避免防抖窗口内关闭应用丢失最后一次修订
+if (typeof window !== "undefined") {
+	window.addEventListener("pagehide", flushPendingSave);
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") flushPendingSave();
+	});
 }
 
 function findExactMatch(para: string, oldText: string, startIndex?: number, endIndex?: number): { found: boolean; start: number; end: number } {
@@ -186,6 +237,11 @@ export const useNovelStore = create<NovelState>()(
 			removeNovel: (id) =>
 				set((state) => {
 					logger.info('[novelStore]', `删除小说: id=${id}`);
+					const target = state.novels.find((n) => n.id === id);
+					// 该小说的待写入内容直接丢弃，避免异步写盘把已删除的文件写回来
+					if (target && pendingSave?.name === target.name) {
+						cancelPendingSave();
+					}
 					const novels = state.novels.filter((n) => n.id !== id);
 					return {
 						novels,
@@ -195,6 +251,8 @@ export const useNovelStore = create<NovelState>()(
 
 			selectNovel: (id) => {
 				logger.info('[novelStore]', `选择小说: ${id ?? 'null'}`);
+				// 切换前先把当前小说的修订落盘，避免防抖窗口内切换导致内容写到别的小说
+				flushPendingSave();
 				set({ currentNovelId: id });
 			},
 
@@ -217,6 +275,7 @@ export const useNovelStore = create<NovelState>()(
 
 			clearFile: () => {
 				logger.info('[novelStore]', '清空文件状态');
+				flushPendingSave();
 				set({ chapters: [], currentChapterIndex: 0, scriptResults: {}, proofreadStatus: {} });
 			},
 
@@ -255,7 +314,7 @@ export const useNovelStore = create<NovelState>()(
 					const novels = syncNovelsFromChapters(chapters, state.novels, state.currentNovelId);
 					return { chapters, novels };
 				});
-				if (replaced) saveCurrentNovel(get());
+				if (replaced) scheduleNovelSave(get());
 				return replaced;
 			},
 
@@ -269,35 +328,21 @@ export const useNovelStore = create<NovelState>()(
 
 						let para = paragraphs[paragraphIndex];
 						const original = para;
+						// 从后往前替换，保证前面的 startIndex/endIndex 仍然有效
 						const sortedErrors = [...errors].sort((a, b) => b.startIndex - a.startIndex);
 
 						for (const err of sortedErrors) {
-							const foundIdx = para.indexOf(err.oldText);
-							if (foundIdx >= 0) {
-								para = para.slice(0, foundIdx) + err.newText + para.slice(foundIdx + err.oldText.length);
+							// 优先使用 AI 返回的区间定位，避免同段落重复字词改错位置
+							const { replaced, result } = replaceTextInParagraph(
+								para,
+								err.oldText,
+								err.newText,
+								err.startIndex,
+								err.endIndex,
+							);
+							if (replaced) {
+								para = result;
 								replacedCount++;
-							} else {
-								const normalize = (s: string) => s.replace(/\s+/g, "");
-								const fuzzyIdx = normalize(para).indexOf(normalize(err.oldText));
-								if (fuzzyIdx >= 0) {
-									let charCount = 0;
-									let realStart = -1;
-									let realEnd = -1;
-									for (let j = 0; j < para.length; j++) {
-										if (!/\s/.test(para[j])) {
-											if (charCount === fuzzyIdx) realStart = j;
-											if (charCount === fuzzyIdx + normalize(err.oldText).length - 1) {
-												realEnd = j + 1;
-												break;
-											}
-											charCount++;
-										}
-									}
-									if (realStart >= 0 && realEnd > realStart) {
-										para = para.slice(0, realStart) + err.newText + para.slice(realEnd);
-										replacedCount++;
-									}
-								}
 							}
 						}
 
@@ -308,7 +353,7 @@ export const useNovelStore = create<NovelState>()(
 					const novels = syncNovelsFromChapters(chapters, state.novels, state.currentNovelId);
 					return { chapters, novels };
 				});
-				if (replacedCount > 0) saveCurrentNovel(get());
+				if (replacedCount > 0) scheduleNovelSave(get());
 				return replacedCount;
 			},
 
@@ -324,7 +369,7 @@ export const useNovelStore = create<NovelState>()(
 					const novels = syncNovelsFromChapters(chapters, state.novels, state.currentNovelId);
 					return { chapters, novels };
 				});
-				saveCurrentNovel(get());
+				scheduleNovelSave(get());
 			},
 
 			replaceAllInChapters: (replacements) => {
@@ -345,28 +390,28 @@ export const useNovelStore = create<NovelState>()(
 					const novels = syncNovelsFromChapters(chapters, state.novels, state.currentNovelId);
 					return { chapters, novels };
 				});
-				if (count > 0) saveCurrentNovel(get());
+				if (count > 0) scheduleNovelSave(get());
 				logger.info('[novelStore]', `全书批量替换完成: 替换 ${count} 处`);
 				return count;
 			},
 
 			mergeParagraphs: (chapterId, firstParagraphIndex, secondParagraphIndex) => {
-			logger.info('[novelStore]', `合并段落: chapterId=${chapterId}, firstIndex=${firstParagraphIndex}, secondIndex=${secondParagraphIndex}`);
-			let success = false;
-			set((state) => {
-				const chapters = state.chapters.map((ch) => {
-					if (ch.id !== chapterId) return ch;
-					const paragraphs = ch.content.split("\n");
+				logger.info('[novelStore]', `合并段落: chapterId=${chapterId}, firstIndex=${firstParagraphIndex}, secondIndex=${secondParagraphIndex}`);
+				let success = false;
+				set((state) => {
+					const chapters = state.chapters.map((ch) => {
+						if (ch.id !== chapterId) return ch;
+						const paragraphs = ch.content.split("\n");
 
-					// 验证索引有效性
-					if (firstParagraphIndex < 0 || firstParagraphIndex >= paragraphs.length) return ch;
-					if (secondParagraphIndex < 0 || secondParagraphIndex >= paragraphs.length) return ch;
+						// 验证索引有效性
+						if (firstParagraphIndex < 0 || firstParagraphIndex >= paragraphs.length) return ch;
+						if (secondParagraphIndex < 0 || secondParagraphIndex >= paragraphs.length) return ch;
 
-					// 确保 secondParagraphIndex > firstParagraphIndex
-					if (secondParagraphIndex <= firstParagraphIndex) return ch;
+						// 确保 secondParagraphIndex > firstParagraphIndex
+						if (secondParagraphIndex <= firstParagraphIndex) return ch;
 
-					// 客户端直接拼接两段（不使用 \n 连接，避免 splitParagraphs 再次拆分）
-					const merged = `${paragraphs[firstParagraphIndex]}${paragraphs[secondParagraphIndex]}`;
+						// 客户端直接拼接两段（不使用 \n 连接，避免 splitParagraphs 再次拆分）
+						const merged = `${paragraphs[firstParagraphIndex]}${paragraphs[secondParagraphIndex]}`;
 
 						// 替换第一个段落为合并文本，移除第二个段落
 						paragraphs.splice(firstParagraphIndex, 1, merged);
@@ -385,7 +430,7 @@ export const useNovelStore = create<NovelState>()(
 
 				if (success) {
 					logger.info('[novelStore]', '段落合并成功');
-					saveCurrentNovel(get());
+					scheduleNovelSave(get());
 				} else {
 					logger.warn('[novelStore]', '段落合并失败');
 				}
@@ -403,7 +448,7 @@ export const useNovelStore = create<NovelState>()(
 					const novels = syncNovelsFromChapters(chapters, state.novels, state.currentNovelId);
 					return { chapters, novels };
 				});
-				saveCurrentNovel(get());
+				scheduleNovelSave(get());
 			},
 
 			setScriptResult: (chapterId, segments) =>
@@ -425,7 +470,9 @@ export const useNovelStore = create<NovelState>()(
 				saveCurrentNovel(get());
 			},
 
-			clearAllCache: () =>
+			clearAllCache: () => {
+				// 用户要清空全部数据，待写入内容一并丢弃
+				cancelPendingSave();
 				set({
 					novels: [],
 					currentNovelId: null,
@@ -434,7 +481,8 @@ export const useNovelStore = create<NovelState>()(
 					nextBookId: 1,
 					proofreadStatus: {},
 					scriptResults: {},
-				}),
+				});
+			},
 
 			refreshNovels: async () => {
 				logger.info('[novelStore]', '刷新小说列表');
@@ -477,7 +525,17 @@ export const useNovelStore = create<NovelState>()(
 		{
 			name: "novel-proofreader-novels",
 			version: 1,
-			migrate: (persistedState) => persistedState as NovelState,
+			// 旧版本持久化数据结构可能缺字段，这里做最小校验，避免运行时空值崩溃
+			migrate: (persistedState) => {
+				const state = (persistedState ?? {}) as Partial<NovelState>;
+				return {
+					...state,
+					novels: Array.isArray(state.novels) ? state.novels : [],
+					chapters: Array.isArray(state.chapters) ? state.chapters : [],
+					proofreadStatus: state.proofreadStatus ?? {},
+					scriptResults: state.scriptResults ?? {},
+				} as NovelState;
+			},
 			// 排除 fullText 和 chapters content，避免 localStorage 溢出
 			// 大文本通过 IndexedDB / Tauri FS 单独存储
 			partialize: (state) => ({

@@ -1,11 +1,52 @@
 # Proof Reader Changelog
 
-## v0.21.1 (2026-12-05)
+## v0.22.0 (2026-12-06)
 
 ### 🐛 Bug 修复
 
 - 修复首页「文本对比」左侧粘贴外部文本后被默认当前小说覆盖的问题；默认小说仅在每次打开弹窗时初始化，粘贴或清空后不再重复回填
 - 修复本地模型下载进度监听在组件卸载后可能残留的问题，并补齐 Hooks 依赖，避免过期闭包与无效订阅
+- 修复 `secureStorage` 在 Web Crypto AES-GCM 不可用时误删无法解密的旧数据；新增 v0.10.x XOR 密钥的一次性迁移，只接受可打印 ASCII 结果，避免乱码覆盖已保存的 API Key
+- 修复 AI 客户端重试等待无法被取消的问题：支持服务端 `Retry-After` 响应头（秒数或 HTTP 日期，上限 60s），重试等待可被 `AbortSignal` 中断，并在等待结束后移除监听器避免泄漏
+- 修复 Web 端「下载应用」镜像源一直失败的问题：镜像 URL 拼接改用 gh-proxy 官方文档要求的完整前缀格式（`https://gh-proxy.com/https://github.com/...`），旧实现误用 `pathname` 导致 404；移除已失效的 `ghproxy.net` / `ghproxy.com` / `gh.api.99988866.xyz` / `mirror.ghproxy.com`，保留实测可用的 `gh-proxy.com` 与 `gh-proxy.org`；fetch 因 CORS/网络失败时自动回退浏览器原生下载，避免误报「下载失败」
+- 修复文本对比弹窗「直接打字输入无效、点开始对比无反应」的问题：粘贴模式 textarea 此前只监听 `onPaste`，用户直接打字不触发 state 更新，导致按钮一直 disabled；改为受控 textarea，打字实时写入 state，粘贴仍立即生效
+- 修复章节识别遗漏「〇」（U+3007）的问题：`第〇章` / `第〇卷` / `〇章` 均可正确切分为章节或分卷（`chapterSplit` 卷名与章节号正则、`isDefaultChapterTitle`），TTS 大事记按章节名匹配时去除卷前缀也兼容「〇」
+- 修复批量应用校对修订时同一段落重复字词被改到错误位置的问题：`replaceParagraphTextBatch` 改用 AI 返回的 `startIndex` / `endIndex` 区间优先定位（`replaceTextInParagraph`），不再简单取首次出现的 `indexOf`
+- 修复阅读面板章节列表滚动定位、校对面板高亮段落滚动的 `setTimeout` 未清理问题，快速切换章节时不再被旧定时器滚到错误位置
+- 修复「整理关系」跳过列表以数组索引作 key 导致删除时可能错删/错位的问题：每条跳过关系生成稳定 id，按 id 过滤移除
+- 修复 AI 请求输出预算下限被设为 131072、超过部分模型最大输出上限而被拒绝的问题，恢复为最小 65536 tokens
+
+### ✨ 体验优化
+
+- 「下载应用」弹窗：桌面端默认只显示当前平台的安装包，新增「显示全部平台安装包」开关（网页版默认开启全部下载项）；内置模型推理架构（`local-llm`）与标准版安装包用徽标明确区分并标注名称，标准版排序在前；下载源选择弹窗标题同步带上版本标识
+- 「下载应用」弹窗：API 源选择由下拉框改为「直连 / 代理 1 / 代理 2」radio 选项，默认选中「直连」
+- 首页与弹窗状态接入 URL 编码：当前页面（首页/主界面，`home` 参数）与打开的弹窗（下载应用/文本对比，`modal` 参数）写入 URL，整页刷新后自动回落原状态；点标题回首页后刷新不再被 `bookId` 拉回主界面；无弹窗时主界面的书籍/章节/阅读模式仍按原 URL 同步正确回落
+- 首页按钮文案按实际运行目标显示（「立即体验 macOS App」「使用 Windows 版」等）：新增 `getBuildTarget` / `getBuildTargetLabel`，桌面端按宿主系统、网页版按编译期常量区分；同时修复普通浏览器跑 dev 时仅凭 userAgent 就被误判为桌面端的问题
+
+### 🔐 Web 版安全加固
+
+- Web 模式新增可选访问令牌校验（`PROOFREADER_AUTH_TOKEN`），覆盖 `/api/rpc`、`/api/events`、`/api/llm/stream` 与 `/api/fs/*`；支持 `X-Auth-Token` 请求头、`Authorization: Bearer`、`?token=` 查询参数三种携带方式；未配置时保持开放并在启动日志打印可信网络警告
+- Web RPC 路径收敛为白名单：`llm_import_model`、`emotion_local_import_dir`、本地 TTS / VoiceDesign 的 `binaryPath` / `modelPath` / `mmprojPath` / `codecPath` 等路径参数改为运行时路径校验函数，防止越权读取或执行任意二进制
+- 非安全上下文（HTTP + 局域网 IP）下 Web Crypto 不可用，启动时提示 API Key 等敏感配置将以明文保存在浏览器中，建议改用 HTTPS 或 localhost 访问
+- 前端新增 `src/lib/backend/auth.ts`：从 URL `?token=` 读取并持久化到 `localStorage`，自动附加到 fetch 请求头与 SSE 查询参数；`docker-compose.web.yml` / `docker-compose.web-example.yml` 与 `DOCKER.md` 同步补充令牌配置说明
+
+### ⚡ 性能优化
+
+- `textDiff` 行级 LCS 超过 2000×2000 行时降级为块级对比，避免整本小说对比触发 O(n·m) 内存暴涨与卡死；精细配对限制位置距离（≤20）、相似度计算次数与配对数（≤200），防止差异行过多时退化为 O(n²)
+- `novelStore` 小说全文落盘新增 1200ms 防抖（`scheduleNovelSave` / `flushPendingSave` / `cancelPendingSave`），频繁编辑不再每次重写整本文件；切换小说时立即落盘，删除小说时丢弃待写内容；页面隐藏 / 卸载（`pagehide` / `visibilitychange`）时立即落盘，避免防抖窗口内关闭丢失最后一次修订
+
+### 🧪 测试
+
+- 新增 `useAICheck` 与 `useTTS` 单元测试（27 个用例），覆盖取消 / abort 信号传播、并发信号量上限、错误与重试路径、状态机流转与事件订阅清理
+- 新增 `textDiff` 大文本降级用例（10 个）、`novelStore` 落盘防抖与持久化用例（3 个）
+- 新增 `runtime` 平台检测用例（9 个）与 `githubApi` 镜像 URL 拼接 / 下载兜底用例（9 个），锁定 Web 端不再误判为桌面端、镜像源拼接格式与 CORS 失败回退行为
+- 新增章节切分「〇」数字用例（2 个）、URL `home` / `modal` 参数解析与回写用例（4 个）、同段落重复字词按区间替换用例（1 个）
+
+### 🎨 样式令牌化
+
+- `tokens.css` 新增扩展令牌：校对错误类型色 `--error-*`、红 / 绿 / 蓝 / 紫语义色与 `--*-rgb` 分量、`--sheen-*` / `--scrim-*` 补充、阅读背景预设 `--reading-*`、提供商品牌色 `--brand-*`、关系图装饰色 `--art-*`
+- `ProofreadPanel` 错误类型颜色、`ReaderPanel` 阅读主题预设、`ConfigModal` 提供商品牌色均改用令牌；`App.css` 颜色字面量归零（仅保留一条历史说明注释）
+- 内联样式从 99 处收敛到 20 处（剩余为进度百分比、`transform` 等必须动态计算的值），`LocalModelSettings` 等组件的静态内联样式全部迁移到 CSS 类
 
 ### 🛠️ 工程与工具链
 
@@ -15,8 +56,8 @@
 - TypeScript 7 与 TS 6 API 并存：构建使用 TS 7，typescript-eslint 继续使用兼容 API，消除 peer 依赖冲突
 - 适配新版 ESLint 推荐规则：保留异常 `cause`，清理无效赋值与正则转义；全部 Hooks 依赖警告已修复，Lint 达到 0 错误、0 警告
 - Docker 发布工作流新增 Docker Hub 仓库短描述与 Overview 同步；使用独立 Hub README 避开 25,000 字符限制，描述同步失败不阻断镜像发布
-- 前端测试：339 个通过；TypeScript / Vite 构建、ESLint、`local-llm` Tauri 发布构建均通过
-- 版本号提升至 `0.21.1`
+- 前端测试：404 个通过；TypeScript / Vite 构建、ESLint、`local-llm` Tauri 发布构建均通过
+- 版本号提升至 `0.22.0`
 
 ## v0.21.0 (2026-11-09)
 
