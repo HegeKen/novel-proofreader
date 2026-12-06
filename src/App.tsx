@@ -38,6 +38,7 @@ import { ConfirmModal } from "./components/config/ConfirmModal";
 import { FirstRunGuideModal } from "./components/FirstRunGuideModal";
 import { Button } from "./components/Button";
 import { getCurrentVersion } from "./utils/version";
+import { isSecureStorageEncrypted } from "./utils/secureStorage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const ConfigModal = lazy(() => import("./components/ConfigModal").then(m => ({ default: m.ConfigModal })));
@@ -69,9 +70,15 @@ function markAsVisited(): void {
 }
 
 export default function App() {
-	const urlParams = new URLSearchParams(window.location.search);
-	const hasBookIdParam = urlParams.has("bookId");
-	const [showHome, setShowHome] = useState(!hasVisited() && !hasBookIdParam);
+	const [showHome, setShowHome] = useState<boolean>(() => {
+		const params = new URLSearchParams(window.location.search);
+		const homeParam = params.get("home");
+		// URL 明确指定时优先：home=true 停首页，home=false 进主界面
+		if (homeParam === "true") return true;
+		if (homeParam === "false") return false;
+		// 否则沿用旧规则：首次访问且未带 bookId → 首页，否则进主界面
+		return !hasVisited() && !params.has("bookId");
+	});
 	const novels = useNovelStore((s) => s.novels);
 	const currentNovelId = useNovelStore((s) => s.currentNovelId);
 	const setChapters = useNovelStore((s) => s.setChapters);
@@ -126,6 +133,21 @@ export default function App() {
 	useEffect(() => {
 		document.documentElement.setAttribute("data-theme", theme);
 	}, [theme]);
+
+	// 同步「首页 / 主界面」到 URL，使整页刷新后能回落原页面
+	useEffect(() => {
+		updateURLParams({ home: showHome ? "true" : "false" });
+	}, [showHome]);
+
+	// 非安全上下文（HTTP + 局域网 IP）下 API Key 只能明文保存，启动时提示一次
+	useEffect(() => {
+		if (isSecureStorageEncrypted()) return;
+		useUIStore.getState().showToast(
+			"当前为 HTTP 访问，API Key 等敏感配置将以明文保存在浏览器中；建议改用 HTTPS 或 localhost 访问",
+			"warning",
+			6000,
+		);
+	}, []);
 
 	const handleCloseLocalGuide = useCallback(() => {
 		markLocalGuideShown();
@@ -305,7 +327,10 @@ export default function App() {
 			} else {
 				setReadingMode(false);
 			}
-			setShowHome(false);
+			// URL 明确要求停在首页时，仅恢复小说/章节状态，不强制进入主界面
+			if (params.home !== "true") {
+				setShowHome(false);
+			}
 			return true;
 		};
 
@@ -572,7 +597,7 @@ export default function App() {
 					<header className="app-header">
 				<div className="header-left">
 					<h1 className="app-title">
-						<a href="/" onClick={handleTitleClick} style={{ textDecoration: "none", color: "inherit", display: "flex", alignItems: "center", gap: "8px" }}>
+						<a href="/" onClick={handleTitleClick} className="app-title-link">
 							<img src="/icons/icon.png" alt="" className="app-icon" />
 							AI排版校对助手
 						</a>

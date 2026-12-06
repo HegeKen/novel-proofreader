@@ -260,8 +260,7 @@ export function CharacterEditForm({
 						value={editForm.appearance || ""}
 						onChange={(e) => onFormChange({ ...editForm, appearance: e.target.value })}
 						placeholder="身高、体型、面容、穿着风格等"
-						className="config-input"
-						style={{ minHeight: "40px" }}
+						className="config-input character-field-textarea"
 					/>
 				</div>
 				<div className="form-field">
@@ -270,8 +269,7 @@ export function CharacterEditForm({
 						value={editForm.background || ""}
 						onChange={(e) => onFormChange({ ...editForm, background: e.target.value })}
 						placeholder="家庭背景、成长环境等"
-						className="config-input"
-						style={{ minHeight: "40px" }}
+						className="config-input character-field-textarea"
 					/>
 				</div>
 				<div className="form-field">
@@ -280,8 +278,7 @@ export function CharacterEditForm({
 						value={editForm.characterArc || ""}
 						onChange={(e) => onFormChange({ ...editForm, characterArc: e.target.value })}
 						placeholder="角色成长变化、内心转变、价值观演变等"
-						className="config-input"
-						style={{ minHeight: "40px" }}
+						className="config-input character-field-textarea"
 					/>
 				</div>
 

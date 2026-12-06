@@ -297,7 +297,7 @@ export function useTTS() {
 
 		const relevantEvents = currentNovelId ? getEvents(currentNovelId).filter(evt => {
 			if (!evt.chapter || !chapterTitle) return false;
-			const eventChapterName = evt.chapter.replace(/^第[\d一二三四五六七八九十百千万]+卷[·\s]?/, "").trim();
+			const eventChapterName = evt.chapter.replace(/^第[\d一二三四五六七八九十百千万零〇]+卷[·\s]?/, "").trim();
 			const chapterDotIndex = chapterTitle.indexOf("·");
 			const currentChapterName = chapterDotIndex > 0 ? chapterTitle.slice(chapterDotIndex + 1).trim() : chapterTitle;
 			// 章节名匹配
@@ -367,7 +367,7 @@ export function useTTS() {
 
 		const relevantEvents = currentNovelId ? getEvents(currentNovelId).filter(evt => {
 			if (!evt.chapter || !chapterTitle) return false;
-			const eventChapterName = evt.chapter.replace(/^第[\d一二三四五六七八九十百千万]+卷[·\s]?/, "").trim();
+			const eventChapterName = evt.chapter.replace(/^第[\d一二三四五六七八九十百千万零〇]+卷[·\s]?/, "").trim();
 			const chapterDotIndex = chapterTitle.indexOf("·");
 			const currentChapterName = chapterDotIndex > 0 ? chapterTitle.slice(chapterDotIndex + 1).trim() : chapterTitle;
 			// 章节名匹配

@@ -52,7 +52,7 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         "llm_get_status" => blocking(llm_service::get_status).await,
         "llm_scan_models" => vec_to_json(llm_service::scan_models()),
         "llm_import_model" => {
-            let path = str_arg(args, &["path"])?;
+            let path = allowed_source_arg(args, &["path"], "path")?;
             blocking(move || llm_service::import_model(path)).await
         }
         "llm_load_model" => {
@@ -103,9 +103,9 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         // ---------------- 本地 TTS（Qwen3-TTS Base） ----------------
         "tts_local_status" => {
             let status = local_tts::tts_local_status(
-                opt_string(args, &["binaryPath", "binary_path"]),
-                opt_string(args, &["modelPath", "model_path"]),
-                opt_string(args, &["mmprojPath", "mmproj_path"]),
+                opt_runtime_path(args, &["binaryPath", "binary_path"], "binaryPath")?,
+                opt_runtime_path(args, &["modelPath", "model_path"], "modelPath")?,
+                opt_runtime_path(args, &["mmprojPath", "mmproj_path"], "mmprojPath")?,
                 opt_string(args, &["speakerRefPath", "speaker_ref_path"]),
             )
             .await;
@@ -113,9 +113,9 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         }
         "tts_local_start_server" => {
             let result = local_tts::tts_local_start_server(
-                opt_string(args, &["binaryPath", "binary_path"]),
-                opt_string(args, &["modelPath", "model_path"]),
-                opt_string(args, &["mmprojPath", "mmproj_path"]),
+                opt_runtime_path(args, &["binaryPath", "binary_path"], "binaryPath")?,
+                opt_runtime_path(args, &["modelPath", "model_path"], "modelPath")?,
+                opt_runtime_path(args, &["mmprojPath", "mmproj_path"], "mmprojPath")?,
                 opt_i32(args, &["gpuLayers", "gpu_layers"]),
                 opt_u32(args, &["contextSize", "context_size"]),
             )
@@ -153,18 +153,18 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         // ---------------- VoiceDesign（CrispASR） ----------------
         "tts_voice_design_status" => {
             let status = voice_design::tts_voice_design_status(
-                opt_string(args, &["binaryPath", "binary_path"]),
-                opt_string(args, &["modelPath", "model_path"]),
-                opt_string(args, &["codecPath", "codec_path"]),
+                opt_runtime_path(args, &["binaryPath", "binary_path"], "binaryPath")?,
+                opt_runtime_path(args, &["modelPath", "model_path"], "modelPath")?,
+                opt_runtime_path(args, &["codecPath", "codec_path"], "codecPath")?,
             )
             .await;
             json_value(status)
         }
         "tts_voice_design_start_server" => {
             let result = voice_design::tts_voice_design_start_server(
-                opt_string(args, &["binaryPath", "binary_path"]),
-                opt_string(args, &["modelPath", "model_path"]),
-                opt_string(args, &["codecPath", "codec_path"]),
+                opt_runtime_path(args, &["binaryPath", "binary_path"], "binaryPath")?,
+                opt_runtime_path(args, &["modelPath", "model_path"], "modelPath")?,
+                opt_runtime_path(args, &["codecPath", "codec_path"], "codecPath")?,
             )
             .await;
             value(result)
@@ -210,7 +210,7 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             json_value(status)
         }
         "emotion_local_import_dir" => {
-            let source_dir = str_arg(args, &["sourceDir", "source_dir"])?;
+            let source_dir = allowed_source_arg(args, &["sourceDir", "source_dir"], "sourceDir")?;
             let status = emotion::import_dir(&SseSink, source_dir).await?;
             json_value(status)
         }
@@ -229,6 +229,60 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
 // ------------------------------------------------------------
 // 参数与返回值辅助
 // ------------------------------------------------------------
+
+/// 校验运行时/模型路径必须位于应用数据目录内。
+///
+/// Web 版允许匿名调用 RPC，若不限制 `binaryPath`，任何能访问端口的客户端
+/// 都可以让服务端启动任意可执行文件。桌面版不受影响（走 Tauri IPC）。
+fn ensure_under_data_dir(raw: &str, field: &str) -> Result<String, String> {
+    let real =
+        std::fs::canonicalize(raw).map_err(|e| format!("{field} 不可访问: {raw}（{e}）"))?;
+    let mut allowed: Vec<std::path::PathBuf> = Vec::new();
+    for root in [
+        crate::paths::data_dir(),
+        crate::paths::models_dir(),
+        crate::paths::tools_dir(),
+    ] {
+        if let Ok(canonical) = std::fs::canonicalize(&root) {
+            if !allowed.contains(&canonical) {
+                allowed.push(canonical);
+            }
+        }
+    }
+    if allowed.is_empty() {
+        return Err("应用数据目录尚未初始化，无法校验运行时路径".to_string());
+    }
+    if allowed.iter().any(|root| real.starts_with(root)) {
+        Ok(real.to_string_lossy().to_string())
+    } else {
+        Err(format!(
+            "{field} 必须位于应用数据目录内: {}",
+            real.display()
+        ))
+    }
+}
+
+/// 可选路径参数：未提供时返回 None，提供时必须通过数据目录校验
+fn opt_runtime_path(
+    args: &Value,
+    names: &[&str],
+    field: &str,
+) -> Result<Option<String>, String> {
+    match opt_string(args, names) {
+        Some(raw) if !raw.trim().is_empty() => {
+            ensure_under_data_dir(raw.trim(), field).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// 导入类命令的来源路径：限制在可浏览的小说/数据目录内（与文件选择器一致）
+fn allowed_source_arg(args: &Value, names: &[&str], field: &str) -> Result<String, String> {
+    let raw = str_arg(args, names)?;
+    crate::web::fs::ensure_allowed(&raw)
+        .map(|path| path.to_string_lossy().to_string())
+        .map_err(|e| format!("{field} 不合法: {e}"))
+}
 
 fn raw<'a>(args: &'a Value, names: &[&str]) -> Option<&'a Value> {
     names

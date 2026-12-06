@@ -760,6 +760,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	// 手动整理关系弹窗状态
 	const [showOrganizeRelationsModal, setShowOrganizeRelationsModal] = useState(false);
 	const [skippedRelationships, setSkippedRelationships] = useState<Array<{
+		id: string;
 		sourceName?: string;
 		targetName?: string;
 		relationType: string;
@@ -1808,8 +1809,8 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 				logger.proofread("[CharacterSettings] 世界观已保存");
 			}
 
-			// 保存跳过的关系供手动整理
-			setSkippedRelationships(currentSkippedRelationships);
+			// 保存跳过的关系供手动整理（附带稳定 id，供列表渲染与删除定位）
+			setSkippedRelationships(currentSkippedRelationships.map((rel) => ({ ...rel, id: generateId("rel") })));
 
 			// 根据结果显示不同消息
 			if (currentSkippedRelationships.length > 0) {
@@ -2467,8 +2468,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 									value={editForm.notes || ""}
 									onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
 									placeholder="可选的备注信息"
-									className="config-input"
-									style={{ minHeight: "60px" }}
+									className="config-input character-notes-input"
 								/>
 							</div>
 							<div className="flex gap-2 pt-2">
@@ -3215,14 +3215,14 @@ ${JSON.stringify(existingInfo, null, 2)}
 							<p className="text-neutral-400 text-center py-8">没有需要整理的关系</p>
 						) : (
 							<div className="organize-relations-list">
-								{skippedRelationships.map((rel, index) => (
+								{skippedRelationships.map((rel) => (
 									<OrganizeRelationItem
-										key={index}
+										key={rel.id}
 										rel={rel}
 										characters={characters}
 										novelId={novelId}
 										onAdded={() => {
-											setSkippedRelationships(prev => prev.filter((_, i) => i !== index));
+											setSkippedRelationships(prev => prev.filter((item) => item.id !== rel.id));
 										}}
 									/>
 								))}
@@ -3741,7 +3741,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 		{/* 合并角色选择弹窗 */}
 		{showMergeCharSelect && mergeSourceId && (
 			<div className="modal-overlay" onClick={() => { setShowMergeCharSelect(false); setMergeSourceId(null); }}>
-				<div className="config-modal" style={{ maxWidth: 500 }} onClick={e => e.stopPropagation()}>
+				<div className="config-modal character-merge-modal" onClick={e => e.stopPropagation()}>
 					<div className="config-header">
 						<div className="config-title">
 							<Icons.combine size={18} />
@@ -3752,11 +3752,11 @@ ${JSON.stringify(existingInfo, null, 2)}
 						</button>
 					</div>
 					<div className="config-body">
-						<p style={{ marginBottom: 12, color: "var(--text-secondary)", fontSize: 13 }}>
-							选择要合并到「<strong style={{ color: "var(--accent)" }}>{characters.find(c => c.id === mergeSourceId)?.name}</strong>」的角色。
+						<p className="character-merge-desc">
+							选择要合并到「<strong className="character-merge-target">{characters.find(c => c.id === mergeSourceId)?.name}</strong>」的角色。
 							该角色的所有关系将转移到目标角色，然后被删除。
 						</p>
-						<div className="character-merge-list" style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 300, overflowY: "auto" }}>
+						<div className="character-merge-list">
 							{sortedCharacters.filter(c => c.id !== mergeSourceId).map(c => {
 								const relCount = (getRelationshipsForNovel(novelId) ?? []).filter(
 									r => r.sourceId === c.id || r.targetId === c.id
@@ -3764,8 +3764,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 								return (
 									<button
 										key={c.id}
-										className="btn"
-										style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", textAlign: "left" }}
+										className="btn character-merge-option"
 										onClick={() => {
 											setConfirmModal({
 												show: true,
@@ -3782,16 +3781,16 @@ ${JSON.stringify(existingInfo, null, 2)}
 											});
 										}}
 									>
-										<span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+										<span className="character-merge-name">
 											<Icons.user size={14} />
 											{c.name}
 											{c.aliases && c.aliases.length > 0 && (
-												<span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+												<span className="character-merge-meta">
 													（{c.aliases.slice(0, 3).join("、")}{c.aliases.length > 3 ? "…" : ""}）
 												</span>
 											)}
 										</span>
-										<span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+										<span className="character-merge-meta">
 											{relCount} 条关系
 										</span>
 									</button>
@@ -3821,7 +3820,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 					<div className="config-body">
 						<div className="space-y-2">
 							<p><strong>文件名:</strong> <span className="copyable" onClick={() => copyToClipboard(exportModal.fileName)} title="点击复制文件名">{exportModal.fileName}</span></p>
-							<p><strong>保存位置:</strong> <span style={{ wordWrap: "break-word" }}>Android/data/cn.helilab.proofreader/documents/characters/</span></p>
+							<p><strong>保存位置:</strong> <span className="text-break">Android/data/cn.helilab.proofreader/documents/characters/</span></p>
 							<p><strong>角色数量:</strong> {exportModal.characterCount}个</p>
 							<p><strong>关系数量:</strong> {exportModal.relationshipCount || 0}条</p>
 						</div>

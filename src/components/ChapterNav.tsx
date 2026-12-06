@@ -68,12 +68,11 @@ const ChapterItem = forwardRef<HTMLButtonElement, {
 				)}
 				{hasNoTitle && (
 					<span
-						className="suggest-title-btn"
+						className={`suggest-title-btn${isSuggesting ? " suggesting" : ""}`}
 						onClick={(e) => {
 							e.stopPropagation();
 							onSuggestTitle?.();
 						}}
-						style={{ pointerEvents: isSuggesting ? 'none' : 'auto', opacity: isSuggesting ? 0.5 : 1 }}
 					>
 						<Icons.sparkle size={14} />
 					</span>

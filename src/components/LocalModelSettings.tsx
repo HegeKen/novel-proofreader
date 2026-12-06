@@ -176,22 +176,17 @@ export function LocalModelSettings() {
 					{/* 服务状态 */}
 					<div className="form-field">
 						<label>服务状态</label>
-						<div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+						<div className="local-model-status-row">
 							<span
-								style={{
-									display: "inline-block",
-									width: "8px",
-									height: "8px",
-									borderRadius: "50%",
-									background:
-										localState.status === "ready"
-											? "var(--green)"
-											: localState.status === "connecting" || localState.status === "loading"
-												? "var(--yellow)"
-												: "var(--red)",
-								}}
+								className={`local-model-status-dot ${
+									localState.status === "ready"
+										? "ok"
+										: localState.status === "connecting" || localState.status === "loading"
+											? "warn"
+											: "error"
+								}`}
 							/>
-							<span style={{ fontSize: "13px" }}>
+							<span className="local-model-status-text">
 								{localState.status === "ready" && "服务运行中"}
 								{localState.status === "connecting" && "正在连接…"}
 								{localState.status === "loading" && "模型推理测试中…"}
@@ -217,7 +212,7 @@ export function LocalModelSettings() {
 									className="config-input"
 								/>
 							</div>
-							<div style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
+							<div className="local-model-hint">
 								Ollama 默认 http://localhost:11434，LM Studio 默认 http://localhost:1234
 							</div>
 						</div>
@@ -235,7 +230,7 @@ export function LocalModelSettings() {
 									autoComplete="new-password"
 								/>
 							</div>
-							<div style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
+							<div className="local-model-hint">
 								LM Studio 在「Server → Require API Key」开启后需填写对应密钥
 							</div>
 						</div>
@@ -265,7 +260,7 @@ export function LocalModelSettings() {
 							</button>
 						</div>
 						{localState.loadedModel && (
-							<div style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px" }}>
+							<div className="local-model-hint">
 								当前已加载模型：{localState.loadedModel}
 							</div>
 						)}
@@ -274,30 +269,18 @@ export function LocalModelSettings() {
 					{/* 推荐模型 */}
 					<div className="form-field">
 						<label>推荐模型</label>
-						<div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+						<div className="local-model-list">
 							{RECOMMENDED_MODELS.map((m) => (
-								<div
-									key={m.name}
-									style={{
-										display: "flex",
-										alignItems: "center",
-										justifyContent: "space-between",
-										padding: "8px 12px",
-										borderRadius: "var(--r-sm)",
-										background: "var(--bg-hover)",
-										fontSize: "13px",
-									}}
-								>
+								<div key={m.name} className="local-model-item">
 									<div>
-										<div style={{ fontWeight: 500 }}>
+										<div className="local-model-item-name">
 											{m.name}{" "}
-											<span style={{ color: "var(--text-muted)", fontWeight: 400 }}>{m.size}</span>
+											<span className="local-model-item-size">{m.size}</span>
 										</div>
-										<div style={{ color: "var(--text-secondary)", fontSize: "12px" }}>{m.desc}</div>
+										<div className="local-model-item-desc">{m.desc}</div>
 									</div>
 									<button
-										className="btn"
-										style={{ flexShrink: 0, padding: "4px 8px", fontSize: "12px" }}
+										className="btn local-model-copy-btn"
 										onClick={() => handleCopyCmd(m.pullCmd)}
 										title={m.pullCmd}
 									>
@@ -307,7 +290,7 @@ export function LocalModelSettings() {
 								</div>
 							))}
 						</div>
-						<div style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "8px" }}>
+						<div className="local-model-hint local-model-hint--lg">
 							提示：请先安装{" "}
 							<a href="https://ollama.ai" target="_blank" rel="noreferrer">
 								Ollama
@@ -324,17 +307,11 @@ export function LocalModelSettings() {
 					{/* 引擎状态 */}
 						<div className="form-field">
 							<label>引擎状态</label>
-							<div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+							<div className="local-model-status-row">
 								<span
-									style={{
-										display: "inline-block",
-										width: "8px",
-										height: "8px",
-										borderRadius: "50%",
-										background: builtin.engineReady ? "var(--green)" : "var(--yellow)",
-									}}
+									className={`local-model-status-dot ${builtin.engineReady ? "ok" : "warn"}`}
 								/>
-								<span style={{ fontSize: "13px" }}>
+								<span className="local-model-status-text">
 									{builtin.engineReady
 										? "推理引擎就绪"
 										: isAndroid
@@ -354,16 +331,7 @@ export function LocalModelSettings() {
 					{/* 日志静默开关 */}
 					<div className="form-field">
 						<label>日志设置</label>
-						<label
-							style={{
-								display: "flex",
-								alignItems: "center",
-								gap: "8px",
-								fontSize: "13px",
-								color: "var(--text-secondary)",
-								cursor: "pointer",
-							}}
-						>
+						<label className="local-model-checkbox">
 							<input
 								type="checkbox"
 								checked={builtin.silentLlamaLogs}
@@ -380,21 +348,14 @@ export function LocalModelSettings() {
 					{/* 系统资源 */}
 					{sys && (
 						<div
-							className="form-field"
-							style={{
-								padding: "8px 12px",
-								borderRadius: "var(--r-sm)",
-								background: "var(--bg-hover)",
-								fontSize: "13px",
-								color: "var(--text-secondary)",
-							}}
+							className="form-field local-model-system-info"
 						>
 							<div>
-								<Icons.monitor size={14} style={{ verticalAlign: "middle", marginRight: "4px" }} />
+								<Icons.monitor size={14} className="local-model-sys-icon" />
 								内存 {sys.total_memory_mb} MB · 磁盘可用 {sys.disk_available_mb} MB
 							</div>
 							{sys.disk_available_mb < 2048 && (
-								<div style={{ color: "var(--red)", fontSize: "12px", marginTop: "4px" }}>
+								<div className="local-model-warn">
 									磁盘空间不足，建议清理空间后再下载模型。
 								</div>
 							)}
@@ -404,7 +365,7 @@ export function LocalModelSettings() {
 					{/* 内置模型列表 */}
 						<div className="form-field">
 							<label>预置模型</label>
-							<div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+							<div className="local-model-list">
 								{builtin.presetModels.map((m) => {
 								const isDownloaded = builtin.downloadedModels.some((d) => d.id === m.id);
 								const isLoaded = builtin.loadedModelId === m.id;
@@ -414,62 +375,31 @@ export function LocalModelSettings() {
 								return (
 									<div
 										key={m.id}
-										style={{
-											display: "flex",
-											alignItems: "center",
-											justifyContent: "space-between",
-											padding: "8px 12px",
-											borderRadius: "var(--r-sm)",
-											background: isLoaded ? "rgba(0,0,0,0.04)" : "var(--bg-hover)",
-											fontSize: "13px",
-											border: isLoaded ? "1px solid var(--green)" : "1px solid transparent",
-										}}
+										className={`local-model-item${isLoaded ? " loaded" : ""}`}
 									>
-										<div style={{ flex: 1, minWidth: 0 }}>
-											<div style={{ fontWeight: 500 }}>
+										<div className="local-model-item-main">
+											<div className="local-model-item-name">
 												{m.name}{" "}
-												<span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+												<span className="local-model-item-size">
 													{Math.round(m.size_mb / 1024 * 10) / 10} GB
 												</span>
 												{m.recommended && (
-													<span
-														style={{
-															marginLeft: "6px",
-															padding: "1px 6px",
-															borderRadius: "var(--r-xs)",
-															background: "var(--accent)",
-															color: "#fff",
-															fontSize: "11px",
-														}}
-													>
+													<span className="local-model-badge">
 														推荐
 													</span>
 												)}
 											</div>
-											<div style={{ color: "var(--text-secondary)", fontSize: "12px" }}>{m.description}</div>
+											<div className="local-model-item-desc">{m.description}</div>
 											{isDownloading && (
-												<div
-													style={{
-														marginTop: "4px",
-														width: "100%",
-														height: "4px",
-														borderRadius: "2px",
-														background: "var(--bg-raised)",
-														overflow: "hidden",
-													}}
-												>
+												<div className="local-model-progress-track">
 													<div
-														style={{
-															width: `${progress}%`,
-															height: "100%",
-															background: "var(--accent)",
-															transition: "width 0.3s",
-														}}
+														className="local-model-progress-fill"
+														style={{ width: `${progress}%` }}
 													/>
 												</div>
 											)}
 										</div>
-										<div style={{ display: "flex", gap: "6px", flexShrink: 0, marginLeft: "8px" }}>
+										<div className="local-model-actions">
 											{!isDownloaded && (
 												<button
 													className="btn"
@@ -499,8 +429,7 @@ export function LocalModelSettings() {
 											)}
 											{isDownloaded && (
 												<button
-													className="btn"
-													style={{ color: "var(--red)" }}
+													className="btn local-model-danger-btn"
 													onClick={() => handleDeleteBuiltin(m.id)}
 												>
 													<Icons.trash2 size={12} />
@@ -518,12 +447,12 @@ export function LocalModelSettings() {
 								<label>
 									导入模型
 									{builtin.modelsDir && (
-										<span style={{ fontWeight: 400, fontSize: "12px", color: "var(--text-muted)", marginLeft: "8px" }}>
+										<span className="local-model-dir">
 											存储目录: {builtin.modelsDir}
 										</span>
 									)}
 								</label>
-								<div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+								<div className="local-model-import-row">
 									<button
 										className="btn"
 										onClick={handleImportBuiltin}
@@ -544,7 +473,7 @@ export function LocalModelSettings() {
 											<Icons.externalLink size={14} />打开文件夹
 										</button>
 									)}
-									<span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+									<span className="local-model-hint local-model-hint--inline">
 										选择已下载的 .gguf 文件导入
 									</span>
 								</div>
@@ -554,33 +483,24 @@ export function LocalModelSettings() {
 							{builtin.importedModels.length > 0 && (
 								<div className="form-field">
 									<label>已导入模型</label>
-									<div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+									<div className="local-model-list">
 										{builtin.importedModels.map((m) => {
 											const isLoaded = builtin.loadedModelId === m.id;
 											return (
 												<div
 													key={m.id}
-													style={{
-														display: "flex",
-														alignItems: "center",
-														justifyContent: "space-between",
-														padding: "8px 12px",
-														borderRadius: "var(--r-sm)",
-														background: isLoaded ? "rgba(0,0,0,0.04)" : "var(--bg-hover)",
-														fontSize: "13px",
-														border: isLoaded ? "1px solid var(--green)" : "1px solid transparent",
-													}}
+													className={`local-model-item${isLoaded ? " loaded" : ""}`}
 												>
-													<div style={{ flex: 1, minWidth: 0 }}>
-														<div style={{ fontWeight: 500 }}>
+													<div className="local-model-item-main">
+														<div className="local-model-item-name">
 															{m.name}
-															<span style={{ color: "var(--text-muted)", fontWeight: 400, marginLeft: "8px" }}>
+															<span className="local-model-item-size local-model-item-size--spaced">
 																{Math.round(m.size_mb / 1024 * 10) / 10} GB
 															</span>
 														</div>
-														<div style={{ color: "var(--text-secondary)", fontSize: "12px" }}>{m.description}</div>
+														<div className="local-model-item-desc">{m.description}</div>
 													</div>
-													<div style={{ display: "flex", gap: "6px", flexShrink: 0, marginLeft: "8px" }}>
+													<div className="local-model-actions">
 														{!isLoaded && (
 															<button
 																className="btn"
@@ -596,8 +516,7 @@ export function LocalModelSettings() {
 															</button>
 														)}
 														<button
-															className="btn"
-															style={{ color: "var(--red)" }}
+															className="btn local-model-danger-btn"
 															onClick={() => handleDeleteBuiltin(m.id)}
 														>
 															<Icons.trash2 size={12} />

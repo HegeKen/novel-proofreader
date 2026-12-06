@@ -2,16 +2,17 @@ import { useState, useEffect } from "react";
 import { Users, Cloud, MessageSquare, Loader2, CheckCircle2, XCircle } from "lucide-react";
 import { Icons } from "./Icons";
 import { Modal } from "./Modal";
-import { Select } from "./Select";
 import { Button } from "./Button";
 import { EmptyState } from "./EmptyState";
 import { DiffModal } from "./DiffModal";
 import { logger } from "../utils/logger";
 import { useUIStore } from "../stores/uiStore";
 import { WEB_VERSION, getCurrentVersion } from "../utils/version";
+import { getBuildTarget, getBuildTargetLabel } from "../lib/backend/runtime";
 
 import { fetchLatestReleaseWithAssets, fetchAllReleases, getAllAssetsByPlatform, tryDownloadWithMirrors, downloadFromMirror, getMirrorUrl, GITHUB_MIRRORS, CORS_PROXIES, compareVersions, type GitHubRelease, type MirrorSource } from "../utils/githubApi";
 import { formatFileSize } from "../utils/formatters";
+import { parseURLParams, updateURLParams } from "../utils/urlParams";
 
 interface HomePageProps {
 	onStart?: () => void;
@@ -21,9 +22,10 @@ export function HomePage({ onStart }: HomePageProps) {
 	const [release, setRelease] = useState<GitHubRelease | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [allReleases, setAllReleases] = useState<GitHubRelease[]>([]);
-	const [showDownloadModal, setShowDownloadModal] = useState(false);
+	// 弹窗开关：初始值从 URL 读取，刷新后自动回落原状态
+	const [showDownloadModal, setShowDownloadModal] = useState<boolean>(() => parseURLParams().modal === "download");
 	const [downloadingAsset, setDownloadingAsset] = useState<string | null>(null);
-	const [showDiffModal, setShowDiffModal] = useState(false);
+	const [showDiffModal, setShowDiffModal] = useState<boolean>(() => parseURLParams().modal === "diff");
 
 	// 镜像源选择弹窗状态
 	const [mirrorPickerAsset, setMirrorPickerAsset] = useState<{ url: string; fileName: string; displayName: string; size: number } | null>(null);
@@ -37,6 +39,28 @@ export function HomePage({ onStart }: HomePageProps) {
 	// 版本比对状态
 	const [currentVersion, setCurrentVersion] = useState<string>("");
 	const [hasUpdate, setHasUpdate] = useState(false);
+
+	// 按实际打包主体显示按钮文案（macOS / Windows / Linux / Android / 网页版）
+	const buildTarget = getBuildTarget();
+	const targetLabel = getBuildTargetLabel(buildTarget);
+	const isWebBuild = buildTarget === "web";
+
+	// 下载弹窗：是否显示全部平台的安装包（桌面端默认只显示当前平台，网页默认全部）
+	const [showAllPlatforms, setShowAllPlatforms] = useState<boolean>(isWebBuild);
+
+	// 把当前打开的弹窗编码进 URL（download/diff），刷新后自动回落；离开首页时清理
+	useEffect(() => {
+		const modal: "download" | "diff" | undefined = showDownloadModal
+			? "download"
+			: showDiffModal
+				? "diff"
+				: undefined;
+		updateURLParams({ modal });
+		return () => {
+			// 组件卸载（离开首页）时清掉弹窗参数，避免主界面 URL 残留
+			updateURLParams({ modal: undefined });
+		};
+	}, [showDownloadModal, showDiffModal]);
 
 	useEffect(() => {
 		(async () => {
@@ -121,6 +145,10 @@ export function HomePage({ onStart }: HomePageProps) {
 		if (lowerName.includes("arm")) return "ARM";
 		return "通用";
 	};
+
+	// 是否为「内置模型推理架构」版本（资产名含 local-llm）
+	const isLLMAsset = (fileName: string): boolean =>
+		fileName.toLowerCase().includes("local-llm");
 
 	const getFileExtension = (fileName: string): string => {
 		const match = fileName.match(/\.([^.]+)$/);
@@ -266,7 +294,10 @@ export function HomePage({ onStart }: HomePageProps) {
 	const renderDownloadButton = (asset: NonNullable<GitHubRelease>["assets"][0], platformKey: string, index: number, isDownloading: boolean) => {
 		const arch = getArchitecture(asset.name);
 		const ext = getFileExtension(asset.name);
+		const isLLM = isLLMAsset(asset.name);
+		const editionLabel = isLLM ? "内置模型推理架构" : "标准版";
 		const displayName = platformKey === "macos" ? arch : `${arch} (${ext})`;
+		const fullName = `${displayName} · ${editionLabel}`;
 		return (
 			<div key={index} className="download-asset-wrapper">
 				<button
@@ -282,10 +313,16 @@ export function HomePage({ onStart }: HomePageProps) {
 						)}
 					</div>
 					<div className="asset-info">
-						<span className="asset-name">{displayName}</span>
-						<span className="asset-size">
-							{isDownloading ? "下载中..." : formatFileSize(asset.size)}
-						</span>
+						<div className="asset-line">
+							<span className="asset-name">{displayName}</span>
+							<span className="asset-size">
+								{isDownloading ? "下载中..." : formatFileSize(asset.size)}
+							</span>
+						</div>
+						<div className="asset-line">
+							<span className={`asset-edition-badge ${isLLM ? "llm" : "standard"}`}>{editionLabel}</span>
+							<span className="asset-version">{release?.tag_name ?? ""}</span>
+						</div>
 					</div>
 				</button>
 				<button
@@ -293,7 +330,7 @@ export function HomePage({ onStart }: HomePageProps) {
 					title="选择下载源"
 					onClick={(e) => {
 						e.stopPropagation();
-						handleOpenMirrorPicker(asset.browser_download_url, asset.name, displayName, asset.size);
+						handleOpenMirrorPicker(asset.browser_download_url, asset.name, fullName, asset.size);
 					}}
 				>
 					<Icons.chevronDown size={14} />
@@ -318,7 +355,7 @@ export function HomePage({ onStart }: HomePageProps) {
 				<div className="header-right">
 					{onStart && (
 						<Button onClick={handleStartApp} icon={<Icons.book size={16} />}>
-							使用网页版
+							使用{targetLabel.edition}
 						</Button>
 					)}
 					<Button onClick={() => setShowDownloadModal(true)} icon={<Icons.download size={16} />}>
@@ -344,7 +381,7 @@ export function HomePage({ onStart }: HomePageProps) {
 					<div className="hero-actions">
 						<button className="btn" onClick={handleStartApp}>
 							<Icons.book size={20} />
-							<span>立即体验网页版 V{WEB_VERSION}</span>
+							<span>{isWebBuild ? `立即体验网页版 V${WEB_VERSION}` : `立即体验 ${targetLabel.app}`}</span>
 						</button>
 						<button className="btn" onClick={() => setShowDiffModal(true)}>
 							<Icons.compare size={20} />
@@ -444,14 +481,27 @@ export function HomePage({ onStart }: HomePageProps) {
 			{/* 下载应用弹窗 */}
 			<Modal open={showDownloadModal} onClose={() => setShowDownloadModal(false)} title="下载应用" icon={<Icons.download size={16} />}>
 				<div className="config-section">
-					<div className="api-mirror-selector">
-						<Icons.server size={14} />
-						<Select
-							value={String(selectedApiProxyIndex)}
-							onChange={(v) => setSelectedApiProxyIndex(parseInt(v, 10))}
-							options={CORS_PROXIES.map((p, i) => ({ value: String(i), label: p.name }))}
-							className="api-mirror-select"
-						/>
+					<div className="api-mirror-radio-group" role="radiogroup" aria-label="API 请求源">
+						<span className="api-mirror-radio-label">
+							<Icons.server size={14} />
+							API 源
+						</span>
+						{CORS_PROXIES.map((p, i) => (
+							<label
+								key={p.name}
+								className={`api-mirror-radio ${selectedApiProxyIndex === i ? "active" : ""}`}
+								title={p.description}
+							>
+								<input
+									type="radio"
+									name="api-proxy"
+									value={String(i)}
+									checked={selectedApiProxyIndex === i}
+									onChange={() => setSelectedApiProxyIndex(i)}
+								/>
+								<span>{p.name}</span>
+							</label>
+						))}
 					</div>
 				</div>
 				{hasUpdate && release?.tag_name && (
@@ -475,6 +525,19 @@ export function HomePage({ onStart }: HomePageProps) {
 							</p>
 						</div>
 						<div className="config-section">
+							<label className="platforms-toggle toggle-label-inline">
+								<span className="toggle-switch-small">
+									<input
+										type="checkbox"
+										checked={showAllPlatforms}
+										onChange={(e) => setShowAllPlatforms(e.target.checked)}
+									/>
+									<span className="toggle-slider-small"></span>
+								</span>
+								<span className="toggle-text-small">显示全部平台安装包{isWebBuild ? "（网页版默认开启）" : ""}</span>
+							</label>
+						</div>
+						<div className="config-section">
 							<div className="download-platforms-list">
 								{[
 									{ key: "macos", name: "macOS", icon: Icons.laptop },
@@ -482,11 +545,24 @@ export function HomePage({ onStart }: HomePageProps) {
 									{ key: "linux", name: "Linux", icon: Icons.server },
 									{ key: "android", name: "Android", icon: Icons.smartphone },
 								].map(platform => {
+									// 桌面端默认只显示当前平台；开启「全部」或网页/未知平台时显示全部
+									const showThis =
+										showAllPlatforms ||
+										buildTarget === "web" ||
+										buildTarget === "unknown" ||
+										platform.key === buildTarget;
+									if (!showThis) return null;
 									const assets = getAllAssetsByPlatform(release.assets, platform.key as "macos" | "windows" | "linux" | "android");
 									if (assets.length === 0) return null;
+									// 标准版（不内置模型推理架构）排前，内置模型推理架构版本排后（稳定排序，不打乱原有架构顺序）
+									const sortedAssets = [...assets].sort((a, b) => {
+										const aLLM = isLLMAsset(a.name) ? 1 : 0;
+										const bLLM = isLLMAsset(b.name) ? 1 : 0;
+										return aLLM - bLLM;
+									});
 									const assetPairs: typeof assets[] = [];
-									for (let i = 0; i < assets.length; i += 2) {
-										assetPairs.push(assets.slice(i, i + 2));
+									for (let i = 0; i < sortedAssets.length; i += 2) {
+										assetPairs.push(sortedAssets.slice(i, i + 2));
 									}
 									return (
 										<div key={platform.key} className="download-platform-section">

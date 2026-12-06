@@ -67,7 +67,7 @@ export function FirstRunGuideModal({ open, onClose, onOpenConfig }: Props) {
 			{/* 系统资源检测 */}
 			{sys && (
 				<div className="guide-system-info">
-					<Icons.monitor size={14} style={{ verticalAlign: "middle", marginRight: "4px" }} />
+					<Icons.monitor size={14} className="icon-inline-middle" />
 					本机内存 {Math.round(sys.total_memory_mb / 1024)} GB · 磁盘可用{" "}
 					{Math.round(sys.disk_available_mb / 1024)} GB
 					{diskLow && (

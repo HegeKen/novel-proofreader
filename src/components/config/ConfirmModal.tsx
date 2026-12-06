@@ -44,7 +44,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 				</>
 			}
 		>
-			<p style={{ whiteSpace: "pre-wrap", lineHeight: 1.7, margin: 0 }}>{message}</p>
+			<p className="modal-message-text">{message}</p>
 		</Modal>
 	);
 };

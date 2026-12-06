@@ -39,7 +39,7 @@ export function CharacterCard({
 	return (
 		<div className={`character-card ${isExpanded ? 'expanded' : ''}`}>
 			<div className="character-card-content">
-				<div className="character-main-section" onClick={onToggleExpand} style={{ cursor: 'pointer' }}>
+				<div className="character-main-section" onClick={onToggleExpand}>
 					<div className="character-avatar">
 					<CharacterAvatar character={character} className="avatar-circle" textClassName="avatar-text" />
 				</div>
@@ -77,7 +77,7 @@ export function CharacterCard({
 							className="action-btn expend"
 							title="展开/折叠"
 						>
-							<Icons.chevronDown size={16} style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s' }} />
+							<Icons.chevronDown size={16} className="character-card-chevron" />
 						</button>
 					</div>
 				</div>

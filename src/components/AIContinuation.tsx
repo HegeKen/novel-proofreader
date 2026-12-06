@@ -191,12 +191,11 @@ export function AIContinuation() {
 					以下内容由AI根据角色设定、世界观和当前章节上下文生成，将追加到最后一章末尾。
 				</div>
 				<AutoResizeTextarea
-					className="config-input"
+					className="config-input continuation-content"
 					value={continuationContent}
 					readOnly
 					rows={20}
 					maxHeight={720}
-					style={{ fontSize: "14px", lineHeight: "1.8", fontFamily: "inherit" }}
 				/>
 			</Modal>
 		</>

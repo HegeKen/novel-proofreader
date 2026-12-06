@@ -7,14 +7,19 @@ pub mod events;
 pub mod fs;
 pub mod rpc;
 
-use axum::extract::{DefaultBodyLimit, Json};
+use axum::extract::{DefaultBodyLimit, Json, Request, State};
+use axum::http::{header, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
+use std::path::Path;
+use std::sync::Arc;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -56,19 +61,81 @@ async fn health() -> Json<serde_json::Value> {
     }))
 }
 
+/// 校验访问令牌
+///
+/// 支持三种携带方式：`X-Auth-Token` 请求头、`Authorization: Bearer <token>`、
+/// 以及查询参数 `?token=`（SSE 的 EventSource 无法自定义请求头，只能走查询参数）。
+async fn require_token(
+    State(token): State<Arc<String>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let headers = request.headers();
+    let provided = headers
+        .get("x-auth-token")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| {
+            headers
+                .get(header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.strip_prefix("Bearer "))
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            request.uri().query().and_then(|query| {
+                query.split('&').find_map(|pair| {
+                    let mut parts = pair.splitn(2, '=');
+                    match (parts.next(), parts.next()) {
+                        (Some("token"), Some(value)) if !value.is_empty() => Some(value.to_string()),
+                        _ => None,
+                    }
+                })
+            })
+        });
+
+    if provided.as_deref() == Some(token.as_str()) {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "未授权：缺少或错误的访问令牌" })),
+        )
+            .into_response()
+    }
+}
+
 /// 构造路由
-fn app_router(web_root: &std::path::Path) -> Router {
+fn app_router(web_root: &Path) -> Router {
     let index = web_root.join("index.html");
     let static_service = ServeDir::new(web_root.to_path_buf()).fallback(ServeFile::new(index));
 
-    Router::new()
-        .route("/api/health", get(health))
+    // 需要鉴权的接口：RPC/事件/流式推理/服务端文件浏览
+    let protected = Router::new()
         .route("/api/rpc", post(rpc::rpc_handler))
         .route("/api/events", get(events::sse_handler))
         .route("/api/llm/stream", post(llm_stream_handler))
         .route("/api/fs/roots", get(fs::roots))
         .route("/api/fs/list", get(fs::list))
-        .route("/api/fs/read", get(fs::read))
+        .route("/api/fs/read", get(fs::read));
+
+    let protected = match config::auth_token() {
+        Some(token) => {
+            println!("[Web] 已启用访问令牌校验（PROOFREADER_AUTH_TOKEN）");
+            protected.layer(middleware::from_fn_with_state(Arc::new(token), require_token))
+        }
+        None => {
+            eprintln!(
+                "[Web] 警告：未设置 PROOFREADER_AUTH_TOKEN，RPC 与文件接口对任何能访问该端口的人开放；\
+                 请仅部署在可信网络，或设置令牌后访问 http://<host>:<port>/?token=<令牌>"
+            );
+            protected
+        }
+    };
+
+    Router::new()
+        .route("/api/health", get(health))
+        .merge(protected)
         .fallback_service(static_service)
         // 小说原文经 RPC 传入时可能较大，放宽请求体上限
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))

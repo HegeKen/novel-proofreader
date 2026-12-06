@@ -195,6 +195,10 @@ function extractDetailError(body: string): string | null {
 const RETRYABLE_STATUS_CODES = [429, 500, 502, 503, 504];
 const MAX_RETRIES = 3;
 const INITIAL_RETRY_DELAY = 1000;
+/** 单次请求的输出预算下限（与 CHANGELOG 记录保持一致，避免超过模型输出上限被拒） */
+const MAX_OUTPUT_TOKENS_MIN = 65536;
+/** 遵循服务端 Retry-After 时的等待上限，防止被异常值长时间挂起 */
+const MAX_RETRY_AFTER_MS = 60_000;
 
 /** API 格式与响应结构不匹配（属于配置错误，重试无意义） */
 class ApiFormatMismatchError extends Error {}
@@ -223,17 +227,40 @@ function isPermanentFailure(provider: AIProvider, status: number, body: string):
 	return false;
 }
 
-async function waitForRetry(attempt: number, signal?: AbortSignal): Promise<void> {
-	const delay = INITIAL_RETRY_DELAY * Math.pow(2, attempt) + Math.random() * 500;
+/** 解析 Retry-After 响应头（秒数或 HTTP 日期），返回毫秒；无法解析时返回 null */
+function parseRetryAfter(value: string | null): number | null {
+	if (!value) return null;
+	const seconds = Number(value.trim());
+	if (Number.isFinite(seconds) && seconds >= 0) {
+		return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
+	}
+	const date = Date.parse(value);
+	if (!Number.isNaN(date)) {
+		return Math.min(Math.max(date - Date.now(), 0), MAX_RETRY_AFTER_MS);
+	}
+	return null;
+}
+
+async function waitForRetry(
+	attempt: number,
+	signal?: AbortSignal,
+	retryAfterMs?: number | null,
+): Promise<void> {
+	const delay = retryAfterMs ?? (INITIAL_RETRY_DELAY * Math.pow(2, attempt) + Math.random() * 500);
 	if (!signal) {
 		return new Promise(resolve => setTimeout(resolve, delay));
 	}
 	return new Promise((resolve, reject) => {
-		const timer = setTimeout(resolve, delay);
-		signal.addEventListener("abort", () => {
+		const onAbort = () => {
 			clearTimeout(timer);
 			reject(createAbortError());
-		}, { once: true });
+		};
+		const timer = setTimeout(() => {
+			// 正常等待结束后移除监听，避免反复重试时监听器累积
+			signal.removeEventListener("abort", onAbort);
+			resolve();
+		}, delay);
+		signal.addEventListener("abort", onAbort, { once: true });
 	});
 }
 
@@ -320,7 +347,7 @@ export async function sendChatCompletion(
 			: `${baseUrl}/chat/completions`;
 
 	const promptTokens = Math.floor(messages.reduce((acc, m) => acc + (m.content?.length || 0), 0) * 0.5);
-	const minMaxTokens = Math.max(131072, Math.floor(promptTokens * 1.5));
+	const minMaxTokens = Math.max(MAX_OUTPUT_TOKENS_MIN, Math.floor(promptTokens * 1.5));
 
 	let headers: Record<string, string>;
 	let body: Record<string, unknown>;
@@ -372,7 +399,7 @@ export async function sendChatCompletion(
 					attempt < MAX_RETRIES - 1
 				) {
 					logger.warn(`AI 请求失败，准备重试 (attempt ${attempt + 1}/${MAX_RETRIES})`, { status: resp.status });
-					await waitForRetry(attempt, signal);
+					await waitForRetry(attempt, signal, parseRetryAfter(resp.headers.get("retry-after")));
 					continue;
 				}
 

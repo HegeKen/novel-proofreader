@@ -236,7 +236,7 @@ export function LocalEmotionConfigSection() {
 			</div>
 
 			{enabled && (
-				<div className="local-tts-section" style={{ marginTop: 8 }}>
+				<div className="local-tts-section local-tts-section--spaced">
 					<p className="section-hint">
 						基于中文 RoBERTa 多标签情感模型（28 种细粒度情绪 + 3 种情感基调），结合上文语境判断段落情绪，
 						再按引号切分旁白/对话并套用朗读标签。

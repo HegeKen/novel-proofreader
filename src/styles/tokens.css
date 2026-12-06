@@ -44,6 +44,10 @@
 	--border: rgba(255, 255, 255, 0.1);
 	--border-strong: rgba(255, 255, 255, 0.18);
 
+	/* 主色块上的文字色 / 极淡的叠加底色 */
+	--on-accent: #ffffff;
+	--bg-subtle: rgba(0, 0, 0, 0.04);
+
 	/* Shadow - 更细腻的阴影 */
 	--shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
 	--shadow-md: 0 8px 24px rgba(0, 0, 0, 0.4);
@@ -190,7 +194,160 @@
 
 	/* 阅读模式「跟随主题」的阅读面与文字色 */
 	--reading-bg: #1b1c24;
-	--reading-text: #e6e6ea}
+	--reading-text: #e6e6ea;
+
+	/* ── 遮罩 / 叠加层（黑色）─────────────────────────────────
+	   与 App.css 中原有的 rgba(0, 0, 0, a) 字面量逐一对应，取值完全相同，
+	   深浅主题一致（不在 [data-theme="light"] 中覆盖）。 */
+	--scrim-strong: rgba(0, 0, 0, 0.5); /* 弹窗全屏遮罩 */
+	--scrim-medium: rgba(0, 0, 0, 0.4); /* 视图暗角 / 图形投影 */
+	--scrim-dark: rgba(0, 0, 0, 0.3); /* 深色按压底 / 卡片投影 */
+	--scrim-soft: rgba(0, 0, 0, 0.25); /* 头像文字投影 */
+	--scrim-base: rgba(0, 0, 0, 0.2); /* 头像 / 按钮投影 */
+	--scrim-line: rgba(0, 0, 0, 0.12); /* 卡片悬停投影 */
+	--scrim-dim: rgba(0, 0, 0, 0.1); /* 进度条底槽 */
+	--scrim-faint: rgba(0, 0, 0, 0.08); /* 亮色模式卡片投影 / 描边 */
+	--scrim-whisper: rgba(0, 0, 0, 0.05); /* 极淡投影 / 悬停底 */
+	--scrim-veil: rgba(0, 0, 0, 0.03); /* 极淡底色 */
+
+	/* ── 反白叠加（白色）─────────────────────────────────────
+	   彩色底上的高光描边与悬停层，深浅主题取值一致。 */
+	--sheen-strong: rgba(255, 255, 255, 0.3);
+	--sheen-soft: rgba(255, 255, 255, 0.2);
+
+	/* ── 差异高亮固定色（RGB 分量）───────────────────────────
+	   原值分别为 #f7768e / #9ece6a / #7aa2f7，深浅主题均为常量；
+	   按项目既有习惯以 rgba(var(--diff-*-rgb), a) 组合不同透明度。 */
+	--diff-remove-rgb: 247, 118, 142;
+	--diff-add-rgb: 158, 206, 106;
+	--diff-blue-rgb: 122, 162, 247;
+
+	/* 关系图连线与箭头（App.css 与 SVG marker 共用同一取值） */
+	--graph-edge: #8b4513;
+
+	/* 校对错误类型语义色（深浅主题一致，通过 .error-type-badge.{type} 使用） */
+	--error-typo: #ff4d4f;
+	--error-format: #faad14;
+	--error-grammar: #1677ff;
+	--error-punctuation: #52c41a;
+	--error-variant: #9254de;
+	--error-network: #722ed1;
+
+	/* ── 扩展色板 ──────────────────────────────────────────────
+	   以下取值来自 App.css 中的历史字面量，集中定义以便统一调整；
+	   除注明主题相关的令牌外，深浅主题保持一致。 */
+	--red-strong: #dc2626;
+	--red-deep: #b91c1c;
+	--red-danger: #dc3545;
+	--red-bright: #ff4d4d;
+	--red-bright-hover: #ff3333;
+	--red-light: #f87171;
+	--green-strong: #16a34a;
+	--green-deep: #389e0d;
+	--green-deep-text: #15803d;
+	--green-light: #73d13d;
+	--indigo: #818cf8;
+	--indigo-strong: #5856d6;
+	--blue-strong: #60a5fa;
+	--blue-soft: #93c5fd;
+	--purple: #a855f7;
+	--pink-light: #ff6b81;
+	--pink-soft: #fce7f3;
+	--pink-soft-strong: #fbcfe8;
+	--yellow-soft: #fcd34d;
+	--amber: #faad14;
+	--amber-deep: #d48806;
+	--neutral-strong: #666666;
+	--neutral-mid: #9ca3af;
+	--neutral-deep: #6b7280;
+	--neutral-dark: #4b5563;
+	--gray-line: #dddddd;
+	--gray-bg: #eeeeee;
+	--bg-deep: #0f0f23;
+	--on-warning: #000000;
+
+	/* RGB 分量：供 rgba(var(--x-rgb), a) 使用 */
+	--success-rgb: 16, 185, 129;
+	--indigo-rgb: 79, 70, 229;
+	--purple-rgb: 168, 85, 247;
+	--pink-rgb: 244, 114, 182;
+	--ios-pink: #ff2d55;
+	--ios-pink-rgb: 255, 45, 85;
+	--ios-blue-rgb: 10, 132, 255;
+	--violet-rgb: 191, 90, 242;
+	--warning-rgb: 255, 200, 100;
+	--orange-rgb: 255, 149, 0;
+	--amber-rgb: 250, 173, 20;
+	--antd-green-rgb: 82, 196, 26;
+	--neutral-strong-rgb: 102, 102, 102;
+
+	/* 反白叠加补充（白色） */
+	--sheen-hover: rgba(255, 255, 255, 0.35);
+	--sheen-veil: rgba(255, 255, 255, 0.95);
+	--sheen-strong-soft: rgba(255, 255, 255, 0.92);
+	--sheen-quiet: rgba(255, 255, 255, 0.75);
+	--sheen-faint: rgba(255, 255, 255, 0.05);
+
+	/* 遮罩补充（黑色） */
+	--scrim-hairline: rgba(0, 0, 0, 0.06);
+	--scrim-soft-strong: rgba(0, 0, 0, 0.15);
+
+	/* ── 阅读背景预设（固定纸张色，不随主题切换） ────────────── */
+	--reading-white-bg: #ffffff;
+	--reading-white-text: #333333;
+	--reading-cream-bg: #fdf6e3;
+	--reading-cream-text: #5c4a32;
+	--reading-sepia-bg: #f4e4bc;
+	--reading-sepia-text: #5c4033;
+	--reading-mint-bg: #e8f5e9;
+	--reading-mint-text: #2e4a3e;
+	--reading-sky-bg: #e3f2fd;
+	--reading-sky-text: #1565c0;
+	--reading-lavender-bg: #f3e5f5;
+	--reading-lavender-text: #6a1b9a;
+	--reading-peach-bg: #ffebee;
+	--reading-peach-text: #b71c1c;
+	--reading-sage-bg: #efebe9;
+	--reading-sage-text: #4e342e;
+	--reading-slate-bg: #eceff1;
+	--reading-slate-text: #37474f;
+	--reading-dark-bg: #2c2c2c;
+	--reading-dark-text: #e0e0e0;
+	--reading-default-text: #333333;
+
+	/* ── 模型提供商品牌色 ────────────────────────────────────── */
+	--brand-default: #0ea561;
+	--brand-qwen: #615ced;
+	--brand-glm: #3b5998;
+
+	/* ── 关系图羊皮纸画布（固定装饰色，不随主题切换） ────────── */
+	--art-parchment-deep: #2a2218;
+	--art-parchment: #3d3225;
+	--art-parchment-border: #5c4a36;
+	--art-paper-line: rgba(139, 119, 101, 0.1);
+	--art-wash-warm: rgba(180, 140, 100, 0.15);
+	--art-wash-warm-soft: rgba(160, 120, 80, 0.1);
+	--art-node-fill: #f5f0e8;
+	--art-node-stroke: #8b7355;
+	--art-wax-light: #c9302c;
+	--art-wax-mid: #8b1a1a;
+	--art-wax-dark: #5c1010;
+	--art-edge-pink: #ff2d55;
+	--art-edge-cyan: #00d4ff;
+	--art-edge-rose: #ff6b9d;
+	--art-edge-rose-strong: #ff2d92;
+	--art-edge-indigo: #5856d6;
+	--art-ink-gray: #8e8e93;
+	--art-ink-red: #d32f2f;
+	--art-ink: #1a1a1a;
+	--art-ink-shadow: rgba(255, 255, 255, 0.8);
+	--art-ink-blue: #1976d2;
+	--art-paper: #fff9c4;
+	--art-paper-gold: #d4a017;
+	--art-ink-brown: #3e2723;
+	--art-ink-yellow: #ffeb3b;
+	--art-ink-orange: #f57f17}
+
 
 /* Light Theme */
 [data-theme="light"] {
@@ -233,6 +390,10 @@
 	--border: rgba(0, 0, 0, 0.1);
 	--border-strong: rgba(0, 0, 0, 0.18);
 
+	/* 主色块上的文字色 / 极淡的叠加底色 */
+	--on-accent: #ffffff;
+	--bg-subtle: rgba(0, 0, 0, 0.04);
+
 	/* Shadow */
 	--shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.08);
 	--shadow-md: 0 8px 32px rgba(0, 0, 0, 0.12);
@@ -272,4 +433,7 @@
 
 	/* 阅读模式「跟随主题」- 亮色主题用米色纸 */
 	--reading-bg: #fdf6e3;
-	--reading-text: #333333}
+	--reading-text: #333333;
+
+	/* 沉浸式全局面板底色（文本对比等全屏弹窗）- 亮色主题用浅灰，与深色 #0f0f23 对应 */
+	--bg-deep: #f5f5f7}

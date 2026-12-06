@@ -1283,15 +1283,14 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 						</button>
 					) : (
 						<Select
-							className="graph-filter"
+							className="graph-filter graph-filter--sized"
 							value={externalFocusedId || ""}
 							onChange={(value) => onFocusedChange(value || null)}
 							options={[
 								{ value: "", label: "全部角色" },
 								...characters.map((c) => ({ value: c.id, label: c.name })),
 							]}
-							style={{ minWidth: "120px", maxWidth: "200px" }}
-						/>
+							/>
 					)}
 
 				</div>
@@ -1324,7 +1323,7 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 								refY="3.5"
 								orient="auto"
 							>
-								<polygon points="0 0, 10 3.5, 0 7" fill="#8b4513" />
+								<polygon points="0 0, 10 3.5, 0 7" fill="var(--graph-edge)" />
 							</marker>
 							<marker
 								id="arrowhead-start"
@@ -1334,7 +1333,7 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 								refY="3.5"
 								orient="auto"
 							>
-								<polygon points="10 0, 0 3.5, 10 7" fill="#8b4513" />
+								<polygon points="10 0, 0 3.5, 10 7" fill="var(--graph-edge)" />
 							</marker>
 						</defs>
 

@@ -13,8 +13,8 @@ const WS_OPT = `${WS}*`;
 
 /** 卷名正则 */
 const VOLUME_PATTERNS = [
-	new RegExp(`(?:^|\\n)\\s*(第[一二三四五六七八九十百千万零\\d]+卷(?:${WS_PLUS}[^\\n]+)?)`, 'g'),
-	new RegExp(`(?:^|\\n)\\s*(卷[一二三四五六七八九十百千万零\\d]+(?:${WS_PLUS}[^\\n]+)?)`, 'g'),
+	new RegExp(`(?:^|\\n)\\s*(第[一二三四五六七八九十百千万零〇\\d]+卷(?:${WS_PLUS}[^\\n]+)?)`, 'g'),
+	new RegExp(`(?:^|\\n)\\s*(卷[一二三四五六七八九十百千万零〇\\d]+(?:${WS_PLUS}[^\\n]+)?)`, 'g'),
 	new RegExp(`(?:^|\\n)\\s*(Vol\\.?\\s*\\d+(?:${WS_PLUS}[^\\n]+)?)`, 'gi'),
 	new RegExp(`(?:^|\\n)\\s*(Volume\\s*\\d+(?:${WS_PLUS}[^\\n]+)?)`, 'gi'),
 ];
@@ -26,10 +26,11 @@ const VOLUME_PATTERNS = [
 // \u5EFF=廿(二十) \u5341=卅(三十) \u534C=卌(四十)
 const KANGXI_DIGITS = '\\u2F00\\u2F02\\u2F03\\u2F04\\u2F05\\u2F06\\u2F07\\u2F08\\u2F09\\u2F0A\\u2F0B\\u2F17';
 const ARCHAIC_DIGITS = '廿卅卌';
-/** 章节号可用数字字符（普通数字、汉字数字、全角数字、康熙部首数字变体、古文数字） */
-const CHAPTER_DIGITS = `\\d一二三四五六七八九十百千万零０１２３４５６７８９${KANGXI_DIGITS}${ARCHAIC_DIGITS}`;
+/** 章节号可用数字字符（普通数字、汉字数字、全角数字、康熙部首数字变体、古文数字）。
+ *  注意含「〇」(U+3007)：与「零」同为数字 0 的常见写法（如"第〇章 引子""二〇二四年"），不可遗漏 */
+const CHAPTER_DIGITS = `\\d一二三四五六七八九十百千万零〇０１２３４５６７８９${KANGXI_DIGITS}${ARCHAIC_DIGITS}`;
 /** "首位汉字数字"模式用：第一位允许汉字数字（不含"一"，避免"一章"等误判），其后任意 */
-const CHAPTER_DIGITS_LEAD = `\\d二三四五六七八九十百千万零０１２３４５６７８９\\u2F02\\u2F03\\u2F04\\u2F05\\u2F06\\u2F07\\u2F08\\u2F09\\u2F0A\\u2F0B\\u2F17${ARCHAIC_DIGITS}`;
+const CHAPTER_DIGITS_LEAD = `\\d二三四五六七八九十百千万零〇０１２３４５６７８９\\u2F02\\u2F03\\u2F04\\u2F05\\u2F06\\u2F07\\u2F08\\u2F09\\u2F0A\\u2F0B\\u2F17${ARCHAIC_DIGITS}`;
 /** 章节后缀字（含"话"，兼容"第X话"；不带"第"的裸数字模式不含"话"，避免"二话不说"等误判） */
 const CHAPTER_SUFFIX = '章回节部篇话話';
 
@@ -421,7 +422,7 @@ export function getNonEmptyParagraphs(text: string): string[] {
 export function isDefaultChapterTitle(title: string): boolean {
 	return (
 		!title ||
-		/^第[\d一二三四五六七八九十]+[章回]$/.test(title) ||
+		/^第[\d零〇一二三四五六七八九十百千万]+[章回]$/.test(title) ||
 		/^(Chapter|Part) \d+$/.test(title)
 	);
 }

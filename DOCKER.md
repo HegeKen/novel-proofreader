@@ -121,7 +121,7 @@ sudo chown -R 1000:1000 data config
 不使用 Compose 时：
 
 ```bash
-docker build -t novel-proofreader:0.21.1 .
+docker build -t novel-proofreader:0.22.0 .
 
 docker run -d \
   --name novel-proofreader \
@@ -132,7 +132,7 @@ docker run -d \
   -v proofreader-config:/home/app/.config \
   --shm-size=1g \
   --restart unless-stopped \
-  novel-proofreader:0.21.1
+  novel-proofreader:0.22.0
 ```
 
 指定构建参数：
@@ -142,7 +142,7 @@ docker build \
   --build-arg WITH_LOCAL_LLM=1 \
   --build-arg NODE_VERSION=24.22.2 \
   --build-arg PNPM_VERSION=9 \
-  -t novel-proofreader:0.21.1 .
+  -t novel-proofreader:0.22.0 .
 ```
 
 ## GitHub Actions 自动构建
@@ -165,10 +165,10 @@ docker build \
 
 ```bash
 # 私有仓库/私有包需先登录；公开包可匿名拉取
-docker pull ghcr.io/<owner>/<repo>:0.21.1
+docker pull ghcr.io/<owner>/<repo>:0.22.0
 
 PROOFREADER_IMAGE=ghcr.io/<owner>/<repo> \
-PROOFREADER_VERSION=0.21.1 \
+PROOFREADER_VERSION=0.22.0 \
 docker compose up -d --no-build
 ```
 
@@ -291,7 +291,7 @@ curl http://127.0.0.1:8080/api/health
 
 浏览器访问 `http://127.0.0.1:8080`。
 
-> Web 版**无鉴权**，默认面向局域网自用；对外暴露时请放在带鉴权的反向代理之后，并为 SSE 关闭代理缓冲（Nginx 加 `proxy_buffering off;`），否则流式输出会被攒批。
+> Web 版默认**无鉴权**（未设置 `PROOFREADER_AUTH_TOKEN` 时启动日志会告警），面向局域网自用；设置令牌后，访问需带 `?token=<令牌>`（如 `http://127.0.0.1:8080/?token=xxx`），前端会自动记住并附加到后续请求。对外暴露时仍建议放在带鉴权的反向代理之后，并为 SSE 关闭代理缓冲（Nginx 加 `proxy_buffering off;`），否则流式输出会被攒批。
 
 ### 环境变量与构建参数
 
@@ -299,6 +299,7 @@ curl http://127.0.0.1:8080/api/health
 |---|---|---|
 | `WEB_PORT` | `8080` | 宿主机访问端口（映射到容器 8080） |
 | `PROOFREADER_LISTEN` | `0.0.0.0:8080` | 容器内监听地址 |
+| `PROOFREADER_AUTH_TOKEN` | 空 | 访问令牌；设置后 RPC / 文件浏览 / 事件流接口必须携带，未设置则不校验 |
 | `PROOFREADER_DATA_DIR` | `/data` | 数据目录（配置、日志、本地 TTS 运行时） |
 | `PROOFREADER_MODELS_DIR` | `/data/models` | 模型目录 |
 | `PROOFREADER_NOVELS_DIRS` | `/novels` | 网页文件选择器可浏览的目录，多个用 `:` 或 `,` 分隔 |
@@ -321,7 +322,7 @@ curl http://127.0.0.1:8080/api/health
 ### 手动构建与运行
 
 ```bash
-docker build -f Dockerfile.web -t novel-proofreader-web:0.21.1 .
+docker build -f Dockerfile.web -t novel-proofreader-web:0.22.0 .
 
 docker run -d \
   --name novel-proofreader-web \
@@ -330,7 +331,7 @@ docker run -d \
   -v proofreader-web-models:/data/models \
   -v "$PWD/novels":/novels:ro \
   --restart unless-stopped \
-  novel-proofreader-web:0.21.1
+  novel-proofreader-web:0.22.0
 ```
 
 ### 不使用 Docker 的本地打包
@@ -368,10 +369,10 @@ docker compose -f docker-compose.web.yml up -d --build
 DOCKER_DEFAULT_PLATFORM=linux/amd64 docker compose -f docker-compose.web.yml up -d --build
 
 # 导出镜像
-docker save novel-proofreader:0.21.1 -o novel-proofreader-0.21.1.tar
-docker save novel-proofreader-web:0.21.1 -o novel-proofreader-web-0.21.1.tar
+docker save novel-proofreader:0.22.0 -o novel-proofreader-0.22.0.tar
+docker save novel-proofreader-web:0.22.0 -o novel-proofreader-web-0.22.0.tar
 ```
 
-> `docker compose build` 本身不支持 `--platform` 参数；指定目标架构请使用 `DOCKER_DEFAULT_PLATFORM` 环境变量，或直接执行 `docker build --platform linux/amd64 -t novel-proofreader:0.21.1 .`。
+> `docker compose build` 本身不支持 `--platform` 参数；指定目标架构请使用 `DOCKER_DEFAULT_PLATFORM` 环境变量，或直接执行 `docker build --platform linux/amd64 -t novel-proofreader:0.22.0 .`。
 
 命名卷会保留小说库、配置、模型与本地 TTS 运行时。升级后应用版本号与镜像标签可在 `docker-compose.yml` / `docker-compose.web.yml` 的 `PROOFREADER_VERSION` 中调整。

@@ -131,6 +131,22 @@ describe('splitChapters', () => {
 		expect(chapters.some(ch => ch.title.includes('楔子'))).toBe(true)
 	})
 
+	it('识别「第〇章 引子」（中文数字 〇 / U+3007，不常见但存在）', () => {
+		const text = '第〇章 引子\n这是引子的内容\n第一章 开始\n这是第一章的内容'
+		const chapters = splitChapters(text)
+		expect(chapters.length).toBe(2)
+		expect(chapters[0].title).toBe('第〇章 引子')
+		expect(chapters[1].title).toBe('第一章 开始')
+	})
+
+	it('识别「第〇卷」与「〇章」裸写形式（数字 〇 全覆盖）', () => {
+		const text = '第〇卷 序\n〇章 开篇\n内容\n第一章 开始\n内容'
+		const chapters = splitChapters(text)
+		expect(chapters.some(ch => ch.isVolume && ch.title.includes('第〇卷'))).toBe(true)
+		expect(chapters.some(ch => ch.title.includes('〇章'))).toBe(true)
+		expect(chapters.some(ch => ch.title.includes('第一章'))).toBe(true)
+	})
+
 	it('keeps long chapters intact when markers exist (no truncation)', () => {
 		const text = '第一章 开始\n' + '内容很长'.repeat(3000) + '\n第二章 继续\n' + '内容很长'.repeat(2000)
 		const chapters = splitChapters(text)

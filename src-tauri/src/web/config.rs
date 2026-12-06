@@ -43,5 +43,15 @@ pub fn novels_dirs() -> Vec<PathBuf> {
     }
 }
 
+/// 访问令牌
+/// 设置后 `/api/rpc`、`/api/fs/*`、`/api/events`、`/api/llm/stream` 必须携带该令牌；
+/// 未设置时保持旧的“无鉴权”行为，但会在启动日志中给出警告
+pub fn auth_token() -> Option<String> {
+    std::env::var("PROOFREADER_AUTH_TOKEN")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
 /// 单次读取文件上限（200MB）
 pub const MAX_READ_BYTES: u64 = 200 * 1024 * 1024;

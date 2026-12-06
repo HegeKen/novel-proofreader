@@ -45,7 +45,7 @@ fn allowed_roots() -> Vec<PathBuf> {
 }
 
 /// 校验请求路径落在允许根目录内，返回真实路径
-fn ensure_allowed(raw: &str) -> Result<PathBuf, String> {
+pub(crate) fn ensure_allowed(raw: &str) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
         return Err("缺少 path 参数".to_string());
     }

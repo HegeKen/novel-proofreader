@@ -123,6 +123,19 @@ export function DiffModal({ open, onClose }: Props) {
 		});
 	}, [setSide]);
 
+	/** textarea 直接打字输入时实时写入 state，避免只有粘贴才能生效导致按钮一直 disabled */
+	const handleTextChange = useCallback(
+		(text: string, target: 1 | 2) => {
+			setSide(target, {
+				text,
+				name: `文本 ${target}`,
+				source: "",
+				novelId: "",
+			});
+		},
+		[setSide],
+	);
+
 	const handleClear = useCallback((target: 1 | 2) => {
 		setSide(target, {
 			text: "",
@@ -293,6 +306,7 @@ export function DiffModal({ open, onClose }: Props) {
 							onFileLoad={(file) => handleFileLoad(file, 1)}
 							onNovelSelect={(id) => handleNovelSelect(id, 1)}
 							onPaste={(e) => handlePaste(e, 1)}
+							onTextChange={(t) => handleTextChange(t, 1)}
 						onClear={() => handleClear(1)}
 						fileRef={fileInput1Ref}
 							pasteRef={pasteArea1Ref}
@@ -315,6 +329,7 @@ export function DiffModal({ open, onClose }: Props) {
 							onFileLoad={(file) => handleFileLoad(file, 2)}
 							onNovelSelect={(id) => handleNovelSelect(id, 2)}
 							onPaste={(e) => handlePaste(e, 2)}
+							onTextChange={(t) => handleTextChange(t, 2)}
 						onClear={() => handleClear(2)}
 						fileRef={fileInput2Ref}
 							pasteRef={pasteArea2Ref}
@@ -432,6 +447,7 @@ interface TextInputPanelProps {
 	onFileLoad: (file: File) => void;
 	onNovelSelect: (id: string) => void;
 	onPaste: (e: React.ClipboardEvent) => void;
+	onTextChange: (text: string) => void;
 	onClear: () => void;
 	fileRef: React.RefObject<HTMLInputElement | null>;
 	pasteRef: React.RefObject<HTMLDivElement | null>;
@@ -448,6 +464,7 @@ function TextInputPanel({
 	onFileLoad,
 	onNovelSelect,
 	onPaste,
+	onTextChange,
 	onClear,
 	fileRef,
 	pasteRef,
@@ -502,8 +519,10 @@ function TextInputPanel({
 				>
 					<textarea
 						className="diff-paste-textarea"
-						placeholder="在此粘贴文本，粘贴完成后自动退出，或按 Esc 键取消"
+						placeholder="在此输入或粘贴文本，完成后点击下方对比按钮；按 Esc 键取消"
 						autoFocus
+						value={text}
+						onChange={(e) => onTextChange(e.target.value)}
 					/>
 				</div>
 			) : (
