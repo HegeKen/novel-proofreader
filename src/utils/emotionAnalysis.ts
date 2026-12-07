@@ -400,6 +400,129 @@ export function detectSpeaker(
 	return "旁白";
 }
 
+/** 把别名统一为配置中的角色名，避免同一人物在追踪状态中重复出现 */
+function canonicalSpeakerName(speaker: string, characters: EmotionCharacter[]): string {
+	const normalized = speaker.toLowerCase();
+	const matched = characters.find((character) =>
+		character.name.toLowerCase() === normalized ||
+		(character.aliases || []).some((alias) => alias.toLowerCase() === normalized),
+	);
+	return matched?.name || speaker;
+}
+
+/** 场景分隔符会结束当前对话链，防止下一场戏继承上一场角色 */
+function isSceneBreak(text: string): boolean {
+	return /^\s*(?:\*{3,}|#{3,}|={3,}|—{3,}|…{2,}|···)\s*$/.test(text);
+}
+
+/** 判断段落是否只有对白，没有说话人说明或叙述 */
+function isDialogueOnlyText(text: string): boolean {
+	const spans = findQuoteSpans(text);
+	if (spans.length === 0) return false;
+	let cursor = 0;
+	for (const span of spans) {
+		if (text.slice(cursor, span.start).trim()) return false;
+		cursor = span.end + 1;
+	}
+	return !text.slice(cursor).trim();
+}
+
+export type SpeakerTrackingSegment = Pick<DialogueSegment, "type" | "text" | "speaker">;
+
+/**
+ * 章节级轻量角色追踪器。
+ * 明确姓名/别名与说话动词仍由 detectSpeaker 优先判断；只有规则无法判断时，
+ * 才使用段内连续对白、跨段继承和双人交替线索，不引入额外模型推理。
+ */
+export class LocalSpeakerTracker {
+	private lastSpeaker: string | null = null;
+	private recentSpeakers: string[] = [];
+	private currentParagraphSpeaker: string | null = null;
+	private previousHadDialogue = false;
+	private previousEndedQuestion = false;
+	private allowAlternation = false;
+
+	reset(): void {
+		this.lastSpeaker = null;
+		this.recentSpeakers = [];
+		this.currentParagraphSpeaker = null;
+		this.previousHadDialogue = false;
+		this.previousEndedQuestion = false;
+		this.allowAlternation = false;
+	}
+
+	private remember(speaker: string): void {
+		if (this.lastSpeaker && this.lastSpeaker !== speaker && this.previousHadDialogue) {
+			this.allowAlternation = true;
+		}
+		this.lastSpeaker = speaker;
+		this.recentSpeakers = [speaker, ...this.recentSpeakers.filter((name) => name !== speaker)].slice(0, 2);
+	}
+
+	/** 为一段对白补充上下文说话人 */
+	resolveSpeaker(
+		text: string,
+		quoteStart: number,
+		quoteEnd: number,
+		characters: EmotionCharacter[],
+	): string {
+		const detected = detectSpeaker(text, quoteStart, quoteEnd, characters);
+		if (detected !== "旁白") {
+			const speaker = canonicalSpeakerName(detected, characters);
+			this.currentParagraphSpeaker = speaker;
+			this.remember(speaker);
+			return speaker;
+		}
+
+		// 同一段中，未重复标注说话人的后续对白沿用本段已确认角色
+		if (this.currentParagraphSpeaker) return this.currentParagraphSpeaker;
+		if (!this.previousHadDialogue || !this.lastSpeaker) return "旁白";
+
+		const prefix = text.slice(0, quoteStart).trim();
+		const implicitAttribution = new RegExp(
+			`^(?:他|她|对方|那人|男人|女人|少年|少女|老者)[^。！？；\\n“”「」『』"]{0,8}(?:${SPEECH_VERBS})[：:，,]?\\s*$`,
+		);
+		// 跨段只在段首对白或“他问道”这类无主语提示中继承，避免普通叙述段误套用上一角色
+		if (prefix && !implicitAttribution.test(prefix)) return "旁白";
+
+		const otherSpeaker = this.recentSpeakers.find((name) => name !== this.lastSpeaker);
+		const shouldAlternate = !!otherSpeaker && (
+			this.previousEndedQuestion || (this.allowAlternation && isDialogueOnlyText(text))
+		);
+		const speaker = shouldAlternate ? otherSpeaker : this.lastSpeaker;
+		if (shouldAlternate) this.allowAlternation = true;
+		this.currentParagraphSpeaker = speaker;
+		this.remember(speaker);
+		return speaker;
+	}
+
+	/** 段落分析结束后更新连续对话状态；缓存结果也可用此方法回填状态 */
+	observeParagraph(
+		text: string,
+		segments: SpeakerTrackingSegment[],
+		characters: EmotionCharacter[] = [],
+	): void {
+		if (isSceneBreak(text)) {
+			this.reset();
+			return;
+		}
+
+		const dialogues = segments.filter((segment) => segment.type === "dialogue");
+		for (const segment of dialogues) {
+			if (!segment.speaker || segment.speaker === "旁白") continue;
+			const speaker = canonicalSpeakerName(segment.speaker, characters);
+			this.remember(speaker);
+		}
+
+		this.previousHadDialogue = dialogues.length > 0;
+		this.previousEndedQuestion = dialogues.length > 0
+			? /[？?][”」』"]?\s*$/.test(dialogues[dialogues.length - 1].text)
+			: false;
+		if (dialogues.length === 0) this.allowAlternation = false;
+		this.currentParagraphSpeaker = null;
+	}
+}
+
 /** 找出文本中的引号区间（支持嵌套与直角引号） */
 function findQuoteSpans(text: string): Array<{ start: number; end: number }> {
 	const pairs: Record<string, string> = { "“": "”", "「": "」", "『": "』" };
@@ -445,7 +568,11 @@ function findQuoteSpans(text: string): Array<{ start: number; end: number }> {
 }
 
 /** 按引号把段落切分为旁白 / 对话片段 */
-export function splitDialogueSegments(text: string, characters: EmotionCharacter[] = []): DialogueSegment[] {
+export function splitDialogueSegments(
+	text: string,
+	characters: EmotionCharacter[] = [],
+	speakerTracker?: LocalSpeakerTracker,
+): DialogueSegment[] {
 	const spans = findQuoteSpans(text);
 	const segments: DialogueSegment[] = [];
 	let cursor = 0;
@@ -461,7 +588,9 @@ export function splitDialogueSegments(text: string, characters: EmotionCharacter
 			push("narration", text.slice(cursor, span.start), cursor);
 		}
 		const quote = text.slice(span.start, span.end + 1);
-		const speaker = detectSpeaker(text, span.start, span.end, characters);
+		const speaker = speakerTracker
+			? speakerTracker.resolveSpeaker(text, span.start, span.end, characters)
+			: detectSpeaker(text, span.start, span.end, characters);
 		push("dialogue", quote, span.start, speaker);
 		cursor = span.end + 1;
 	}
@@ -472,6 +601,7 @@ export function splitDialogueSegments(text: string, characters: EmotionCharacter
 	if (segments.length === 0 && text.trim()) {
 		push("narration", text, 0);
 	}
+	speakerTracker?.observeParagraph(text, segments, characters);
 	return segments;
 }
 
@@ -529,9 +659,10 @@ export function buildLocalParagraphEmotion(
 	text: string,
 	prediction: EmotionPrediction,
 	characters: EmotionCharacter[] = [],
+	speakerTracker?: LocalSpeakerTracker,
 ): ParagraphEmotionResult {
 	const base = pickEmotion(prediction);
-	const segments = splitDialogueSegments(text, characters);
+	const segments = splitDialogueSegments(text, characters, speakerTracker);
 	const found = new Set<string>();
 
 	const resultSegments = segments.map((segment) => {

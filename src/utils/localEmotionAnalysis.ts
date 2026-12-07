@@ -2,7 +2,7 @@
 // 离线段落情感分析：本地模型推理 + 规则后处理
 // ============================================================
 import type { ParagraphEmotionResult } from "./aiClient";
-import { buildLocalParagraphEmotion, type EmotionCharacter } from "./emotionAnalysis";
+import { buildLocalParagraphEmotion, type EmotionCharacter, type LocalSpeakerTracker } from "./emotionAnalysis";
 import { analyzeEmotionLocal } from "./localEmotion";
 import { logger } from "./logger";
 
@@ -14,10 +14,11 @@ export async function analyzeParagraphLocally(
 	paragraphText: string,
 	context: string,
 	characters: EmotionCharacter[] = [],
+	speakerTracker?: LocalSpeakerTracker,
 ): Promise<ParagraphEmotionResult | null> {
 	try {
 		const prediction = await analyzeEmotionLocal(paragraphText, context);
-		const result = buildLocalParagraphEmotion(paragraphText, prediction, characters);
+		const result = buildLocalParagraphEmotion(paragraphText, prediction, characters, speakerTracker);
 		return result.segments.length > 0 ? result : null;
 	} catch (err) {
 		logger.tts("本地情感分析失败", err instanceof Error ? err.message : String(err));

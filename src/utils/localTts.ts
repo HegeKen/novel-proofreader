@@ -38,7 +38,7 @@ export interface LocalTtsServerInfo {
 }
 
 export interface LocalTtsDownloadProgress {
-	kind: "mmproj" | "runtime";
+	kind: "model" | "mmproj" | "runtime";
 	downloaded: number;
 	total: number;
 }
@@ -115,7 +115,7 @@ function currentServerKey(config: TTSConfig): string {
 /** 确保本地朗读服务已启动（同一模型/运行时复用常驻 llama-server） */
 export async function ensureLocalTtsServer(config: TTSConfig): Promise<LocalTtsServerInfo> {
 	if (!isTauriRuntime()) {
-		throw new Error("本地朗读仅支持桌面客户端（Tauri）");
+		throw new Error("本地朗读仅支持 Tauri 客户端");
 	}
 	const key = currentServerKey(config);
 	if (serverPromise && serverKey === key) {
@@ -193,6 +193,28 @@ function decodeBase64Wav(base64: string): ArrayBuffer {
 	return bytes.buffer;
 }
 
+function encodeBase64(buffer: ArrayBuffer): string {
+	const bytes = new Uint8Array(buffer);
+	let binary = "";
+	for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+		binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+	}
+	return btoa(binary);
+}
+
+/** 将用户确认保留的 CrispASR 音频保存为角色专属 Base TTS 参考音频 */
+export async function saveCharacterVoiceReference(
+	novelId: string,
+	characterId: string,
+	audio: ArrayBuffer,
+): Promise<string> {
+	return invoke<string>("tts_voice_design_save_character_reference", {
+		novelId,
+		characterId,
+		audioBase64: encodeBase64(audio),
+	});
+}
+
 // ── VoiceDesign（CrispASR）──────────────────────────────────────
 
 let vdServerPromise: Promise<VoiceDesignServerInfo> | null = null;
@@ -222,7 +244,7 @@ export async function getVoiceDesignStatus(config: TTSConfig): Promise<VoiceDesi
 
 export async function ensureVoiceDesignServer(config: TTSConfig): Promise<VoiceDesignServerInfo> {
 	if (!isTauriRuntime()) {
-		throw new Error("本地朗读仅支持桌面客户端（Tauri）");
+		throw new Error("本地朗读仅支持 Tauri 客户端");
 	}
 	const key = voiceDesignServerKey(config);
 	if (vdServerPromise && vdServerKey === key) {
@@ -521,6 +543,11 @@ export async function synthesizeLocalSpeech(
 		elapsedMs: Date.now() - started,
 	});
 	return buffer;
+}
+
+/** 下载 Qwen3-TTS 主模型，返回保存路径 */
+export async function downloadLocalModel(): Promise<string> {
+	return invoke<string>("tts_local_download_model");
 }
 
 /** 下载配套 mmproj（必需），返回保存路径 */

@@ -534,6 +534,78 @@ pnpm tauri android build --target aarch64 --split-per-abi
 正式发版（签名 + 逐字节可复现）请改用下方「发布签名与可复现打包」中的 `pnpm run build:release`，
 该脚本与 CI 都已固定加上 `--split-per-abi`，产物会落到 `apk/<abi>/release/` 并按实际架构命名。
 
+### 打包 Debug 包
+
+调试布局、定位运行时问题（如移动端 UI、WebView 渲染）时，打 **debug 包** 更高效：
+包含完整符号信息、不做代码混淆，且 Android debug 包会自动启用 WebView 远程调试
+（可用 Chrome `chrome://inspect` 检查 DOM / 样式 / Console）。
+
+#### 桌面端 Debug
+
+```bash
+pnpm tauri build --debug                             # 当前平台桌面 debug 包（默认不含本地 LLM 推理）
+pnpm tauri build --debug -- --features local-llm     # 含内置模型推理（需 cmake）
+```
+
+产物位于 `src-tauri/target/debug/bundle/`，结构与 release 一致（`macos/`、`dmg/`、`nsis/`、`deb/` 等）。
+debug 包体积较大、启动较慢，仅供自测，不要分发给用户。
+
+#### Android Debug
+
+> 前置：已按 Tauri 官方文档完成 Android 环境配置（Android Studio + SDK + NDK + Rust `aarch64-linux-android` target）。
+
+Android 交叉编译 `gemm-f16`（candle 矩阵乘法库）需要 ARM `fullfp16` 指令集支持，
+默认 target 不含该特性会报 `instruction requires: fullfp16`。构建时显式带上 `target-feature=+fp16`：
+
+```bash
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066"   # 换成本机实际安装的 NDK 版本
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+export RUSTFLAGS="-C target-feature=+fp16"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+fp16"
+
+# 真机 arm64（推荐，覆盖绝大多数手机/平板）
+pnpm tauri android build --debug --target aarch64
+# 真机 arm64 + 内置模型推理（llama.cpp，首次编译较慢）
+pnpm tauri android build --debug --target aarch64 --features local-llm
+# 真机 32 位 arm
+pnpm tauri android build --debug --target armv7
+# 模拟器（仅 x86_64 模拟器）
+pnpm tauri android build --debug --target x86_64
+```
+
+产物位置：`src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`
+（debug 包默认走 `universal` 风味，文件名中的 `universal` 只是风味名，包内容由 `--target` 决定）。
+
+安装到设备：
+
+```bash
+# 首次安装或设备上已存在签名一致的 debug 包时
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+
+# 若设备上装的是 release 包，签名不一致会报 INSTALL_FAILED_UPDATE_INCOMPATIBLE，需先卸载再装
+adb uninstall cn.helilab.proofreader
+adb install src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+
+# 启动应用
+adb shell am start -n cn.helilab.proofreader/.MainActivity
+```
+
+> 卸载会清空应用本地数据（小说库、配置等）。如需保留数据，可在卸载前用应用内「导出全部数据」备份，
+> 或对 release 包改用同一份 keystore 打 debug 包（不推荐，会污染 release 签名）。
+
+**WebView 远程调试**：debug 包已在 `MainActivity` 中通过 `WebView.setWebContentsDebuggingEnabled(true)`
+启用调试（release 包不启用）。连接设备后：
+
+```bash
+# 转发调试端口到本机
+adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>
+# 查看 <pid>：adb shell "cat /proc/net/unix | grep devtools"
+```
+
+然后在电脑 Chrome 打开 `chrome://inspect`，即可看到目标 WebView，点击 inspect 进入 DevTools
+检查 DOM、计算样式、Console 日志与网络请求。
+
 ### Docker 容器部署
 
 提供 Linux 运行容器（Xvfb + x11vnc + noVNC 网页访问），默认编译内置 llama.cpp 推理，数据通过命名卷持久化：
@@ -554,8 +626,12 @@ cargo test --manifest-path src-tauri/Cargo.toml   # Rust 单元测试
 
 ### 本地 LLM 推理说明
 
-- `local-llm` feature 默认关闭（保证 Android / CI 兼容），启用后会编译 llama.cpp，首次耗时较长
+- `local-llm` feature 默认关闭（保证标准安装包体积与 CI 速度），启用后会编译 llama.cpp，首次耗时较长
 - macOS 启用 Metal GPU 加速；Linux / Windows 自动回退 CPU 推理
+- Android 端依赖 llama-cpp-sys 自带的 NDK 交叉编译支持（自动探测 `ANDROID_NDK`、按 ABI 映射工具链、自动关闭 OpenMP），
+  通过 `pnpm tauri android build --target aarch64 --features local-llm` 构建；Android 使用 `android-static-stdcxx`
+  静态链接 libc++，避免 APK 缺 `libc++_shared.so` 导致运行时加载失败
+- 安卓端模型推荐统一限制在 ≤2GB 的轻量模型（`chinese-text-correction-1.5b-q4_k_m`），不按总内存放行 4GB 级模型
 - 内置模型运行时通过 Tauri Command 调用，无需额外进程
 - HTTP 客户端使用 `rustls-tls`（纯 Rust TLS 实现），避免 Android 交叉编译时找不到 OpenSSL
 

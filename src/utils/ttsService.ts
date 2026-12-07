@@ -939,6 +939,7 @@ interface ScriptDialogue {
 	text: string;
 	voice: string;
 	voiceDesignPrompt?: string; // 音色设计描述，用于 mimo-v2.5-tts-voicedesign 模型
+	localSpeakerRefPath?: string; // 角色专属 Base TTS 参考音频，优先于全局配置
 	audioBuffer?: ArrayBuffer;
 	isPlaying: boolean;
 	isCompleted: boolean;
@@ -1016,7 +1017,11 @@ export class ScriptTTSPlayer {
 		this.onComplete = callback;
 	}
 
-	loadScript(content: string, getVoiceDesignPrompt?: (character: string) => string | undefined) {
+	loadScript(
+		content: string,
+		getVoiceDesignPrompt?: (character: string) => string | undefined,
+		getLocalSpeakerRefPath?: (character: string) => string | undefined,
+	) {
 		const { characters, dialogues } = parseScriptContent(content);
 
 		const voiceMap: Record<string, string> = this.config.characterVoices || {};
@@ -1026,6 +1031,7 @@ export class ScriptTTSPlayer {
 			...d,
 			voice: voiceMap[d.character] || defaultVoice,
 			voiceDesignPrompt: getVoiceDesignPrompt?.(d.character),
+			localSpeakerRefPath: getLocalSpeakerRefPath?.(d.character),
 		}));
 
 		this.currentIndex = 0;
@@ -1202,7 +1208,14 @@ export class ScriptTTSPlayer {
 	 * 流式添加对话并立即开始生成音频
 	 * 用于边分析边播放的场景
 	 */
-	async addDialogueStream(character: string, text: string, paragraphIndex?: number, voiceDesignPrompt?: string, speed?: number): Promise<void> {
+	async addDialogueStream(
+		character: string,
+		text: string,
+		paragraphIndex?: number,
+		voiceDesignPrompt?: string,
+		speed?: number,
+		localSpeakerRefPath?: string,
+	): Promise<void> {
 		const voiceMap: Record<string, string> = this.config.characterVoices || {};
 		const defaultVoice = this.config.voice || "冰糖";
 		const voice = voiceMap[character] || defaultVoice;
@@ -1213,6 +1226,7 @@ export class ScriptTTSPlayer {
 			text,
 			voice,
 			voiceDesignPrompt,
+			localSpeakerRefPath,
 			isPlaying: false,
 			isCompleted: false,
 			paragraphIndex,
@@ -1258,13 +1272,17 @@ export class ScriptTTSPlayer {
 	 * 生成音频并加入播放队列
 	 */
 	private async generateAndQueueAudio(dialogue: ScriptDialogue): Promise<void> {
-		logger.tts("开始生成音频", { index: dialogue.index, character: dialogue.character, voiceDesign: !!dialogue.voiceDesignPrompt, speedHint: dialogue.speed });
+		logger.tts("开始生成音频", { index: dialogue.index, character: dialogue.character, voiceDesign: !!dialogue.voiceDesignPrompt, characterVoiceRef: !!dialogue.localSpeakerRefPath, speedHint: dialogue.speed });
+		const dialogueConfig = {
+			...this.config,
+			localSpeakerRefPath: dialogue.localSpeakerRefPath || this.config.localSpeakerRefPath,
+		};
 
 		for (let attempt = 0; attempt < 2; attempt++) {
 			try {
 				const { text: cleanText, speed: speedHint } = parseSpeedFromText(dialogue.text);
 				const effectiveSpeed = speedHint ?? dialogue.speed;
-				const audioBuffer = await synthesizeSpeechWithVoice(cleanText, this.config, dialogue.voice, dialogue.voiceDesignPrompt, effectiveSpeed, this.abortController?.signal);
+				const audioBuffer = await synthesizeSpeechWithVoice(cleanText, dialogueConfig, dialogue.voice, dialogue.voiceDesignPrompt, effectiveSpeed, this.abortController?.signal);
 
 				this.audioQueue.enqueue({ buffer: audioBuffer, dialogueIndex: dialogue.index });
 				logger.tts("音频生成完成并加入队列", { index: dialogue.index, queueLength: this.audioQueue.size() });
@@ -1493,18 +1511,22 @@ export class ScriptTTSPlayer {
 				let audioBuffer = dialogue.audioBuffer;
 				const { text: cleanText, speed: speedHint } = parseSpeedFromText(dialogue.text);
 				const effectiveSpeed = speedHint ?? dialogue.speed;
+				const dialogueConfig = {
+					...this.config,
+					localSpeakerRefPath: dialogue.localSpeakerRefPath || this.config.localSpeakerRefPath,
+				};
 
 				if (!audioBuffer && this.config.audioCacheEnabled) {
 					// 尝试从全局缓存获取
-					const cacheKey = audioCache.generateKey(dialogue.text, this.config, dialogue.voice, dialogue.voiceDesignPrompt);
-					audioBuffer = audioCache.get(cacheKey, this.config);
+					const cacheKey = audioCache.generateKey(dialogue.text, dialogueConfig, dialogue.voice, dialogue.voiceDesignPrompt);
+					audioBuffer = audioCache.get(cacheKey, dialogueConfig);
 
 					if (!audioBuffer) {
 						// 需要生成音频
 						logger.tts("生成对话音频", { index, character: dialogue.character, fromCache: false, voiceDesign: !!dialogue.voiceDesignPrompt, speedHint: effectiveSpeed });
-						audioBuffer = await synthesizeSpeechWithVoice(cleanText, this.config, dialogue.voice, dialogue.voiceDesignPrompt, effectiveSpeed, signal);
+						audioBuffer = await synthesizeSpeechWithVoice(cleanText, dialogueConfig, dialogue.voice, dialogue.voiceDesignPrompt, effectiveSpeed, signal);
 						// 缓存到全局和本地
-						audioCache.set(cacheKey, audioBuffer, this.config);
+						audioCache.set(cacheKey, audioBuffer, dialogueConfig);
 						this.dialogues[index] = { ...this.dialogues[index], audioBuffer };
 					} else {
 						logger.tts("使用缓存音频", { index, character: dialogue.character, fromCache: true, cacheSize: audioCache.getSize() });
@@ -1514,7 +1536,7 @@ export class ScriptTTSPlayer {
 				} else if (!audioBuffer) {
 					// 缓存未启用，直接生成音频
 					logger.tts("生成对话音频（缓存未启用）", { index, character: dialogue.character, fromCache: false, voiceDesign: !!dialogue.voiceDesignPrompt, speedHint: effectiveSpeed });
-					audioBuffer = await synthesizeSpeechWithVoice(cleanText, this.config, dialogue.voice, dialogue.voiceDesignPrompt, effectiveSpeed, signal);
+					audioBuffer = await synthesizeSpeechWithVoice(cleanText, dialogueConfig, dialogue.voice, dialogue.voiceDesignPrompt, effectiveSpeed, signal);
 				} else {
 					logger.tts("使用本地缓存音频", { index, character: dialogue.character, fromCache: true });
 				}

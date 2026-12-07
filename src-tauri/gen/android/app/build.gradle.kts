@@ -55,6 +55,12 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    packaging {
+        jniLibs {
+            // 内置 llama-server 需要由 PackageManager 释放到 nativeLibraryDir 后执行
+            useLegacyPackaging = true
+        }
+    }
 }
 
 rust {

@@ -18,9 +18,9 @@ services:
         LLAMA_CPP_MIRROR: ${LLAMA_CPP_MIRROR:-https://github.com/ggml-org/llama.cpp/releases/download}
         CRISPASR_MIRROR: ${CRISPASR_MIRROR:-https://github.com/CrispStrobe/CrispASR/releases/download}
     # NAS 离线部署：下载 CI 导出的 tar 包后执行
-    #   docker load -i novel-proofreader-web-0.22.0.tar
+    #   docker load -i novel-proofreader-web-0.23.0.tar
     #   docker compose -f docker-compose.web-example.yml up -d --no-build
-    image: novel-proofreader-web:0.22.0
+    image: novel-proofreader-web:0.23.0
     container_name: novel-proofreader-web
     user: "0:0"
     ports:

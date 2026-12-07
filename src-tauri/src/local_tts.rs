@@ -2,12 +2,13 @@
 // 本地 TTS（Qwen3-TTS GGUF）命令模块
 //
 // 架构：按需拉起一个常驻的 llama-server 子进程（加载主 GGUF + mmproj），
+// Android 从 APK nativeLibraryDir 执行内置 PIE，桌面端使用用户安装的运行时。
 // 前端逐句调用 POST /tts 取回 WAV。相比每句调用 llama-tts CLI，
 // 模型只加载一次，朗读延迟和内存占用都更可控。
 //
 // 依赖：
 //   - llama-server（可自动从 llama.cpp nightly 安装，也支持 Homebrew/手动路径）
-//   - 主模型 *Qwen3-TTS*.gguf（用户自行下载）
+//   - 主模型 *Qwen3-TTS*.gguf（必需，可在此自动下载）
 //   - 配套 mmproj-*.gguf（必需，可在此自动下载）
 // ============================================================
 
@@ -25,8 +26,10 @@ use tauri::command;
 use crate::events::{EventSink, TauriSink};
 use crate::llm::model_manager;
 
+const MAIN_MODEL_FILENAME: &str = "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf";
+const MAIN_MODEL_URL: &str = "https://huggingface.co/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/resolve/main/Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf";
 const MMPROJ_FILENAME: &str = "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf";
-const MMPROJ_URL: &str = "https://huggingface.co/NANI-Nithin/Qwen3-TTS-12Hz-1.7B-Base-GGUF/resolve/main/mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf";
+const MMPROJ_URL: &str = "https://huggingface.co/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/resolve/main/mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf";
 const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10";
 
 /// 后台 llama-server 实例
@@ -130,6 +133,7 @@ fn find_llama_server(dir: &Path, depth: usize) -> Option<PathBuf> {
     None
 }
 
+#[cfg(not(target_os = "android"))]
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
@@ -143,7 +147,25 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-/// 解析 llama-server 可执行文件
+/// Android 使用 APK 内置的 PIE 可执行文件；以 .so 命名才能由安装器释放。
+#[cfg(target_os = "android")]
+fn resolve_binary(configured: Option<String>) -> Result<PathBuf, String> {
+    if let Some(path) = non_empty(configured).filter(|p| p.is_file()) {
+        return Ok(path);
+    }
+    let binary = crate::paths::android_native_library_dir()?.join("libllama_server.so");
+    if binary.is_file() {
+        Ok(binary)
+    } else {
+        Err(format!(
+            "当前 APK 未内置 Android llama-server（{}）。请使用 arm64-v8a 本地朗读构建。",
+            binary.display()
+        ))
+    }
+}
+
+/// 解析桌面端 llama-server 可执行文件
+#[cfg(not(target_os = "android"))]
 fn resolve_binary(configured: Option<String>) -> Result<PathBuf, String> {
     if let Some(path) = non_empty(configured) {
         if path.is_file() {
@@ -466,6 +488,20 @@ fn spawn_server(
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err));
 
+    #[cfg(target_os = "android")]
+    {
+        let native_dir = crate::paths::android_native_library_dir()?;
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().min(4))
+            .unwrap_or(2);
+        command
+            .arg("-t")
+            .arg(threads.to_string())
+            .env("LD_LIBRARY_PATH", native_dir)
+            .env("HOME", crate::paths::data_dir())
+            .current_dir(crate::paths::data_dir());
+    }
+
     log_info(
         "LocalTTS",
         &format!(
@@ -583,13 +619,20 @@ pub async fn tts_local_start_server(
     }
 
     let port = free_port()?;
+    #[cfg(target_os = "android")]
+    let (gpu_layers, context_size) = {
+        let _ = gpu_layers;
+        (0, context_size.unwrap_or(2048).clamp(256, 2048))
+    };
+    #[cfg(not(target_os = "android"))]
+    let (gpu_layers, context_size) = (gpu_layers.unwrap_or(-1), context_size.unwrap_or(8192));
     let mut server = spawn_server(
         &binary,
         &model,
         &mmproj,
         port,
-        gpu_layers.unwrap_or(-1),
-        context_size.unwrap_or(8192),
+        gpu_layers,
+        context_size,
     )?;
 
     if let Err(e) = wait_until_ready(&mut server).await {
@@ -901,7 +944,7 @@ async fn fetch_release_asset(
     #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
     let suffix = "bin-win-cpu-x64.zip";
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    let suffix = "bin-ubuntu-x64.tar.gz";
+    let suffix = "bin-android-arm64.tar.gz";
 
     let resp = client
         .get(GITHUB_RELEASES_API)
@@ -1040,6 +1083,41 @@ pub(crate) async fn download_file(
     })
 }
 
+/// 下载 Qwen3-TTS 主模型到模型目录（自动尝试 HuggingFace 镜像）
+#[command]
+pub async fn tts_local_download_model(app: tauri::AppHandle) -> Result<String, String> {
+    download_main_model(&TauriSink::new(app)).await
+}
+
+/// 服务层实现：下载主模型（Web 与桌面共用）
+pub async fn download_main_model(sink: &dyn EventSink) -> Result<String, String> {
+    let dir = model_manager::ensure_models_dir()?;
+    let dest = dir.join(MAIN_MODEL_FILENAME);
+    if dest.is_file() {
+        return Ok(dest.to_string_lossy().to_string());
+    }
+
+    log_info("LocalTTS", &format!("开始下载主模型: {}", MAIN_MODEL_URL));
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(3600))
+        .build()
+        .map_err(|e| format!("创建下载客户端失败: {}", e))?;
+    let mirror = MAIN_MODEL_URL.replace("https://huggingface.co", "https://hf-mirror.com");
+    let urls = vec![MAIN_MODEL_URL.to_string(), mirror];
+    download_file(&client, &urls, &dest, &|downloaded, total| {
+        let _ = sink.emit(
+            "tts-local-download-progress",
+            serde_json::json!({ "kind": "model", "downloaded": downloaded, "total": total }),
+        );
+    })
+    .await?;
+
+    let size_mb = std::fs::metadata(&dest).map(|m| m.len() / 1024 / 1024).unwrap_or(0);
+    log_info("LocalTTS", &format!("主模型下载完成: {} ({} MB)", dest.display(), size_mb));
+    Ok(dest.to_string_lossy().to_string())
+}
+
 /// 下载配套 mmproj 到模型目录（自动尝试 HuggingFace 镜像）
 #[command]
 pub async fn tts_local_download_mmproj(app: tauri::AppHandle) -> Result<String, String> {
@@ -1082,8 +1160,9 @@ pub async fn tts_local_install_runtime(app: tauri::AppHandle) -> Result<String, 
     #[cfg(target_os = "android")]
     {
         let _ = app;
-        return Err("Android 端暂不支持本地 Qwen3-TTS 朗读，请使用桌面版".to_string());
+        return resolve_binary(None).map(|p| p.to_string_lossy().to_string());
     }
+    #[cfg(not(target_os = "android"))]
     install_runtime(&TauriSink::new(app)).await
 }
 

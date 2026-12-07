@@ -60,7 +60,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Setup Java for Android
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: "temurin"
           java-version: "17"
@@ -72,8 +72,9 @@ jobs:
             platform-tools
             platforms;android-34
             build-tools;34.0.0
+            build-tools;35.0.0
             cmdline-tools;latest
-            ndk;25.1.8937393
+            ndk;29.0.13846066
           accept-android-sdk-licenses: true
 
       - name: Install Android dependencies
@@ -82,7 +83,7 @@ jobs:
       - name: Install Android Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev
+          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev cmake
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -93,6 +94,10 @@ jobs:
           pnpm tauri android init
         env:
           TAURI_ANDROID_MIN_SDK_VERSION: 24
+
+      - name: Prepare arm64 TTS native runtimes
+        if: matrix.android_arch == 'aarch64'
+        run: bash scripts/prepare-android-tts.sh
 
       # 必须晚于 android init：init 可能重生成 gen/android，补丁会被重新贴上
       - name: Setup release signing
@@ -110,6 +115,9 @@ jobs:
           pnpm tauri android build --target ${{ matrix.android_arch }} --split-per-abi
         env:
           TAURI_ANDROID_MIN_SDK_VERSION: 24
+
+      - name: Verify 16KB page size compliance
+        run: bash scripts/verify-android-16kb.sh
 
       # AGP 的输出路径随版本变化，且 --unsigned 产物意味着签名补丁没生效；
       # 这两件事都交给脚本判断，避免写死路径导致"静默发出未签名包"。
@@ -134,6 +142,125 @@ jobs:
             src-tauri/gen/android/app/build/outputs/apk/**/*
             src-tauri/gen/android/app/build/outputs/bundle/**/*
             release-manifest-${{ matrix.target }}.json
+          retention-days: 7
+          compression-level: 0
+
+  # ========== 内置模型推理版本（--features local-llm） ==========
+  # llama-cpp-sys 自带 Android NDK 支持（自动探测 ANDROID_NDK、映射 ABI/API，
+  # 并在 Android 上关闭 OpenMP），这里只需显式开启 feature。
+  # 仅出 arm64-v8a：armv7 的 32 位地址空间跑 1.5B q4 容易 OOM，x86_64 仅供模拟器。
+  build-local-llm:
+    runs-on: ubuntu-22.04
+
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      DSH_ALLOW_UNSIGNED: ${{ secrets.DSH_ALLOW_UNSIGNED || 'true' }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.18.0
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      - name: Setup Java for Android
+        uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: >
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
+            build-tools;35.0.0
+            cmdline-tools;latest
+            ndk;29.0.13846066
+          accept-android-sdk-licenses: true
+
+      - name: Install Android dependencies
+        run: cargo install cargo-ndk
+
+      - name: Install Android Linux dependencies
+        run: |
+          sudo apt-get update
+          # cmake 供 llama.cpp 交叉编译使用
+          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev cmake
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Initialize Android project
+        run: |
+          cd src-tauri
+          pnpm tauri android init
+        env:
+          TAURI_ANDROID_MIN_SDK_VERSION: 24
+
+      - name: Setup release signing
+        uses: ./.github/actions/setup-release-signing
+        with:
+          restore-android: "true"
+          require-signing: "false"
+
+      - name: Prepare arm64 TTS native runtimes
+        run: bash scripts/prepare-android-tts.sh
+
+      - name: Build Tauri app with local-llm
+        run: |
+          set -euo pipefail
+          cd src-tauri
+          pnpm tauri android build --target aarch64 --split-per-abi --features local-llm
+        env:
+          TAURI_ANDROID_MIN_SDK_VERSION: 24
+          # 与 minSdk 对齐：llama-cpp-sys 未拿到该变量时会默认按 API 28 编译，
+          # 导致 API 24~27 设备加载 .so 失败
+          ANDROID_API_LEVEL: 24
+
+      - name: Verify 16KB page size compliance
+        run: bash scripts/verify-android-16kb.sh
+
+      - name: Rename Android artifacts with local-llm suffix
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="src-tauri/gen/android/app/build/outputs"
+          find "$OUT_DIR" -type f \( -name "*.apk" -o -name "*.aab" \) | while read -r f; do
+            dir=$(dirname "$f")
+            base=$(basename "$f")
+            name="${base%.*}"
+            ext="${base##*.}"
+            mv "$f" "$dir/${name}-local-llm.${ext}"
+          done
+
+      - name: Upload artifacts (local-llm)
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-aarch64-linux-android-local-llm
+          path: |
+            src-tauri/gen/android/app/build/outputs/apk/**/*-local-llm.apk
+            src-tauri/gen/android/app/build/outputs/bundle/**/*-local-llm.aab
           retention-days: 7
           compression-level: 0
 

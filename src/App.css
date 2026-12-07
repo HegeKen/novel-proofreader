@@ -448,21 +448,72 @@ select {
 	align-items: center;
 	gap: 10px}
 
-/* ── Header 工具栏按钮：图标在上、文字在下的竖排布局 ──
-   仅桌面/平板生效；移动端 .btn-mobile 保持圆形纯图标样式。
-   min-width 与按钮高度（约 48px）一致，避免短文字按钮过窄 */
-.app-header .btn:not(.btn-mobile) {
-	flex-direction: column;
-	gap: 3px;
-	padding: 6px 12px;
-	font-size: var(--fs-xs);
-	line-height: 1.2;
-	white-space: nowrap;
-	min-width: 48px}
+/* ── Header「更多」下拉菜单（移动端/平板共用） ── */
+.header-more-wrapper {
+	position: relative;
+	display: flex;
+	align-items: center}
 
-.app-header .btn:not(.btn-mobile) svg {
-	width: 20px;
-	height: 20px}
+.header-menu-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: calc(var(--z-dropdown) - 1)}
+
+.header-more-menu {
+	position: absolute;
+	top: calc(100% + 8px);
+	right: 0;
+	z-index: var(--z-dropdown);
+	min-width: 160px;
+	background: var(--bg-raised);
+	border: 1px solid var(--glass-border);
+	border-radius: var(--r-md);
+	box-shadow: var(--shadow-lg);
+	padding: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	backdrop-filter: blur(20px);
+	-webkit-backdrop-filter: blur(20px)}
+
+.header-more-item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 12px;
+	border: none;
+	background: transparent;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-sm);
+	color: var(--text-primary);
+	cursor: pointer;
+	text-align: left;
+	transition: background var(--duration) var(--ease)}
+
+.header-more-item:hover {
+	background: var(--bg-hover)}
+
+.header-more-item svg {
+	flex-shrink: 0;
+	color: var(--text-secondary)}
+
+/* ── Header 工具栏按钮：图标在上、文字在下的竖排布局 ──
+   仅在 ≥1281px 宽屏桌面生效，平板/手机走水平布局避免文字溢出与顶栏过高。
+   min-width 与按钮高度（约 48px）一致，避免短文字按钮过窄 */
+@media (min-width: 1281px) {
+	.app-header .btn:not(.btn-mobile) {
+		flex-direction: column;
+		gap: 3px;
+		padding: 6px 12px;
+		font-size: var(--fs-xs);
+		line-height: 1.2;
+		white-space: nowrap;
+		min-width: 48px}
+
+	.app-header .btn:not(.btn-mobile) svg {
+		width: 20px;
+		height: 20px}
+}
 
 /* ── Liquid Glass Buttons ── */
 /* 使用统一的 .btn 基础样式 */
@@ -3468,7 +3519,7 @@ color: var(--text-primary)}
 	background: color-mix(in srgb, var(--accent-secondary) 20%, transparent)}
 
 /* ---------- 移动端优化 ---------- */
-@media (max-width: 768px) {
+@media (max-width: 960px) {
 	.script-renderer {
 		font-size: var(--fs-base)}
 	.script-title {
@@ -3864,6 +3915,7 @@ color: var(--text-primary)}
 
 .character-settings-modal {
 	width: 900px;
+	max-width: calc(100vw - 32px);
 	max-height: 85vh;
 	background: var(--glass-bg-strong);
 	backdrop-filter: blur(var(--glass-blur-strong));
@@ -4788,6 +4840,22 @@ color: var(--text-primary)}
 	transform: translateY(-3px);
 	box-shadow: 0 8px 24px var(--scrim-line)}
 
+/* 避免前一张卡片的 hover 层叠上下文遮盖编辑表单顶部控件 */
+.character-card.editing {
+	position: relative;
+	z-index: var(--z-raised);
+}
+
+.character-card-list-item {
+	position: relative;
+	z-index: var(--z-ground);
+}
+
+/* 在列表项层级固定编辑态顺序，避免重绘后其他卡片覆盖表单控件 */
+.character-card-list-item.editing {
+	z-index: var(--z-elevated);
+}
+
 .character-card-content {
 	display: flex;
 	flex-direction: column;
@@ -5033,6 +5101,31 @@ color: var(--text-primary)}
 	gap: 4px;
 	margin-bottom: 8px}
 
+.character-major-events-section .events-toggle {
+	width: 100%;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font-family: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.events-toggle-chevron {
+	margin-left: auto;
+	transition: transform var(--duration) var(--ease);
+}
+
+.events-toggle[aria-expanded="true"] .events-toggle-chevron {
+	transform: rotate(180deg);
+}
+
+.events-toggle:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 3px;
+	border-radius: var(--r-xs);
+}
+
 /* 大事记时间线 */
 .events-timeline {
 	position: relative;
@@ -5113,6 +5206,7 @@ color: var(--text-primary)}
 /* 大事记弹窗 */
 .novel-event-modal {
 	width: 700px;
+	max-width: calc(100vw - 32px);
 	max-height: 85vh;
 	background: var(--glass-bg-strong);
 	backdrop-filter: blur(var(--glass-blur-strong));
@@ -5621,6 +5715,32 @@ color: var(--text-primary)}
 	display: flex;
 	align-items: flex-start;
 	gap: 6px}
+
+.character-tags-section .voice-reference-detail {
+	flex-direction: column;
+	gap: 8px;
+}
+
+.voice-reference-heading,
+.voice-reference-status {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.voice-reference-audio {
+	width: 100%;
+	height: 36px;
+}
+
+.voice-reference-status {
+	font-size: var(--fs-sm);
+	color: var(--text-muted);
+}
+
+.voice-reference-status.error {
+	color: var(--red);
+}
 
 .character-tags-section .detail-label {
 	font-size: var(--fs-sm);
@@ -6147,7 +6267,7 @@ color: var(--text-primary)}
 	background: var(--scrim-veil);
 	border-color: var(--scrim-faint)}
 
-@media (max-width: 768px) {
+@media (max-width: 960px) {
 	/* 角色操作悬浮按钮 / 弹窗页脚：移动端保留文字标签，
 	   只做紧凑化处理（此前直接 font-size:0 + 隐藏 span，
 	   导致「关闭 / 保存 / 清除」在移动端变成一排无法区分的圆图标）。 */
@@ -6265,55 +6385,6 @@ color: var(--text-primary)}
 		border-color: var(--accent);
 		transform: scale(1.08);
 		box-shadow: var(--shadow-md), 0 0 0 1px var(--accent)}
-
-	/* ── 移动端 header「更多」下拉菜单 ── */
-	.header-more-wrapper {
-		position: relative;
-		display: flex;
-		align-items: center}
-
-	.header-menu-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: calc(var(--z-dropdown) - 1)}
-
-	.header-more-menu {
-		position: absolute;
-		top: calc(100% + 8px);
-		right: 0;
-		z-index: var(--z-dropdown);
-		min-width: 160px;
-		background: var(--bg-raised);
-		border: 1px solid var(--glass-border);
-		border-radius: var(--r-md);
-		box-shadow: var(--shadow-lg);
-		padding: 6px;
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		backdrop-filter: blur(20px);
-		-webkit-backdrop-filter: blur(20px)}
-
-	.header-more-item {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		padding: 10px 12px;
-		border: none;
-		background: transparent;
-		border-radius: var(--r-sm);
-		font-size: var(--fs-sm);
-		color: var(--text-primary);
-		cursor: pointer;
-		text-align: left;
-		transition: background var(--duration) var(--ease)}
-
-	.header-more-item:hover {
-		background: var(--bg-hover)}
-
-	.header-more-item svg {
-		flex-shrink: 0;
-		color: var(--text-secondary)}
 
 	.home-page .btn-mobile {
 		width: 32px;
@@ -7463,7 +7534,7 @@ color: var(--text-primary)}
 	border-bottom-color: var(--accent);
 	background: var(--bg-overlay)}
 
-@media (max-width: 768px) {
+@media (max-width: 960px) {
 	.config-tabs {
 		flex-wrap: wrap;
 		gap: 0}
@@ -8563,6 +8634,36 @@ color: var(--text-primary)}
 	padding-top: 12px;
 	border-top: 1px solid rgba(var(--red-rgb), 0.15)}
 
+.data-action-card--backup {
+	margin-bottom: 20px;
+	background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.08) 0%, rgba(var(--accent-rgb), 0.04) 100%);
+	border-color: rgba(var(--accent-rgb), 0.2)}
+
+.action-icon.backup {
+	background: rgba(var(--accent-rgb), 0.15);
+	color: var(--accent)}
+
+.backup-action-footer {
+	gap: 16px;
+	flex-wrap: wrap;
+	border-top-color: rgba(var(--accent-rgb), 0.15)}
+
+.backup-sensitive {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 1;
+	min-width: 200px;
+	font-size: var(--fs-sm);
+	line-height: 1.5;
+	color: var(--text-secondary)}
+
+.backup-action-buttons {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap}
+
 .action-warning {
 	font-size: var(--fs-sm);
 	color: var(--red);
@@ -8845,61 +8946,53 @@ color: var(--text-primary)}
 	transition: all var(--duration) var(--ease)	}
 
 /* ============================================================
-   Mobile Responsive Layout - Vertical Stack
+   Tablet Responsive Layout - 769~1280px（覆盖常见平板横竖屏视口）
+   - 顶栏按钮保持水平布局（图标+文字并排），触摸目标 ≥40px
+   - 右侧面板收窄，给中间阅读区让出空间
+   - 左右侧栏紧凑但保留双栏导航
    ============================================================ */
-@media (max-width: 1024px) {
-	.mobile-tab-bar {
-		display: flex;
-		position: fixed;
-		bottom: 0;
-		left: 0;
-		right: 0;
-		height: 64px;
-		background: var(--glass-bg-strong);
-		backdrop-filter: blur(var(--glass-blur-strong));
-		-webkit-backdrop-filter: blur(var(--glass-blur-strong));
-		border-top: 1px solid var(--border);
-		z-index: var(--z-modal);
-		padding: 0 8px;
-		padding-bottom: env(safe-area-inset-bottom, 8px)}
-	
-	.mobile-tab-btn {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 4px;
-		padding: 8px 4px;
-		border: none;
-		background: transparent;
-		color: var(--text-muted);
-		font-size: var(--fs-3xl);
-		transition: all var(--duration) var(--ease);
-		border-radius: var(--r-md)}
-	
-	.mobile-tab-btn span {
-		font-size: var(--fs-2xs);
-		font-weight: 600;
-		letter-spacing: 0.05em}
-	
-	.mobile-tab-btn.active {
-		color: var(--accent);
-		background: var(--accent-dim)}
+@media (min-width: 961px) and (max-width: 1280px) {
 	.app-header {
 		padding: 0 16px;
 		padding-top: env(safe-area-inset-top, 0);
 		min-height: calc(56px + env(safe-area-inset-top, 0));
-		height: auto}
+		height: auto;
+		gap: 12px}
 
 	.header-left {
-		gap: 10px}
+		gap: 10px;
+		flex-shrink: 0}
 
 	.app-title {
 		font-size: var(--fs-md)}
 
 	.header-center {
-		gap: 6px}
+		gap: 8px;
+		flex: 1;
+		justify-content: flex-start;
+		flex-wrap: nowrap;
+		min-width: 0}
+
+	.header-right {
+		gap: 8px;
+		flex-shrink: 0}
+
+	/* 平板顶栏按钮：水平布局 + 触摸目标 ≥40px */
+	.app-header .btn:not(.btn-mobile) {
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		padding: 0 12px;
+		min-height: 40px;
+		font-size: var(--fs-sm);
+		line-height: 1;
+		white-space: nowrap}
+
+	.app-header .btn:not(.btn-mobile) svg {
+		width: 16px;
+		height: 16px;
+		flex-shrink: 0}
 
 	.btn-import,
 	.btn-save-original,
@@ -8909,15 +9002,39 @@ color: var(--text-primary)}
 		padding: 8px 14px;
 		font-size: var(--fs-base)}
 
+	/* 面板宽度优化：左右侧栏紧凑，右侧面板收窄至 360px，给中间阅读区让出空间 */
 	.app-novel-list {
-		width: 170px}
+		min-width: 180px;
+		width: 180px}
 
 	.app-sidebar {
-		width: 190px}
+		min-width: 200px;
+		width: 200px}
 
 	.app-right {
-		width: 360px}
+		width: 360px;
+		min-width: 320px}
 
+	/* 平板右侧面板 Tab：水平布局（图标+文字并排），触摸目标 ≥44px */
+	.right-tabs .tab-btn {
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		padding: 12px 8px;
+		min-height: 44px;
+		font-size: var(--fs-base)}
+
+	.right-tabs .tab-btn svg {
+		width: 16px;
+		height: 16px;
+		flex-shrink: 0}
+
+	/* 平板章节列表、校对结果等可点列表项触摸目标 ≥40px */
+	.chapter-item,
+	.proofread-item,
+	.novel-item {
+		min-height: 40px}
 }
 
 @media (max-width: 480px) {
@@ -9498,7 +9615,7 @@ color: var(--text-primary)}
 	grid-template-columns: repeat(3, 1fr);
 	gap: 24px}
 
-@media (max-width: 768px) {
+@media (max-width: 960px) {
 	.features-grid {
 		grid-template-columns: 1fr;
 		gap: 16px}

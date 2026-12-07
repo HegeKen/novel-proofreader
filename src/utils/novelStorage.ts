@@ -45,6 +45,11 @@ function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
 	return run;
 }
 
+/** 等待已排队的正文写入完成，供全量恢复前统一写盘边界使用 */
+export async function flushNovelTextWrites(): Promise<void> {
+	await writeChain;
+}
+
 /** 将大文本分块存储到 IndexedDB */
 export function saveNovelText(key: string, text: string): Promise<boolean> {
 	return enqueueWrite(() => doSaveNovelText(key, text));

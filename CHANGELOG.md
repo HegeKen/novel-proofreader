@@ -1,5 +1,45 @@
 # Proof Reader Changelog
 
+## v0.23.0 (2026-12-08)
+
+### 📱 Android 本地朗读
+
+- Android arm64 支持内置本地 TTS：新增 `prepare-android-tts.sh` 交叉编译 llama.cpp 与 CrispASR，打入 APK `jniLibs`，通过 `ApplicationInfo.nativeLibraryDir` 定位运行时；llama-server 伪名为 `libllama_server.so` 由系统释放后执行
+- Android VoiceDesign 改为 C ABI 进程内会话（无子进程、无端口），状态面板显示「内置 CrispASR（进程内）」，本地 TTS 面板提示 GPU 层数固定为 0、上下文上限 2048
+- 新增 `build-local-llm` GitHub Actions 任务，产出 arm64 `local-llm` APK/AAB；构建环境升级到 NDK 29.0.13846066、build-tools 35.0.0，并加入 `verify-android-16kb.sh` 校验 APK 对齐与 ELF `p_align`（16KB page size）
+- `llama-cpp-2` 依赖按平台拆分：Android 使用 `android-static-stdcxx` 静态链接 libc++，避免 APK 缺 `libc++_shared.so` 导致运行时加载失败；`build.rs` 在 Android arm64 链接 `libcrispasr`
+- 引入 `vendor/gemm-common` 补丁，补齐 aarch64 fp16 向量指令的 `target_feature` 标注，修复 `instruction requires: fullfp16` 构建失败
+- README 补充桌面 / Android debug 打包、`adb` 安装、WebView 远程调试（`chrome://inspect`）与 Android 模型体积建议（≤2GB）
+
+### 💾 全量备份与恢复
+
+- 「数据管理」新增「备份全部数据 / 导入备份」：备份包含书籍正文、角色、API 设置与密钥、本地模型、替换词等全部应用数据，打包为单个 ZIP
+- Rust 端新增流式 ZIP 导出与安全恢复（`backup.rs`）：先校验应用数据清单（格式、版本、字段类型、键名前缀），恢复时限制路径穿越、同名文件覆盖，并通过临时文件原子替换
+- Web 版新增 `/api/backup/export` 与 `/api/backup/import` 接口，支持浏览器下载与上传备份；导入前二次确认，完成后自动重新加载应用
+- 导出前等待小说正文与文件写入队列落盘（`flushNovelTextWrites` / `flushNovelStorageWrites`），并新增 `secureStorageSetAsync`，确保 API Key 等加密配置写入完成
+- 备份文件含 API Key，界面明确提示妥善保管
+
+### 🎙️ 角色参考音频
+
+- 角色编辑新增「使用 CrispASR 生成参考音频」：可试听、重新生成、保留或放弃，保存后作为该角色的 Base TTS 参考音频
+- 本地朗读、剧本朗读与角色扮演优先使用角色专属参考音频，角色卡片支持直接播放已保存的参考音频
+- VoiceDesign 指令统一通过 `buildVoiceDesignInstruction` 构造，强制在最前写明性别与年龄（含方言），AI 生成音色描述的提示词同步强化该约束，减少角色音色跑偏
+
+### ✨ 体验优化
+
+- 本地整段朗读支持滚动预分析：首批 4 段分析完成即开始合成播放，后续段落边朗读边补充，无需等待全章分析完成；新增「滚动预分析」开关
+- 本地情感分析新增章节级角色追踪 `LocalSpeakerTracker`：利用段内连续对白、跨段继承、双人交替与场景分隔符补全说话人，减少无标记对白误判为旁白；新增「角色追踪」开关，开启时忽略旧缓存结果
+- 本地 TTS 配置新增一键下载 Qwen3-TTS Q8_0 主模型（约 1.7GB）
+- 平板适配：移动断点由 768px 调整为 960px，新增 961–1280px 平板断点；平板/手机顶部菜单收纳「导出修改版本 / 导出全部数据」；`viewport-fit=cover` 适配刘海屏
+- 角色卡片编辑态保留头部信息与操作按钮，事件列表默认折叠，长列表操作更顺手
+
+### 🛠️ 工程与工具链
+
+- Docker 构建新增 `CARGO_OFFICIAL=1` 参数：境外 CI 移除 `rsproxy` 镜像替换并回退官方 crates.io；Docker 发布工作流改用官方 rustup / npm / Ubuntu 源，修复境外 runner 安装失败
+- 升级 GitHub Actions 依赖：`setup-java` v6、`setup-buildx-action` v4、`build-push-action` v7、`dockerhub-description` v5、`checkout` v7、`setup-node` v7、`pnpm/action-setup` v6、`upload-artifact` v7
+- 前端测试 26 个文件、421 个用例全部通过；`signing.config.json` 版本与指纹校验通过
+- 版本号提升至 `0.23.0`
+
 ## v0.22.0 (2026-12-06)
 
 ### 🐛 Bug 修复

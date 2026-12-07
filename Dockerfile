@@ -21,6 +21,8 @@ ARG CARGO_BUILD_JOBS=4
 ARG RUSTUP_DIST_SERVER=https://rsproxy.cn
 # rustup-init 本体的下载源（RUSTUP_DIST_SERVER 管不到它，缺省会去 static.rust-lang.org）
 ARG RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup
+# 1 = 境外 CI 构建：移除 .cargo/config.toml 中的 rsproxy 镜像替换，回退官方 crates.io
+ARG CARGO_OFFICIAL=0
 
 ENV CARGO_TERM_COLOR=never \
     CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
@@ -66,6 +68,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
     pnpm install --frozen-lockfile
 
 COPY . .
+
+# 境外 CI（CARGO_OFFICIAL=1）：删除 .cargo/config.toml 中把 crates-io 替换为
+# rsproxy-sparse 的配置，回退官方 sparse index；保留 [env] 等其余配置
+RUN if [ "${CARGO_OFFICIAL}" = "1" ]; then \
+      sed -i \
+        -e '/replace-with = "rsproxy-sparse"/d' \
+        -e '/^\[source\.rsproxy-sparse\]/,/^registry = /d' \
+        src-tauri/.cargo/config.toml; \
+    fi
 
 # --no-bundle 只产出可执行文件，容器内直接运行，无需 deb / AppImage
 # 缓存 cargo registry 与 target 目录，并把产物复制出缓存挂载点（缓存内容不会进入镜像层）

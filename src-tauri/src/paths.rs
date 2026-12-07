@@ -58,6 +58,49 @@ pub fn models_dir() -> PathBuf {
         .unwrap_or_else(|| data_dir().join("models"))
 }
 
+/// Android APK 释放原生库的目录（libllama_server.so 与 CrispASR 均位于此处）
+#[cfg(target_os = "android")]
+pub fn android_native_library_dir() -> Result<PathBuf, String> {
+    use jni::objects::{JObject, JString};
+    use jni::JavaVM;
+
+    fn query() -> Result<PathBuf, String> {
+        let context = ndk_context::android_context();
+        let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }
+            .map_err(|e| format!("获取 Android JavaVM 失败: {}", e))?;
+        let mut env = vm
+            .attach_current_thread()
+            .map_err(|e| format!("附加 Android JNI 线程失败: {}", e))?;
+        // ndk-context 持有全局引用，JObject 仅作只读借用来调用 Context 方法。
+        let app = unsafe { JObject::from_raw(context.context().cast()) };
+        let info = env
+            .call_method(
+                &app,
+                "getApplicationInfo",
+                "()Landroid/content/pm/ApplicationInfo;",
+                &[],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| format!("读取 Android ApplicationInfo 失败: {}", e))?;
+        let value = env
+            .get_field(info, "nativeLibraryDir", "Ljava/lang/String;")
+            .and_then(|v| v.l())
+            .map_err(|e| format!("读取 Android nativeLibraryDir 失败: {}", e))?;
+        let path = env
+            .get_string(&JString::from(value))
+            .map_err(|e| format!("转换 Android nativeLibraryDir 失败: {}", e))?
+            .to_string_lossy()
+            .into_owned();
+        if path.is_empty() {
+            return Err("Android nativeLibraryDir 为空".to_string());
+        }
+        Ok(PathBuf::from(path))
+    }
+
+    static NATIVE_LIBRARY_DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    NATIVE_LIBRARY_DIR.get_or_init(query).clone()
+}
+
 /// 工具目录（llama-server / crispasr 运行时）
 pub fn tools_dir() -> PathBuf {
     data_dir().join("tools")

@@ -2886,24 +2886,26 @@ export const VOICE_DESIGN_SYSTEM_PROMPT = `你是一位专业的声音设计师�
 
 ## 要求
 - 输出1-4句，简洁精准，不堆砌维度
+- 必须在描述开头明确写出角色的性别与年龄，尤其是年龄：用具体数字或年龄段（如"二十出头的年轻女性""五十岁左右的中年男性"），不得省略，也不得只写"年轻""年长"等模糊说法
+- 若角色信息中没有年龄，需根据身份、性格和经历推断一个合理的年龄段并写入
 - 不出现混响、回声、EQ、压缩等音质效果词
 - 不出现"普通的""正常的""外国的"等模糊描述
 - 不同时要求矛盾特征（如"稚嫩的童声"与"CEO气场"）
 - 语速描述要贴近真实生活节奏，避免极端值
 
-## 描述维度（选2-3个核心的即可，不必面面俱到）
-- 性别与年龄：如"年轻女性""五十多岁的中年男性"
+## 描述维度（性别与年龄必写，其余选1-2个核心的即可）
+- 性别与年龄（必须，放在最前）：如"二十出头的年轻女性""五十多岁的中年男性"
 - 音色质感：如"deep and gravelly""丝滑醇厚、带着磁性"
 - 情绪语气：如"warm and confident""温柔但带着一丝疲惫"
 - 语速节奏：贴近真实生活，如"语速平稳，像日常聊天""说话节奏舒缓，不紧不慢"
 - 人设说话风格（可选）：如"深夜电台DJ""一本正经地"
 
 ## 示例
-输入：角色名：林婉儿，女，女主。江南大家闺秀，知书达理，性格温婉可人。
-输出：温柔甜美，年轻女性，温婉知性，语速舒缓自然，江南口音。
+输入：角色名：林婉儿，性别：女，定位：女主，年龄：18岁。江南大家闺秀，知书达理，性格温婉可人。
+输出：十八岁的年轻女性，温柔甜美，温婉知性，语速舒缓自然，江南口音。
 
-输入：角色名：赵铁柱，男，男主。东北豪爽汉子，性格耿直，东北口音。
-输出：粗犷豪迈，中年男性，直爽干练，语速平稳像日常聊天，东北口音。`;
+输入：角色名：赵铁柱，性别：男，定位：男主，年龄：48岁。东北豪爽汉子，性格耿直，东北口音。
+输出：四十八岁的中年男性，粗犷豪迈，直爽干练，语速平稳像日常聊天，东北口音。`;
 
 /**
  * 基于角色信息生成音色设计描述
@@ -2915,6 +2917,7 @@ export async function generateVoiceDesign(
 	characterInfo: {
 		name: string;
 		gender: "male" | "female" | "other";
+		age?: string;
 		role?: string;
 		notes?: string;
 	},
@@ -2942,9 +2945,10 @@ export async function generateVoiceDesign(
 	const roleName = characterInfo.role ? roleNameMap[characterInfo.role] || characterInfo.role : "NPC";
 	const genderName = characterInfo.gender === "male" ? "男" : characterInfo.gender === "female" ? "女" : "其他";
 
-	const userPrompt = `角色名：${characterInfo.name}，${genderName}，${roleName}。${characterInfo.notes ? characterInfo.notes.slice(0, 500) : ""}
+	const age = characterInfo.age?.trim();
+	const userPrompt = `角色名：${characterInfo.name}，性别：${genderName}，定位：${roleName}，年龄：${age || "未提供（请根据人设推断）"}。${characterInfo.notes ? characterInfo.notes.slice(0, 500) : ""}
 
-请生成音色描述。`;
+请生成音色描述，开头必须先写明该角色的性别与年龄。`;
 
 	const messages: ChatMessage[] = [
 		{ role: "system", content: VOICE_DESIGN_SYSTEM_PROMPT },

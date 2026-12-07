@@ -115,7 +115,9 @@ export function VoiceDesignTTSConfigSection() {
 			const patch: Partial<TTSConfig> = {};
 			if (!cfg.voiceDesignModelPath && latest.model_path) patch.voiceDesignModelPath = latest.model_path;
 			if (!cfg.voiceDesignCodecPath && latest.codec_path) patch.voiceDesignCodecPath = latest.codec_path;
-			if (!cfg.voiceDesignBinaryPath && latest.binary_path) patch.voiceDesignBinaryPath = latest.binary_path;
+			if (!latest.platform.startsWith("android") && !cfg.voiceDesignBinaryPath && latest.binary_path) {
+					patch.voiceDesignBinaryPath = latest.binary_path;
+				}
 			if (Object.keys(patch).length > 0) {
 				updateTTSConfig(patch);
 				setStatus(await getVoiceDesignStatus(useConfigStore.getState().ttsConfig));
@@ -226,7 +228,7 @@ export function VoiceDesignTTSConfigSection() {
 		() =>
 			runAction("start", async () => {
 				const info = await ensureVoiceDesignServer(useConfigStore.getState().ttsConfig);
-				showToast(`VoiceDesign 服务已启动（端口 ${info.port}）`, "success");
+				showToast(info.port > 0 ? `VoiceDesign 服务已启动（端口 ${info.port}）` : "VoiceDesign 进程内会话已启动", "success");
 				await refresh();
 			}),
 		[runAction, showToast, refresh],
@@ -263,6 +265,7 @@ export function VoiceDesignTTSConfigSection() {
 	const codecReady = !!status?.codec_path;
 	const binaryReady = !!status?.binary_path;
 	const serverRunning = !!status?.server_running;
+	const isAndroid = status?.platform.startsWith("android") ?? false;
 	const percent = progress && progress.total > 0
 		? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
 		: 0;
@@ -270,18 +273,18 @@ export function VoiceDesignTTSConfigSection() {
 	return (
 		<div className="local-tts-section">
 			<p className="section-hint">
-				VoiceDesign 用自然语言描述音色，不需要参考音频。需要 CrispASR 运行时 +
+				VoiceDesign 用自然语言描述音色，不需要参考音频。{isAndroid ? "Android 使用 APK 内置 CrispASR 进程内会话" : "需要 CrispASR 运行时"} +
 				talker GGUF + 独立 tokenizer/codec GGUF；首次加载约 4GB 模型。
 			</p>
 
 			<div className="local-tts-status">
 				<StatusItem label="Talker" ok={modelReady} detail={status?.model_path || ""} />
 				<StatusItem label="Codec" ok={codecReady} detail={status?.codec_path || "缺少 tokenizer"} />
-				<StatusItem label="运行时" ok={binaryReady} detail={status?.binary_path || "未找到 crispasr"} />
+				<StatusItem label="运行时" ok={binaryReady} detail={isAndroid ? binaryReady ? "内置 CrispASR（进程内）" : "当前 APK 未内置 CrispASR" : status?.binary_path || "未找到 crispasr"} />
 				<StatusItem
 					label="服务"
 					ok={serverRunning}
-					detail={serverRunning ? `运行中 · 端口 ${status?.server_port}` : "未启动（朗读时自动启动）"}
+					detail={serverRunning ? status?.server_port ? `运行中 · 端口 ${status.server_port}` : "运行中 · 进程内" : "未启动（朗读时自动启动）"}
 				/>
 			</div>
 
@@ -389,27 +392,29 @@ export function VoiceDesignTTSConfigSection() {
 				/>
 			</div>
 
-			<div className="form-field">
-				<label>CrispASR 运行时</label>
-				<PathRow
-					value={ttsConfig.voiceDesignBinaryPath}
-					placeholder="留空自动检测（PATH / 应用工具目录 / 自动安装）"
-					onChange={(v) => updateTTSConfig({ voiceDesignBinaryPath: v })}
-					onPick={handlePickBinary}
-					onBlur={() => void refresh()}
-				/>
-				{!binaryReady && (
-					<button
-						type="button"
-						className="btn local-tts-download-btn"
-						disabled={!!busy}
-						onClick={handleInstallRuntime}
-					>
-						<Icons.downloadCloud size={14} />
-						{busy === "runtime" ? "下载中…" : "自动安装 CrispASR（约 18 MB）"}
-					</button>
-				)}
-			</div>
+			{!isAndroid && (
+				<div className="form-field">
+					<label>CrispASR 运行时</label>
+					<PathRow
+						value={ttsConfig.voiceDesignBinaryPath}
+						placeholder="留空自动检测（PATH / 应用工具目录 / 自动安装）"
+						onChange={(v) => updateTTSConfig({ voiceDesignBinaryPath: v })}
+						onPick={handlePickBinary}
+						onBlur={() => void refresh()}
+					/>
+					{!binaryReady && (
+						<button
+							type="button"
+							className="btn local-tts-download-btn"
+							disabled={!!busy}
+							onClick={handleInstallRuntime}
+						>
+							<Icons.downloadCloud size={14} />
+							{busy === "runtime" ? "下载中…" : "自动安装 CrispASR（约 18 MB）"}
+						</button>
+					)}
+				</div>
+			)}
 
 			<div className="local-tts-actions">
 				<button type="button" className="btn" onClick={() => void refresh()} disabled={!!busy}>
@@ -441,7 +446,7 @@ export function VoiceDesignTTSConfigSection() {
 			<div className="local-tts-hint local-tts-advanced">
 				模型目录：{status?.models_dir || "—"}
 				<br />
-				服务日志：{status?.log_path || "—"}
+				运行日志：{isAndroid ? "Android logcat（CrispASR）" : status?.log_path || "—"}
 			</div>
 		</div>
 	);

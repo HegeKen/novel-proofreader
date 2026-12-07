@@ -135,7 +135,13 @@ pub fn get_disk_available_mb(path: &std::path::Path) -> u64 {
 }
 
 /// 根据物理内存推荐预置模型
+///
+/// Android 端受发热降频、后台进程回收和 32 位地址空间限制，不按总内存放行大模型，
+/// 统一推荐 ≤2GB 的轻量纠错模型（手机 12/16GB 也远达不到跑 4GB 级模型的条件）。
 pub fn recommend_model_id(total_memory_mb: u64) -> &'static str {
+    if cfg!(target_os = "android") {
+        return "chinese-text-correction-1.5b-q4_k_m";
+    }
     if total_memory_mb >= 16384 {
         "qwen2.5-7b-instruct-q3_k_m" // 16GB+ 推荐 7B
     } else {
@@ -175,6 +181,12 @@ mod tests {
 
     #[test]
     fn test_recommend_model_by_memory() {
+        // 安卓端一律限制在轻量模型，不随总内存放大
+        if cfg!(target_os = "android") {
+            assert_eq!(recommend_model_id(32768), "chinese-text-correction-1.5b-q4_k_m");
+            assert_eq!(recommend_model_id(0), "chinese-text-correction-1.5b-q4_k_m");
+            return;
+        }
         assert_eq!(recommend_model_id(32768), "qwen2.5-7b-instruct-q3_k_m");
         assert_eq!(recommend_model_id(16384), "qwen2.5-7b-instruct-q3_k_m");
         assert_eq!(recommend_model_id(8192), "chinese-text-correction-1.5b-q4_k_m");

@@ -21,8 +21,12 @@ import { logger } from "../utils/logger";
 import { startTtsService, stopTtsService, updateTtsNotification } from "../utils/androidService";
 import { ensureLocalTtsServer, ensureVoiceDesignServer, isTauriRuntime } from "../utils/localTts";
 import { analyzeParagraphLocally } from "../utils/localEmotionAnalysis";
+import { LocalSpeakerTracker } from "../utils/emotionAnalysis";
 import { isLocalEmotionReady } from "../utils/localEmotion";
-import { externalVoiceForGender } from "../utils/ttsVoice";
+import { buildVoiceDesignInstruction, externalVoiceForGender } from "../utils/ttsVoice";
+
+// 本地整段朗读每次只预分析少量段落，首批完成即可开始合成与播放
+const LOCAL_ROLLING_ANALYSIS_WINDOW = 4;
 
 export function useTTS() {
 	const chapters = useNovelStore((s) => s.chapters);
@@ -231,14 +235,19 @@ export function useTTS() {
 			matched = characters.find((c) => c.aliases?.some(alias => alias.toLowerCase() === characterName.toLowerCase()));
 		}
 		if (!matched) return undefined;
-		const designPrompt = matched.voiceDesignPrompt?.trim();
-		const dialect = matched.dialect;
-		// 有 voiceDesignPrompt 时追加方言信息，使用 voicedesign 模型
-		if (designPrompt) {
-			return dialect ? `${designPrompt}，说${dialect}` : designPrompt;
-		}
+		// 有音色设计时补充性别、年龄与方言信息，使用 voicedesign 模型；
 		// 只有 dialect 没有 voiceDesignPrompt → 返回 undefined，走普通 TTS 模型 + 音频标签
-		return undefined;
+		return buildVoiceDesignInstruction(matched);
+	}, [currentNovelId, getCharacters]);
+
+	const getLocalSpeakerRefPathForCharacter = useCallback((characterName: string): string | undefined => {
+		if (!currentNovelId) return undefined;
+		const characters = getCharacters(currentNovelId);
+		let matched = characters.find((c) => c.name.toLowerCase() === characterName.toLowerCase());
+		if (!matched) {
+			matched = characters.find((c) => c.aliases?.some(alias => alias.toLowerCase() === characterName.toLowerCase()));
+		}
+		return matched?.localVoiceRefPath;
 	}, [currentNovelId, getCharacters]);
 
 	const getDialectForCharacter = useCallback((characterName: string): string | undefined => {
@@ -270,7 +279,8 @@ export function useTTS() {
 	const analyzeParagraphEmotion = useCallback(async (
 		paraIndex: number,
 		paraText: string,
-		allParagraphs: string[]
+		allParagraphs: string[],
+		speakerTracker?: LocalSpeakerTracker,
 	): Promise<ParagraphEmotionResult | null> => {
 		const configuredCharacters = currentNovelId ? getCharacters(currentNovelId).map(c => ({
 			name: c.name,
@@ -284,7 +294,7 @@ export function useTTS() {
 		// 本地情感分析：完全离线，不依赖 AI Key；用前两段作为上文（与模型训练时的双句输入一致）
 		if (localEmotionEnabled) {
 			const contextBefore = allParagraphs.slice(Math.max(0, paraIndex - 2), paraIndex).join("\n");
-			return analyzeParagraphLocally(paraText, contextBefore, configuredCharacters);
+			return analyzeParagraphLocally(paraText, contextBefore, configuredCharacters, speakerTracker);
 		}
 
 		const effectiveKey = getEffectiveAiApiKey();
@@ -332,6 +342,7 @@ export function useTTS() {
 		startPara: number,
 		allParagraphs: string[],
 		shouldCancel?: () => boolean,
+		options: { endPara?: number; speakerTracker?: LocalSpeakerTracker } = {},
 	): Promise<Map<number, ParagraphEmotionResult>> => {
 		const emptyResult = new Map<number, ParagraphEmotionResult>();
 		const configuredCharacters = currentNovelId ? getCharacters(currentNovelId).map(c => ({
@@ -346,13 +357,14 @@ export function useTTS() {
 		// 本地情感分析：逐段离线推理（单段约 0.2–0.5 秒），复用前两段作为上文
 		if (localEmotionEnabled) {
 			const localResults = new Map<number, ParagraphEmotionResult>();
-			for (let i = startPara; i < allParagraphs.length; i++) {
+			const endPara = Math.min(options.endPara ?? allParagraphs.length, allParagraphs.length);
+			for (let i = startPara; i < endPara; i++) {
 				if (shouldCancel?.()) break;
 				const context = allParagraphs.slice(Math.max(0, i - 2), i).join("\n");
-				const result = await analyzeParagraphLocally(allParagraphs[i], context, configuredCharacters);
+				const result = await analyzeParagraphLocally(allParagraphs[i], context, configuredCharacters, options.speakerTracker);
 				if (result?.segments?.length) localResults.set(i, result);
 			}
-			logger.tts(`本地情感分析完成：${localResults.size} 个段落（起始段 ${startPara}）`);
+			logger.tts(`本地情感分析完成：${localResults.size} 个段落（${startPara + 1}–${endPara}）`);
 			return localResults;
 		}
 
@@ -551,8 +563,8 @@ export function useTTS() {
 	}, [isBatchTTSWaitingForStart, hasTtsCredentials, hasEmotionAnalyzer, ttsCredentialHint, chapter]);
 
 	/**
-	 * 整段朗读：从所选段落至章节结束，一次性发送给 AI 大模型做对话角色判断与情感分析，
-	 * 得到回复后再逐段发起 TTS 请求播放。
+	 * 整段朗读：AI 路径一次性分析至章节结束；本地路径可滚动预分析，
+	 * 首批结果就绪后边播放边补充后续段落。
 	 */
 	const handleBatchEnhancedChapterTTS = useCallback(async (startFromParagraph?: number) => {
 		if (!hasTtsCredentials || !hasEmotionAnalyzer || !chapter) {
@@ -613,12 +625,27 @@ export function useTTS() {
 				scriptTTSRef.current = null;
 			});
 
-			// ── 第一步：一次性发送整段（所选段落至章节结束）给 AI 做角色判断 + 情感分析 ──
-			useUIStore.getState().showToast(`正在分析第 ${startPara + 1} 段至章节末尾...`, "info", 6000);
+			// ── 第一步：准备首批分析结果；本地滚动模式不等待分析到章节末尾 ──
+			const rollingAnalysisEnabled = localEmotionEnabled && ttsConfig.localRollingAnalysisEnabled !== false;
+			const speakerTracker = localEmotionEnabled && ttsConfig.localSpeakerTrackingEnabled !== false
+				? new LocalSpeakerTracker()
+				: undefined;
+			const initialAnalysisEnd = rollingAnalysisEnabled
+				? Math.min(allParagraphs.length, startPara + LOCAL_ROLLING_ANALYSIS_WINDOW)
+				: allParagraphs.length;
+			let analyzedUntil = initialAnalysisEnd;
+			useUIStore.getState().showToast(
+				rollingAnalysisEnabled
+					? `正在预分析第 ${startPara + 1}–${initialAnalysisEnd} 段...`
+					: `正在分析第 ${startPara + 1} 段至章节末尾...`,
+				"info",
+				6000,
+			);
 			const batchResults = await analyzeBatchParagraphEmotion(
 				startPara,
 				allParagraphs,
 				() => !isStreamActiveRef.current,
+				{ endPara: initialAnalysisEnd, speakerTracker },
 			);
 			if (!isStreamActiveRef.current) {
 				scriptTTS.stop();
@@ -639,15 +666,40 @@ export function useTTS() {
 				return;
 			}
 			const analyzedCount = batchResults.size;
-			useUIStore.getState().showToast(`分析完成，开始逐段朗读（${analyzedCount} 段）`, "success", 3000);
+			setBatchTTSPreparing(false);
+			useUIStore.getState().showToast(
+				rollingAnalysisEnabled
+					? `首批 ${analyzedCount} 段已就绪，开始朗读并滚动分析后续段落`
+					: `分析完成，开始逐段朗读（${analyzedCount} 段）`,
+				"success",
+				3000,
+			);
 
 			// ── 第二步：根据分析结果逐段发起 TTS 请求并播放 ──
 			for (let i = startPara; i < allParagraphs.length; i++) {
 				// 用户已关闭 → 立即退出循环，不再发起任何请求
 				if (!isStreamActiveRef.current) break;
 
+				// 首批用完后继续分析下一小段；播放器同时消费已入队音频，无需等待全章分析
+				if (rollingAnalysisEnabled && i >= analyzedUntil) {
+					const nextEnd = Math.min(
+						allParagraphs.length,
+						Math.max(i + 1, analyzedUntil + LOCAL_ROLLING_ANALYSIS_WINDOW),
+					);
+					const nextResults = await analyzeBatchParagraphEmotion(
+						analyzedUntil,
+						allParagraphs,
+						() => !isStreamActiveRef.current,
+						{ endPara: nextEnd, speakerTracker },
+					);
+					if (!isStreamActiveRef.current) break;
+					nextResults.forEach((value, key) => batchResults.set(key, value));
+					analyzedUntil = nextEnd;
+				}
+
 				let result: ParagraphEmotionResult | undefined;
-				const cachedResult = paragraphEmotionCache.get(emotionCacheKey(i));
+				// 开启角色追踪时使用本轮新鲜结果，避免旧缓存中的“旁白”覆盖连续角色判断
+				const cachedResult = speakerTracker ? undefined : paragraphEmotionCache.get(emotionCacheKey(i));
 				if (cachedResult?.segments?.length) {
 					result = cachedResult;
 				} else {
@@ -660,7 +712,7 @@ export function useTTS() {
 						const actualSpeaker = segment.speaker === '旁白' ? narratorName : segment.speaker;
 						if (!characterVoices[actualSpeaker]) characterVoices[actualSpeaker] = getVoiceForCharacter(actualSpeaker);
 						const dialectText = applyDialectLabel(actualSpeaker, segment.text);
-						await scriptTTS.addDialogueStream(actualSpeaker, dialectText, i, getVoiceDesignPromptForCharacter(actualSpeaker), segment.speed);
+						await scriptTTS.addDialogueStream(actualSpeaker, dialectText, i, getVoiceDesignPromptForCharacter(actualSpeaker), segment.speed, getLocalSpeakerRefPathForCharacter(actualSpeaker));
 					}
 					result.characters.forEach(c => allCharacters.add(c));
 					if (result.characters.length === 0 && result.segments.length > 0) {
@@ -670,7 +722,7 @@ export function useTTS() {
 				} else {
 					if (!characterVoices[narratorName]) characterVoices[narratorName] = getVoiceForCharacter(narratorName);
 					const dialectText = applyDialectLabel(narratorName, allParagraphs[i]);
-					await scriptTTS.addDialogueStream(narratorName, dialectText, i);
+					await scriptTTS.addDialogueStream(narratorName, dialectText, i, undefined, undefined, getLocalSpeakerRefPathForCharacter(narratorName));
 				}
 			}
 
@@ -700,7 +752,7 @@ export function useTTS() {
 			setBatchTTSPreparing(false);
 			scriptTTSRef.current = null;
 		}
-	}, [chapter, ttsConfig, hasTtsCredentials, hasEmotionAnalyzer, ttsCredentialHint, localEmotionEnabled, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeBatchParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, applyDialectLabel]);
+	}, [chapter, ttsConfig, hasTtsCredentials, hasEmotionAnalyzer, ttsCredentialHint, localEmotionEnabled, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeBatchParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, getLocalSpeakerRefPathForCharacter, applyDialectLabel]);
 
 	const handleEnhancedChapterTTS = useCallback(async (startFromParagraph?: number) => {
 		if (!hasTtsCredentials || !hasEmotionAnalyzer || !chapter) {
@@ -719,6 +771,9 @@ export function useTTS() {
 		try {
 			const startPara = startFromParagraph ?? 0;
 			const allParagraphs = getNonEmptyParagraphs(chapter.content);
+			const speakerTracker = localEmotionEnabled && ttsConfig.localSpeakerTrackingEnabled !== false
+				? new LocalSpeakerTracker()
+				: undefined;
 			const allCharacters = new Set<string>();
 			const newCache = new Map<string, ParagraphEmotionResult>();
 			// 缓存 key 携带章节 ID，避免跨章节复用同一段落索引导致情感/角色标签串章
@@ -757,14 +812,14 @@ export function useTTS() {
 				// 用户已关闭 → 立即退出循环，不再发起任何请求
 				if (!isStreamActiveRef.current) break;
 
-				const cachedResult = paragraphEmotionCache.get(emotionCacheKey(i));
+				const cachedResult = speakerTracker ? undefined : paragraphEmotionCache.get(emotionCacheKey(i));
 				if (cachedResult?.segments?.length) {
 					for (const segment of cachedResult.segments) {
 						if (!isStreamActiveRef.current) break;
 						const actualSpeaker = segment.speaker === '旁白' ? narratorName : segment.speaker;
 						if (!characterVoices[actualSpeaker]) characterVoices[actualSpeaker] = getVoiceForCharacter(actualSpeaker);
 						const dialectText = applyDialectLabel(actualSpeaker, segment.text);
-						await scriptTTS.addDialogueStream(actualSpeaker, dialectText, i, getVoiceDesignPromptForCharacter(actualSpeaker), segment.speed);
+						await scriptTTS.addDialogueStream(actualSpeaker, dialectText, i, getVoiceDesignPromptForCharacter(actualSpeaker), segment.speed, getLocalSpeakerRefPathForCharacter(actualSpeaker));
 					}
 					cachedResult.characters.forEach(c => allCharacters.add(c));
 					newCache.set(emotionCacheKey(i), cachedResult);
@@ -774,7 +829,7 @@ export function useTTS() {
 				// 用户已关闭 → 跳过 AI 请求
 				if (!isStreamActiveRef.current) break;
 
-				const result = await analyzeParagraphEmotion(i, allParagraphs[i], allParagraphs);
+				const result = await analyzeParagraphEmotion(i, allParagraphs[i], allParagraphs, speakerTracker);
 				if (!isStreamActiveRef.current) break;
 
 				if (result?.segments?.length) {
@@ -783,7 +838,7 @@ export function useTTS() {
 						const actualSpeaker = segment.speaker === '旁白' ? narratorName : segment.speaker;
 						if (!characterVoices[actualSpeaker]) characterVoices[actualSpeaker] = getVoiceForCharacter(actualSpeaker);
 						const dialectText = applyDialectLabel(actualSpeaker, segment.text);
-						await scriptTTS.addDialogueStream(actualSpeaker, dialectText, i, getVoiceDesignPromptForCharacter(actualSpeaker), segment.speed);
+						await scriptTTS.addDialogueStream(actualSpeaker, dialectText, i, getVoiceDesignPromptForCharacter(actualSpeaker), segment.speed, getLocalSpeakerRefPathForCharacter(actualSpeaker));
 					}
 					result.characters.forEach(c => allCharacters.add(c));
 					if (result.characters.length === 0 && result.segments.length > 0) {
@@ -793,7 +848,7 @@ export function useTTS() {
 				} else {
 					if (!characterVoices[narratorName]) characterVoices[narratorName] = getVoiceForCharacter(narratorName);
 					const dialectText = applyDialectLabel(narratorName, allParagraphs[i]);
-					await scriptTTS.addDialogueStream(narratorName, dialectText, i);
+					await scriptTTS.addDialogueStream(narratorName, dialectText, i, undefined, undefined, getLocalSpeakerRefPathForCharacter(narratorName));
 				}
 			}
 
@@ -825,7 +880,7 @@ export function useTTS() {
 			setEnhancedTTSPreparing(false);
 			scriptTTSRef.current = null;
 		}
-	}, [chapter, ttsConfig, hasTtsCredentials, hasEmotionAnalyzer, ttsCredentialHint, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, applyDialectLabel]);
+	}, [chapter, ttsConfig, hasTtsCredentials, hasEmotionAnalyzer, ttsCredentialHint, localEmotionEnabled, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, getLocalSpeakerRefPathForCharacter, applyDialectLabel]);
 
 	// 更新通知栏标题（章节变化时）
 	useEffect(() => {

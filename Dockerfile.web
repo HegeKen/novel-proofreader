@@ -17,6 +17,8 @@ ARG UBUNTU_MIRROR=mirrors.aliyun.com
 ARG CARGO_BUILD_JOBS=4
 ARG RUSTUP_DIST_SERVER=https://rsproxy.cn
 ARG RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup
+# 1 = 境外 CI 构建：移除 .cargo/config.toml 中的 rsproxy 镜像替换，回退官方 crates.io
+ARG CARGO_OFFICIAL=0
 
 ENV CARGO_TERM_COLOR=never \
     CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
@@ -60,6 +62,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
     pnpm install --frozen-lockfile
 
 COPY . .
+
+# 境外 CI（CARGO_OFFICIAL=1）：删除 .cargo/config.toml 中把 crates-io 替换为
+# rsproxy-sparse 的配置，回退官方 sparse index；保留 [env] 等其余配置
+RUN if [ "${CARGO_OFFICIAL}" = "1" ]; then \
+      sed -i \
+        -e '/replace-with = "rsproxy-sparse"/d' \
+        -e '/^\[source\.rsproxy-sparse\]/,/^registry = /d' \
+        src-tauri/.cargo/config.toml; \
+    fi
 
 # 先构建前端（generate_context! 编译期需要 ../dist），再构建 Web 服务端
 RUN --mount=type=cache,target=/root/.cargo/registry,sharing=locked \

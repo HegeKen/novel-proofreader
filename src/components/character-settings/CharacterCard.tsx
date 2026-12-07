@@ -1,7 +1,11 @@
+import { useCallback, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import type { CharacterInfo, NovelEvent } from "../../types";
 import { Icons } from "../Icons";
 import { CharacterAvatar } from "../CharacterAvatar";
 import { getRoleName, getGenderName } from "../../utils/characterRoles";
+import { isTauriRuntime } from "../../utils/localTts";
+import { logger } from "../../utils/logger";
 
 interface CharacterCardProps {
 	character: CharacterInfo;
@@ -16,6 +20,65 @@ interface CharacterCardProps {
 	onDelete: () => void;
 	onReanalyzeBiography: () => void;
 	onPlayNote: () => void;
+	/** 编辑态下渲染在卡片头部的编辑表单 */
+	children?: ReactNode;
+}
+
+interface VoiceReferenceSource {
+	path: string;
+	url: string | null;
+	failed: boolean;
+}
+
+function VoiceReferenceAudio({ path, characterName }: { path: string; characterName: string }) {
+	const [source, setSource] = useState<VoiceReferenceSource | null>(null);
+
+	useEffect(() => {
+		let cancelled = false;
+		let objectUrl: string | null = null;
+		(async () => {
+			try {
+				if (!isTauriRuntime()) throw new Error("当前环境不支持读取本地参考音频");
+				const { readFile } = await import("@tauri-apps/plugin-fs");
+				const bytes = await readFile(path);
+				if (cancelled) return;
+				const buffer = new ArrayBuffer(bytes.byteLength);
+				new Uint8Array(buffer).set(bytes);
+				objectUrl = URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+				setSource({ path, url: objectUrl, failed: false });
+			} catch (error) {
+				if (cancelled) return;
+				logger.errorGeneric("[CharacterCard] 加载角色参考音频失败", { error });
+				setSource({ path, url: null, failed: true });
+			}
+		})();
+		return () => {
+			cancelled = true;
+			if (objectUrl) URL.revokeObjectURL(objectUrl);
+		};
+	}, [path]);
+
+	const current = source?.path === path ? source : null;
+	if (current?.url) {
+		return (
+			<audio
+				controls
+				preload="metadata"
+				src={current.url}
+				className="voice-reference-audio"
+				aria-label={`${characterName}的 Base 参考音频`}
+			/>
+		);
+	}
+	if (current?.failed) {
+		return <div className="voice-reference-status error">参考音频加载失败，请重新生成并保留</div>;
+	}
+	return (
+		<div className="voice-reference-status">
+			<Icons.loader2 size={14} className="animate-spin" />
+			正在加载参考音频...
+		</div>
+	);
 }
 
 export function CharacterCard({
@@ -31,59 +94,78 @@ export function CharacterCard({
 	onDelete,
 	onReanalyzeBiography,
 	onPlayNote,
+	children,
 }: CharacterCardProps) {
+	const [areEventsExpanded, setAreEventsExpanded] = useState(false);
+	const toggleEvents = useCallback(() => setAreEventsExpanded(expanded => !expanded), []);
+
+	// 卡片头部：编辑态下也保留，避免控制按钮消失
+	const mainSection = (
+		<div className="character-main-section" onClick={isEditing ? undefined : onToggleExpand}>
+			<div className="character-avatar">
+				<CharacterAvatar character={character} className="avatar-circle" textClassName="avatar-text" />
+			</div>
+
+			<div className="character-info">
+				<div className="character-header">
+					<h3 className="character-name">{character.name}</h3>
+					<span className={`gender-badge ${character.gender}`}>
+						{getGenderName(character.gender)}
+					</span>
+					{character.role && (
+						<span className="role-badge">
+							{getRoleName(character.role)}
+						</span>
+					)}
+				</div>
+			</div>
+
+			<div className="character-actions">
+				<button
+					className="action-btn delete"
+					onClick={(e) => { e.stopPropagation(); onDelete(); }}
+					title="删除"
+				>
+					<Icons.trash2 size={16} />
+				</button>
+				{!isEditing && (
+					<button
+						className="action-btn edit"
+						onClick={(e) => { e.stopPropagation(); onEdit(); }}
+						title="编辑"
+					>
+						<Icons.userRoundPen size={18} />
+					</button>
+				)}
+				<button
+					className="action-btn expend"
+					onClick={(e) => { e.stopPropagation(); onToggleExpand(); }}
+					title={isEditing ? "关闭编辑" : "展开/折叠"}
+				>
+					<Icons.chevronDown size={16} className="character-card-chevron" />
+				</button>
+			</div>
+		</div>
+	);
+
 	if (isEditing) {
-		return null;
+		return (
+			<div className="character-card editing expanded">
+				<div className="character-card-content">
+					{mainSection}
+					{children}
+				</div>
+			</div>
+		);
 	}
 
 	return (
 		<div className={`character-card ${isExpanded ? 'expanded' : ''}`}>
 			<div className="character-card-content">
-				<div className="character-main-section" onClick={onToggleExpand}>
-					<div className="character-avatar">
-					<CharacterAvatar character={character} className="avatar-circle" textClassName="avatar-text" />
-				</div>
-
-					<div className="character-info">
-						<div className="character-header">
-							<h3 className="character-name">{character.name}</h3>
-							<span className={`gender-badge ${character.gender}`}>
-								{getGenderName(character.gender)}
-							</span>
-							{character.role && (
-								<span className="role-badge">
-									{getRoleName(character.role)}
-								</span>
-							)}
-						</div>
-					</div>
-
-					<div className="character-actions">
-						<button
-							className="action-btn delete"
-							onClick={(e) => { e.stopPropagation(); onDelete(); }}
-							title="删除"
-						>
-							<Icons.trash2 size={16} />
-						</button>
-						<button
-							className="action-btn edit"
-							onClick={(e) => { e.stopPropagation(); onEdit(); }}
-							title="编辑"
-						>
-							<Icons.userRoundPen size={18} />
-						</button>
-						<button
-							className="action-btn expend"
-							title="展开/折叠"
-						>
-							<Icons.chevronDown size={16} className="character-card-chevron" />
-						</button>
-					</div>
-				</div>
+				{mainSection}
 
 				{isExpanded && (<>
-					{(character.voiceDesignPrompt || character.voice || character.dialect) && (
+					{(character.voiceDesignPrompt || character.voice || character.dialect || character.localVoiceRefPath) && (
 						<div className="character-tags-section">
 							{(character.voiceDesignPrompt || character.voice) && (
 								<div className="detail-item voice-design-detail">
@@ -99,6 +181,16 @@ export function CharacterCard({
 									<Icons.globe size={14} />
 									<span className="detail-label">方言:</span>
 									<span className="profile-value">{character.dialect}</span>
+								</div>
+							)}
+							{character.localVoiceRefPath && (
+								<div className="detail-item voice-reference-detail">
+									<div className="voice-reference-heading">
+										<Icons.volume size={14} />
+										<span className="detail-label">Base 参考音频:</span>
+										<span className="profile-value">已保存，将优先用于本地 Base TTS</span>
+									</div>
+									<VoiceReferenceAudio path={character.localVoiceRefPath} characterName={character.name} />
 								</div>
 							)}
 						</div>
@@ -183,13 +275,21 @@ export function CharacterCard({
 							.filter((evt) => evt.involvedCharacterIds.includes(character.id))
 							.sort((a, b) => a.timeOrder - b.timeOrder);
 						if (charEvents.length === 0) return null;
+						const eventsId = `character-events-${character.id}`;
 						return (
 							<div className="character-major-events-section">
-								<div className="events-label">
+								<button
+									type="button"
+									className="events-label events-toggle"
+									onClick={toggleEvents}
+									aria-expanded={areEventsExpanded}
+									aria-controls={eventsId}
+								>
 									<Icons.list size={14} />
-									角色大事件
-								</div>
-								<div className="events-timeline">
+									<span>角色大事件 ({charEvents.length})</span>
+									<Icons.chevronDown size={14} className="events-toggle-chevron" />
+								</button>
+								<div id={eventsId} className="events-timeline" hidden={!areEventsExpanded}>
 									{charEvents.map((evt) => (
 										<div key={evt.id} className="events-timeline-item">
 											<div className="events-timeline-dot" />

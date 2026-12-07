@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { TTSConfig } from "../../types";
-import { externalVoiceForGender } from "../ttsVoice";
+import { buildVoiceDesignInstruction, externalVoiceForGender } from "../ttsVoice";
 
 function config(overrides: Partial<TTSConfig> = {}): TTSConfig {
 	return {
@@ -30,5 +30,46 @@ describe("外部 TTS 音色分配", () => {
 		const c = config({ externalTtsMaleVoice: "男声A", externalTtsFemaleVoice: "女声B" });
 		expect(externalVoiceForGender(c, "male")).toBe("男声A");
 		expect(externalVoiceForGender(c, "female")).toBe("女声B");
+	});
+});
+
+describe("VoiceDesign 指令构造", () => {
+	it("在音色设计前补充性别、年龄并追加方言", () => {
+		expect(
+			buildVoiceDesignInstruction({
+				gender: "female",
+				age: "28岁",
+				voiceDesignPrompt: "温柔甜美",
+				dialect: "东北话",
+			}),
+		).toBe("女性，年龄28岁，温柔甜美，说东北话");
+	});
+
+	it("没有年龄时只补充性别", () => {
+		expect(
+			buildVoiceDesignInstruction({
+				gender: "male",
+				voiceDesignPrompt: "低沉浑厚",
+			}),
+		).toBe("男性，低沉浑厚");
+	});
+
+	it("未知性别且无年龄时保留原始音色设计", () => {
+		expect(
+			buildVoiceDesignInstruction({
+				gender: "other",
+				voiceDesignPrompt: "中性偏冷",
+			}),
+		).toBe("中性偏冷");
+	});
+
+	it("没有音色设计时返回 undefined", () => {
+		expect(
+			buildVoiceDesignInstruction({
+				gender: "female",
+				age: "30岁",
+				voiceDesignPrompt: "   ",
+			}),
+		).toBeUndefined();
 	});
 });

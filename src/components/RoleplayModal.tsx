@@ -14,7 +14,7 @@ import type { ChatMessage, MultiRoleplaySegment } from "../utils/aiClient";
 import { matchCharacterByName, detectPresenceIntent } from "../utils/roleplayPresence";
 import { generateId } from "../utils/id";
 import { synthesizeSpeechWithVoice, playAudio } from "../utils/ttsService";
-import { externalVoiceForGender } from "../utils/ttsVoice";
+import { buildVoiceDesignInstruction, externalVoiceForGender } from "../utils/ttsVoice";
 import { Icons } from "./Icons";
 import { Modal } from "./Modal";
 import { CharacterAvatar } from "./CharacterAvatar";
@@ -710,11 +710,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 						: null
 					: characters.find((c) => c.id === msg.characterId) ?? null;
 			const voice = recommendVoice(character, ttsConfig.voice, ttsConfig);
-			const voiceDesignPrompt = character?.voiceDesignPrompt
-				? character.dialect
-					? `${character.voiceDesignPrompt}，说${character.dialect}`
-					: character.voiceDesignPrompt
-				: undefined;
+			const voiceDesignPrompt = character ? buildVoiceDesignInstruction(character) : undefined;
 
 			const abort = new AbortController();
 			ttsAbortRef.current = abort;
@@ -724,7 +720,10 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 				// 但提取为语气情感提示传给 TTS，让朗读体现括号描写中的情绪状态
 				const ttsText = stripRoleplayStateText(msg.content);
 				const deliveryHint = extractRoleplayStateHints(msg.content);
-				const audio = await synthesizeSpeechWithVoice(ttsText, ttsConfig, voice, voiceDesignPrompt, undefined, undefined, deliveryHint);
+				const characterTtsConfig = character?.localVoiceRefPath
+				? { ...ttsConfig, localSpeakerRefPath: character.localVoiceRefPath }
+				: ttsConfig;
+			const audio = await synthesizeSpeechWithVoice(ttsText, characterTtsConfig, voice, voiceDesignPrompt, undefined, undefined, deliveryHint);
 				await playAudio(audio, abort.signal);
 			} catch (err) {
 				if (err instanceof DOMException && err.name === "AbortError") return;

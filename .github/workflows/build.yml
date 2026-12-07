@@ -100,7 +100,7 @@ jobs:
 
       - name: Setup Java for Android
         if: matrix.android
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -219,7 +219,7 @@ jobs:
           compression-level: 0
 
   # ========== 内置模型推理版本（--features local-llm） ==========
-  # 仅桌面端构建；Android 端 llama.cpp 交叉编译复杂，暂不启用。
+  # 仅桌面端构建；Android 端的内置模型版本由 android.yml 的 build-local-llm 任务单独产出。
   # Windows ARM64 同样不启用：llama.cpp 的 CMake 明确拒绝 MSVC 编译 ARM
   # （"MSVC is not supported for ARM, use clang"），clang-cl 交叉工具链
   # 在 CI 上不稳定；该架构由常规 build job 覆盖（无内置模型）。

@@ -141,6 +141,10 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             .await;
             value(result)
         }
+        "tts_local_download_model" => {
+            let path = local_tts::download_main_model(&SseSink).await?;
+            Ok(Value::String(path))
+        }
         "tts_local_download_mmproj" => {
             let path = local_tts::download_mmproj(&SseSink).await?;
             Ok(Value::String(path))
@@ -183,6 +187,14 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             )
             .await;
             value(result)
+        }
+        "tts_voice_design_save_character_reference" => {
+            let path = voice_design::tts_voice_design_save_character_reference(
+                str_arg(args, &["novelId", "novel_id"])?,
+                str_arg(args, &["characterId", "character_id"])?,
+                str_arg(args, &["audioBase64", "audio_base64"])?,
+            )?;
+            Ok(Value::String(path))
         }
         "tts_voice_design_download_model" => {
             let kind = str_arg(args, &["kind"])?;
@@ -380,12 +392,14 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "tts_local_start_server",
     "tts_local_stop_server",
     "tts_local_synthesize",
+    "tts_local_download_model",
     "tts_local_download_mmproj",
     "tts_local_install_runtime",
     "tts_voice_design_status",
     "tts_voice_design_start_server",
     "tts_voice_design_stop_server",
     "tts_voice_design_synthesize",
+    "tts_voice_design_save_character_reference",
     "tts_voice_design_download_model",
     "tts_voice_design_install_runtime",
     "tts_external_synthesize",

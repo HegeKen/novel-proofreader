@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	EMOTION_THRESHOLDS,
 	EMOTION_ZH,
+	LocalSpeakerTracker,
 	buildLocalParagraphEmotion,
 	detectSpeaker,
 	emotionSpeed,
@@ -94,6 +95,52 @@ describe("旁白/对话切分与说话人识别", () => {
 		expect(detectSpeaker('"Get out," said Harry.', 0, 9, [])).toBe("Harry");
 		expect(detectSpeaker('Harry said, "Get out."', 12, 21, [])).toBe("Harry");
 		expect(detectSpeaker('"We have to go," Hermione whispered.', 0, 15, [])).toBe("Hermione");
+	});
+});
+
+describe("本地连续角色追踪", () => {
+	const characters = [
+		{ name: "李明", aliases: ["小明"] },
+		{ name: "王芳" },
+	];
+
+	it("无明确说话人的下一段对白可继承上一段角色", () => {
+		const tracker = new LocalSpeakerTracker();
+		const first = splitDialogueSegments("李明说：“先别走。”", characters, tracker);
+		const second = splitDialogueSegments("“我还有话要说。”", characters, tracker);
+		expect(first.find((s) => s.type === "dialogue")?.speaker).toBe("李明");
+		expect(second[0].speaker).toBe("李明");
+	});
+
+	it("别名进入追踪状态时统一为配置角色名", () => {
+		const tracker = new LocalSpeakerTracker();
+		const first = splitDialogueSegments("小明说：“走吧。”", characters, tracker);
+		const second = splitDialogueSegments("“今天必须出发。”", characters, tracker);
+		expect(first.find((s) => s.type === "dialogue")?.speaker).toBe("李明");
+		expect(second[0].speaker).toBe("李明");
+	});
+
+	it("两人对话中可依据问答与交替状态推断下一位角色", () => {
+		const tracker = new LocalSpeakerTracker();
+		splitDialogueSegments("李明说：“你来了。”", characters, tracker);
+		splitDialogueSegments("王芳问道：“你怎么才来？”", characters, tracker);
+		const answer = splitDialogueSegments("“路上堵车。”", characters, tracker);
+		const reply = splitDialogueSegments("“下次早点。”", characters, tracker);
+		expect(answer[0].speaker).toBe("李明");
+		expect(reply[0].speaker).toBe("王芳");
+	});
+
+	it("旁白和场景分隔会中断跨段角色继承", () => {
+		const tracker = new LocalSpeakerTracker();
+		splitDialogueSegments("李明说：“走吧。”", characters, tracker);
+		splitDialogueSegments("夜色渐深，众人各自散去。", characters, tracker);
+		const afterNarration = splitDialogueSegments("“明天见。”", characters, tracker);
+		expect(afterNarration[0].speaker).toBe("旁白");
+
+		splitDialogueSegments("王芳说：“又开始了。”", characters, tracker);
+		splitDialogueSegments("***", characters, tracker);
+		const afterSceneBreak = splitDialogueSegments("“你在吗？”", characters, tracker);
+		expect(afterSceneBreak[0].speaker).toBe("旁白");
 	});
 });
 

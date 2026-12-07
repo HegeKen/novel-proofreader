@@ -2,6 +2,7 @@
 // Web 版服务端装配：RPC、SSE、文件浏览与前端静态资源托管
 // ============================================================
 
+pub mod backup;
 pub mod config;
 pub mod events;
 pub mod fs;
@@ -117,7 +118,15 @@ fn app_router(web_root: &Path) -> Router {
         .route("/api/llm/stream", post(llm_stream_handler))
         .route("/api/fs/roots", get(fs::roots))
         .route("/api/fs/list", get(fs::list))
-        .route("/api/fs/read", get(fs::read));
+        .route("/api/fs/read", get(fs::read))
+        .route(
+            "/api/backup/export",
+            post(backup::export_backup).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
+        .route(
+            "/api/backup/import",
+            post(backup::import_backup).layer(DefaultBodyLimit::disable()),
+        );
 
     let protected = match config::auth_token() {
         Some(token) => {

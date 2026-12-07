@@ -183,6 +183,11 @@ function enqueueFsWrite<T>(task: () => Promise<T>): Promise<T> {
 	return run;
 }
 
+/** 等待已排队的小说文件写入完成，供全量恢复前统一写盘边界使用 */
+export async function flushNovelStorageWrites(): Promise<void> {
+	await fsWriteChain;
+}
+
 export async function loadNovelContent(fileName: string): Promise<string | null> {
 	try {
 		const fullPath = getNovelsStoragePath(fileName);

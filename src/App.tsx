@@ -112,7 +112,7 @@ export default function App() {
 	const [showRoleplay, setShowRoleplay] = useState(false);
 	const [rightTab, setRightTab] = useState<RightTab>("proofread");
 	const [mobileTab, setMobileTab] = useState<MobileTab>("novels");
-	const { isMobile } = useMobile();
+	const { isMobile, isTablet } = useMobile();
 
 	const [confirmModal, setConfirmModal] = useState<{
 		show: boolean;
@@ -607,7 +607,7 @@ export default function App() {
 					<Button onClick={handleImport} aria-label="导入 TXT 或 EPUB 文件" icon={<Icons.import size={16} />}>
 							导入文件
 						</Button>
-						{currentNovelId && (
+						{currentNovelId && !isTablet && (
 							<>
 								<Button onClick={handleExportAsNew} icon={<Icons.save size={16} />}>
 									导出修改版本
@@ -659,7 +659,7 @@ export default function App() {
 						)}
 				</div>
 				<div className="header-right">
-					{isMobile && currentNovelId ? (
+					{(isMobile || isTablet) && currentNovelId ? (
 						<>
 							<GlobalSearch />
 							<Button
@@ -688,6 +688,10 @@ export default function App() {
 												<Icons.download size={16} />
 												<span>导出整本小说</span>
 											</button>
+											<button className="header-more-item" onClick={() => { handleExportAsNew(); setShowMobileHeaderMenu(false); }}>
+												<Icons.save size={16} />
+												<span>导出修改版本</span>
+											</button>
 											<button className="header-more-item" onClick={() => { handleExportEpub(); setShowMobileHeaderMenu(false); }}>
 												<Icons.book size={16} />
 												<span>导出 EPUB</span>
@@ -699,6 +703,10 @@ export default function App() {
 											<button className="header-more-item" onClick={() => { handleSaveCache(); setShowMobileHeaderMenu(false); }}>
 												<Icons.cache size={16} />
 												<span>保存缓存</span>
+											</button>
+											<button className="header-more-item" onClick={() => { handleExportAllData(); setShowMobileHeaderMenu(false); }}>
+												<Icons.downloadCloud size={16} />
+												<span>导出全部数据</span>
 											</button>
 											<button className="header-more-item" onClick={() => { setShowRoleplay(true); setShowMobileHeaderMenu(false); }}>
 												<Icons.messageSquare size={16} />

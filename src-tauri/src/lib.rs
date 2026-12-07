@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod commands;
 pub mod emotion;
 pub mod events;
@@ -51,6 +52,9 @@ pub fn run() {
             commands::start_proofread_service,
             commands::stop_proofread_service,
             commands::macos_open_full_disk_access_settings,
+            // 全量备份与恢复
+            backup::app_backup_export,
+            backup::app_backup_import,
             // 本地 LLM 命令
             commands::llm::llm_get_status,
             commands::llm::llm_load_model,
@@ -69,6 +73,7 @@ pub fn run() {
             local_tts::tts_local_start_server,
             local_tts::tts_local_stop_server,
             local_tts::tts_local_synthesize,
+            local_tts::tts_local_download_model,
             local_tts::tts_local_download_mmproj,
             local_tts::tts_local_install_runtime,
             // 本地 TTS：Qwen3-TTS VoiceDesign（CrispASR）命令
@@ -76,6 +81,7 @@ pub fn run() {
             voice_design::tts_voice_design_start_server,
             voice_design::tts_voice_design_stop_server,
             voice_design::tts_voice_design_synthesize,
+            voice_design::tts_voice_design_save_character_reference,
             voice_design::tts_voice_design_download_model,
             voice_design::tts_voice_design_install_runtime,
             // 外部 OpenAI 兼容 TTS（Rust 侧请求，绕过 WebView CORS）
