@@ -1223,6 +1223,40 @@ export function ReaderPanel({
 										</button>
 									</div>
 								</div>
+								{ttsConfig.localEmotionEnabled && (
+									<>
+										<div className="tts-setting-item">
+											<label className="toggle-label-inline">
+												<div className="toggle-switch-small">
+													<input
+														type="checkbox"
+														aria-label="角色追踪"
+														checked={ttsConfig.localSpeakerTrackingEnabled !== false}
+														onChange={(e) => updateTTSConfig({ localSpeakerTrackingEnabled: e.target.checked })}
+													/>
+													<span className="toggle-slider-small"></span>
+												</div>
+												<span className="toggle-text-small">角色追踪</span>
+											</label>
+											<span className="local-tts-hint local-tts-hint--flush">跨段延续对话角色，减少无标记对白误判为旁白</span>
+										</div>
+										<div className="tts-setting-item">
+											<label className="toggle-label-inline">
+												<div className="toggle-switch-small">
+													<input
+														type="checkbox"
+														aria-label="滚动预分析"
+														checked={ttsConfig.localRollingAnalysisEnabled !== false}
+														onChange={(e) => updateTTSConfig({ localRollingAnalysisEnabled: e.target.checked })}
+													/>
+													<span className="toggle-slider-small"></span>
+												</div>
+												<span className="toggle-text-small">滚动预分析</span>
+											</label>
+											<span className="local-tts-hint local-tts-hint--flush">首批段落就绪即播放，后续分析随朗读滚动补充</span>
+										</div>
+									</>
+								)}
 							</div>
 						</div>
 					)}
@@ -1320,7 +1354,7 @@ export function ReaderPanel({
 							className={`reader-bar-btn  ${batchTTSPreparing ? "preparing" : ""} ${isBatchTTSWaitingForStart ? "waiting-selection" : ""}`}
 							onClick={handleEnterBatchTTSSelectionMode}
 							disabled={batchTTSPreparing}
-							title={isBatchTTSWaitingForStart ? "取消选择段落" : "整段朗读：从所选段落至章节结束，一次性分析角色与情感后逐段朗读"}
+							title={isBatchTTSWaitingForStart ? "取消选择段落" : "整段朗读：从所选段落至章节结束，分析角色与情感后逐段朗读"}
 						>
 							{batchTTSPreparing ? (
 								<>

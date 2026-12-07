@@ -11,6 +11,9 @@ interface CharacterEditFormProps {
 	newAlias: string;
 	newRelationTerm: string;
 	isGeneratingVoiceDesign: boolean;
+	isGeneratingVoiceReference: boolean;
+	isSavingVoiceReference: boolean;
+	voiceReferencePreviewUrl: string | null;
 	isEnhancingCharacter: boolean;
 	onFormChange: (form: Partial<CharacterInfo>) => void;
 	onNewAliasChange: (value: string) => void;
@@ -24,6 +27,9 @@ interface CharacterEditFormProps {
 	onSave: () => void;
 	onCancel: () => void;
 	onGenerateVoiceDesign: () => void;
+	onGenerateVoiceReference: () => void;
+	onKeepVoiceReference: () => void;
+	onDiscardVoiceReference: () => void;
 	onEnhanceCharacter: () => void;
 	onShowEventModal: () => void;
 }
@@ -35,6 +41,9 @@ export function CharacterEditForm({
 	newAlias,
 	newRelationTerm,
 	isGeneratingVoiceDesign,
+	isGeneratingVoiceReference,
+	isSavingVoiceReference,
+	voiceReferencePreviewUrl,
 	isEnhancingCharacter,
 	onFormChange,
 	onNewAliasChange,
@@ -48,12 +57,14 @@ export function CharacterEditForm({
 	onSave,
 	onCancel,
 	onGenerateVoiceDesign,
+	onGenerateVoiceReference,
+	onKeepVoiceReference,
+	onDiscardVoiceReference,
 	onEnhanceCharacter,
 	onShowEventModal,
 }: CharacterEditFormProps) {
 	return (
-		<div className="character-card editing">
-			<div className="space-y-3">
+		<div className="space-y-3">
 				<div className="form-field">
 					<label>角色名</label>
 					<input
@@ -107,6 +118,46 @@ export function CharacterEditForm({
 						placeholder="输入音色设计描述（优先使用），如：温柔甜美，年轻女性，温婉知性..."
 						rows={3}
 					/>
+				</div>
+
+				<div className="form-field">
+					<div className="flex justify-between items-center mb-2">
+						<label className="text-xs">Base TTS 参考音频</label>
+						{editForm.localVoiceRefPath && (
+							<span className="text-xs text-[var(--green)] flex items-center gap-1">
+								<Icons.check size={12} />
+								已保存
+							</span>
+						)}
+					</div>
+					<button
+						type="button"
+						className="btn btn-secondary"
+						onClick={onGenerateVoiceReference}
+						disabled={isGeneratingVoiceReference || isSavingVoiceReference || !editForm.voiceDesignPrompt?.trim()}
+					>
+						{isGeneratingVoiceReference ? <Icons.loader2 size={14} className="animate-spin" /> : <Icons.volume size={14} />}
+						<span>{isGeneratingVoiceReference ? "CrispASR 生成中..." : voiceReferencePreviewUrl ? "重新生成参考音频" : "使用 CrispASR 生成参考音频"}</span>
+					</button>
+					{!editForm.voiceDesignPrompt?.trim() && (
+						<p className="text-xs text-[var(--text-muted)] mt-2">请先填写音色设计描述，再生成参考音频。</p>
+					)}
+					{voiceReferencePreviewUrl && (
+						<div className="mt-2 space-y-2">
+							<audio controls src={voiceReferencePreviewUrl} className="w-full" aria-label="试听生成的角色参考音频" />
+							<div className="flex gap-2">
+								<button type="button" className="btn btn-primary" onClick={onKeepVoiceReference} disabled={isSavingVoiceReference}>
+									{isSavingVoiceReference ? <Icons.loader2 size={14} className="animate-spin" /> : <Icons.check size={14} />}
+									<span>{isSavingVoiceReference ? "保存中..." : "保留并使用"}</span>
+								</button>
+								<button type="button" className="btn btn-secondary" onClick={onDiscardVoiceReference} disabled={isSavingVoiceReference}>
+									<Icons.x size={14} />
+									<span>放弃</span>
+								</button>
+							</div>
+							<p className="text-xs text-[var(--text-muted)]">试听满意后点击保留；保存后的音频会优先供此角色的本地 Base TTS 使用。</p>
+						</div>
+					)}
 				</div>
 
 				<div className="form-field">
@@ -318,6 +369,7 @@ export function CharacterEditForm({
 					<button
 						className="btn"
 						onClick={onSave}
+						disabled={isSavingVoiceReference}
 					>
 						<Icons.saveIcon size={14} />
 						<span>保存</span>
@@ -331,6 +383,5 @@ export function CharacterEditForm({
 					</button>
 				</div>
 			</div>
-		</div>
 	);
 }

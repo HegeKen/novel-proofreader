@@ -7,6 +7,7 @@ import { useUIStore } from "../../stores/uiStore";
 import type { TTSConfig } from "../../types";
 import {
 	downloadLocalMmproj,
+	downloadLocalModel,
 	ensureLocalTtsServer,
 	formatBytes,
 	getLocalTtsStatus,
@@ -25,7 +26,7 @@ import { Select } from "../Select";
 import { TTS_LANGUAGE_OPTIONS } from "./ttsLanguageOptions";
 import { VoiceDesignTTSConfigSection } from "./VoiceDesignTTSConfigSection";
 
-type BusyAction = "status" | "start" | "stop" | "mmproj" | "runtime" | "test" | null;
+type BusyAction = "status" | "start" | "stop" | "model" | "mmproj" | "runtime" | "test" | null;
 
 function errText(err: unknown): string {
 	if (err instanceof Error) return err.message;
@@ -149,7 +150,9 @@ export function BaseLocalTTSConfigSection() {
 			const patch: Partial<TTSConfig> = {};
 			if (!cfg.localModelPath && latest.model_path) patch.localModelPath = latest.model_path;
 			if (!cfg.localMmprojPath && latest.mmproj_path) patch.localMmprojPath = latest.mmproj_path;
-			if (!cfg.localBinaryPath && latest.binary_path) patch.localBinaryPath = latest.binary_path;
+			if (!latest.platform.startsWith("android") && !cfg.localBinaryPath && latest.binary_path) {
+					patch.localBinaryPath = latest.binary_path;
+				}
 			if (Object.keys(patch).length > 0) {
 				updateTTSConfig(patch);
 				setStatus(await getLocalTtsStatus(useConfigStore.getState().ttsConfig));
@@ -253,6 +256,17 @@ export function BaseLocalTTSConfigSection() {
 		[pickFile, updateTTSConfig, refresh],
 	);
 
+	const handleDownloadModel = useCallback(
+		() =>
+			runAction("model", async () => {
+				const path = await downloadLocalModel();
+				updateTTSConfig({ localModelPath: path });
+				showToast("Qwen3-TTS 主模型下载完成", "success");
+				await refresh();
+			}),
+		[runAction, updateTTSConfig, showToast, refresh],
+	);
+
 	const handleDownloadMmproj = useCallback(
 		() =>
 			runAction("mmproj", async () => {
@@ -316,6 +330,7 @@ export function BaseLocalTTSConfigSection() {
 	const mmprojReady = !!status?.mmproj_path;
 	const binaryReady = !!status?.binary_path;
 	const serverRunning = !!status?.server_running;
+	const isAndroid = status?.platform.startsWith("android") ?? false;
 	const percent = progress && progress.total > 0
 		? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
 		: 0;
@@ -325,12 +340,13 @@ export function BaseLocalTTSConfigSection() {
 			<p className="section-hint">
 				使用本地 Qwen3-TTS GGUF 模型朗读，无需联网与 API Key。首次启动需加载约 2.3GB 模型，之后逐句合成。
 				本地 Base 模型不支持「音色设计」文本描述，角色音色请通过参考音频控制。
+				{isAndroid && " Android 使用 APK 内置 llama-server，GPU 层数固定为 0，上下文最多 2048。"}
 			</p>
 
 			<div className="local-tts-status">
 				<StatusItem label="主模型" ok={modelReady} detail={status?.model_path || ""} />
 				<StatusItem label="mmproj" ok={mmprojReady} detail={status?.mmproj_path || "缺少（必需）"} />
-				<StatusItem label="运行时" ok={binaryReady} detail={status?.binary_path || "未找到 llama-server"} />
+				<StatusItem label="运行时" ok={binaryReady} detail={isAndroid ? binaryReady ? "内置 llama-server（APK 原生库目录）" : "当前 APK 未内置 llama-server" : status?.binary_path || "未找到 llama-server"} />
 				<StatusItem
 					label="服务"
 					ok={serverRunning}
@@ -348,7 +364,13 @@ export function BaseLocalTTSConfigSection() {
 			{progress && (
 				<div className="local-tts-progress-block">
 					<div className="local-tts-progress-label">
-						<span>{progress.kind === "mmproj" ? "正在下载 mmproj" : "正在下载 llama-server"}</span>
+						<span>
+							{progress.kind === "model"
+								? "正在下载 Qwen3-TTS 主模型"
+								: progress.kind === "mmproj"
+									? "正在下载 mmproj"
+									: "正在下载 llama-server"}
+						</span>
 						<span>{percent}% · {formatBytes(progress.downloaded)} / {formatBytes(progress.total)}</span>
 					</div>
 					<div className="local-tts-progress">
@@ -366,6 +388,17 @@ export function BaseLocalTTSConfigSection() {
 					onPick={handlePickModel}
 					onBlur={() => void refresh()}
 				/>
+				{!modelReady && (
+					<button
+						type="button"
+						className="btn local-tts-download-btn"
+						disabled={!!busy}
+						onClick={handleDownloadModel}
+					>
+						<Icons.download size={14} />
+						{busy === "model" ? "下载中…" : "下载 Q8_0 主模型（约 1.7 GB）"}
+					</button>
+				)}
 			</div>
 
 			<div className="form-field">
@@ -413,27 +446,29 @@ export function BaseLocalTTSConfigSection() {
 				/>
 			</div>
 
-			<div className="form-field">
-				<label>llama-server 运行时</label>
-				<PathRow
-					value={ttsConfig.localBinaryPath}
-					placeholder="留空自动检测（Homebrew / PATH / 自动安装）"
-					onChange={(v) => updateTTSConfig({ localBinaryPath: v })}
-					onPick={handlePickBinary}
-					onBlur={() => void refresh()}
-				/>
-				{!binaryReady && (
-					<button
-						type="button"
-						className="btn local-tts-download-btn"
-						disabled={!!busy}
-						onClick={handleInstallRuntime}
-					>
-						<Icons.downloadCloud size={14} />
-						{busy === "runtime" ? "下载中…" : "自动安装 llama-server（约 17 MB）"}
-					</button>
-				)}
-			</div>
+			{!isAndroid && (
+				<div className="form-field">
+					<label>llama-server 运行时</label>
+					<PathRow
+						value={ttsConfig.localBinaryPath}
+						placeholder="留空自动检测（Homebrew / PATH / 自动安装）"
+						onChange={(v) => updateTTSConfig({ localBinaryPath: v })}
+						onPick={handlePickBinary}
+						onBlur={() => void refresh()}
+					/>
+					{!binaryReady && (
+						<button
+							type="button"
+							className="btn local-tts-download-btn"
+							disabled={!!busy}
+							onClick={handleInstallRuntime}
+						>
+							<Icons.downloadCloud size={14} />
+							{busy === "runtime" ? "下载中…" : "自动安装 llama-server（约 17 MB）"}
+						</button>
+					)}
+				</div>
+			)}
 
 			<div className="local-tts-actions">
 				<button type="button" className="btn" onClick={() => void refresh()} disabled={!!busy}>
@@ -466,7 +501,7 @@ export function BaseLocalTTSConfigSection() {
 				模型目录：{status?.models_dir || "—"}
 				<br />
 				服务日志：{status?.log_path || "—"}
-				{ttsConfig.localGpuLayers >= 0 && <> · GPU 层数：{ttsConfig.localGpuLayers}</>}
+				{isAndroid ? <> · GPU 层数：0（固定） · 上下文 ≤ 2048</> : ttsConfig.localGpuLayers >= 0 && <> · GPU 层数：{ttsConfig.localGpuLayers}</>}
 			</div>
 		</div>
 	);

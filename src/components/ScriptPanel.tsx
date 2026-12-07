@@ -12,7 +12,7 @@ import { EmptyState } from "./EmptyState";
 import { Icons } from "./Icons";
 import { Select } from "./Select";
 import { ScriptTTSPlayer, parseScriptContent } from "../utils/ttsService";
-import { externalVoiceForGender } from "../utils/ttsVoice";
+import { buildVoiceDesignInstruction, externalVoiceForGender } from "../utils/ttsVoice";
 import { scriptToPlainText, parseScriptBlocks, parseScriptJSON, scriptJSONToBlocks, convertNonDialogueToNarrator, repairScriptContent } from "../utils/scriptMarkdown";
 import type { ScriptBlock, DialogueBlock } from "../utils/scriptMarkdown";
 import { ScriptRenderer } from "./ScriptRenderer";
@@ -155,7 +155,7 @@ function ScriptPanelContent({
 		
 		const designPrompt = matched.voiceDesignPrompt?.trim();
 		const dialect = matched.dialect;
-		const result = designPrompt ? (dialect ? `${designPrompt}，说${dialect}` : designPrompt) : undefined;
+		const result = buildVoiceDesignInstruction(matched);
 		
 		logger.tts("getVoiceDesignPromptForCharacter: 匹配成功", {
 			characterName,
@@ -167,6 +167,19 @@ function ScriptPanelContent({
 		});
 		
 		return result;
+	}, [currentNovelId, getCharacters]);
+
+	// 获取角色已保存的 Base TTS 参考音频
+	const getLocalSpeakerRefPathForCharacter = useCallback((characterName: string): string | undefined => {
+		if (!currentNovelId) return undefined;
+		const characters = getCharacters(currentNovelId);
+		let matched = characters.find((c) => c.name.toLowerCase() === characterName.toLowerCase());
+		if (!matched) {
+			matched = characters.find(
+				(c) => c.aliases?.some((alias) => alias.toLowerCase() === characterName.toLowerCase())
+			);
+		}
+		return matched?.localVoiceRefPath;
 	}, [currentNovelId, getCharacters]);
 
 	// 获取角色方言
@@ -292,7 +305,7 @@ function ScriptPanelContent({
 					textPreview: text.slice(0, 50),
 				});
 
-				await scriptTTS.addDialogueStream(d.character, text, undefined, voicePrompt);
+				await scriptTTS.addDialogueStream(d.character, text, undefined, voicePrompt, undefined, getLocalSpeakerRefPathForCharacter(d.character));
 
 				if (i === startDialogueIndex && !scriptTTS.getIsPlaying()) {
 					scriptTTS.play();
@@ -311,7 +324,7 @@ function ScriptPanelContent({
 		} finally {
 			setTtsProcessing(false);
 		}
-	}, [result, ttsConfig, getVoiceForCharacter, applyDialectLabel, getVoiceDesignPromptForCharacter, currentNovelId, getCharacters]);
+	}, [result, ttsConfig, getVoiceForCharacter, applyDialectLabel, getVoiceDesignPromptForCharacter, getLocalSpeakerRefPathForCharacter, currentNovelId, getCharacters]);
 
 	// 点击对话行开始播放
 	const handleDialogueClick = useCallback((index: number) => {
@@ -393,7 +406,7 @@ function ScriptPanelContent({
 				setTtsPlaying(false);
 			});
 
-			scriptTTSRef.current.loadScript(plainScript, getVoiceDesignPromptForCharacter);
+			scriptTTSRef.current.loadScript(plainScript, getVoiceDesignPromptForCharacter, getLocalSpeakerRefPathForCharacter);
 
 			logger.tts("=== 解析出的对话 ===", scriptTTSRef.current.getDialogues());
 
@@ -405,7 +418,7 @@ function ScriptPanelContent({
 		} finally {
 			setTtsProcessing(false);
 		}
-	}, [result, ttsConfig, aiConfig, getVoiceForCharacter, getVoiceDesignPromptForCharacter, promptConfig, currentNovelId, getCharacters]);
+	}, [result, ttsConfig, aiConfig, getVoiceForCharacter, getVoiceDesignPromptForCharacter, getLocalSpeakerRefPathForCharacter, promptConfig, currentNovelId, getCharacters]);
 
 	const handleScriptTTSStop = useCallback(() => {
 		isEmotionTTSActiveRef.current = false;

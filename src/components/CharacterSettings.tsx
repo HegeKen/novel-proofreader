@@ -26,8 +26,9 @@ import { RelationshipGraph } from "./RelationshipGraph";
 import type { RelationshipGraphHandle, RelationshipGraphAIState } from "./RelationshipGraph";
 import { CharacterCard } from "./character-settings/CharacterCard";
 import { CharacterEditForm } from "./character-settings/CharacterEditForm";
-import { synthesizeSpeechWithVoice } from "../utils/ttsService";
-import { externalVoiceForGender } from "../utils/ttsVoice";
+import { audioCache, synthesizeSpeechWithVoice } from "../utils/ttsService";
+import { isTauriRuntime, saveCharacterVoiceReference, synthesizeLocalSpeech } from "../utils/localTts";
+import { buildVoiceDesignInstruction, externalVoiceForGender } from "../utils/ttsVoice";
 import { useElapsedTime } from "../hooks/useElapsedTime";
 import { formatElapsedTime } from "../utils/formatters";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
@@ -37,6 +38,12 @@ interface CharacterSettingsProps {
 	novelId: string;
 	novelName: string;
 	onClose: () => void;
+}
+
+interface VoiceReferenceDraft {
+	characterId: string;
+	audio: ArrayBuffer;
+	url: string;
 }
 
 // 手动整理关系项组件
@@ -931,7 +938,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	const [isMobile, setIsMobile] = useState(false);
 	useEffect(() => {
 		const checkMobile = () => {
-			setIsMobile(window.innerWidth <= 768);
+			setIsMobile(window.innerWidth <= 960);
 		};
 		checkMobile();
 		window.addEventListener("resize", checkMobile);
@@ -1007,6 +1014,24 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	const ttsConfig = useConfigStore((s) => s.ttsConfig);
 	const promptConfig = useConfigStore((s) => s.promptConfig);
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
+	const [voiceReferenceDraft, setVoiceReferenceDraft] = useState<VoiceReferenceDraft | null>(null);
+	const [isGeneratingVoiceReference, setIsGeneratingVoiceReference] = useState(false);
+	const [isSavingVoiceReference, setIsSavingVoiceReference] = useState(false);
+	const voiceReferenceAbortRef = useRef<AbortController | null>(null);
+	const voiceReferencePreviewUrl = voiceReferenceDraft?.url ?? null;
+	const clearVoiceReferenceDraft = useCallback(() => setVoiceReferenceDraft(null), []);
+
+	useEffect(() => {
+		return () => {
+			if (voiceReferencePreviewUrl) URL.revokeObjectURL(voiceReferencePreviewUrl);
+		};
+	}, [voiceReferencePreviewUrl]);
+
+	useEffect(() => {
+		return () => {
+			voiceReferenceAbortRef.current?.abort();
+		};
+	}, []);
 
 	const voiceOptions = [
 		{ value: "冰糖", label: "冰糖 (女)" },
@@ -1046,9 +1071,13 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	}>({ show: false, message: "", onConfirm: () => {} });
 
 	const startEdit = useCallback((char: CharacterInfo) => {
+		voiceReferenceAbortRef.current?.abort();
+		voiceReferenceAbortRef.current = null;
+		setIsGeneratingVoiceReference(false);
+		clearVoiceReferenceDraft();
 		setEditingId(char.id);
 		setEditForm({ ...char });
-	}, []);
+	}, [clearVoiceReferenceDraft]);
 
 	// 编辑表单出现后自动滚动到可视区域
 	useEffect(() => {
@@ -1062,16 +1091,24 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 
 	const saveEdit = useCallback(() => {
 		if (editingId) {
+			voiceReferenceAbortRef.current?.abort();
+			voiceReferenceAbortRef.current = null;
+			setIsGeneratingVoiceReference(false);
+			clearVoiceReferenceDraft();
 			updateCharacter(novelId, editingId, editForm);
 			setEditingId(null);
 		}
-	}, [editingId, novelId, editForm, updateCharacter]);
+	}, [editingId, novelId, editForm, updateCharacter, clearVoiceReferenceDraft]);
 
 	const cancelEdit = useCallback(() => {
+		voiceReferenceAbortRef.current?.abort();
+		voiceReferenceAbortRef.current = null;
+		setIsGeneratingVoiceReference(false);
+		clearVoiceReferenceDraft();
 		setEditingId(null);
 		setNewAlias("");
 		setNewRelationTerm("");
-	}, []);
+	}, [clearVoiceReferenceDraft]);
 
 	const addAlias = useCallback(() => {
 		if (!newAlias.trim()) return;
@@ -2068,6 +2105,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			const result = await generateVoiceDesign({
 				name: editForm.name,
 				gender: editForm.gender || "other",
+				age: editForm.age,
 				role: editForm.role,
 				notes: editForm.notes,
 			}, aiConfig);
@@ -2084,7 +2122,91 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		} finally {
 			setIsGeneratingVoiceDesign(false);
 		}
-	}, [editForm.name, editForm.gender, editForm.role, editForm.notes, aiConfig]);
+	}, [editForm.name, editForm.gender, editForm.age, editForm.role, editForm.notes, aiConfig]);
+
+	const handleGenerateVoiceReference = useCallback(async () => {
+		const characterId = editingId;
+		const designPrompt = editForm.voiceDesignPrompt?.trim();
+		if (!characterId) return;
+		if (!designPrompt) {
+			useUIStore.getState().showToast("请先填写音色设计描述", "warning");
+			return;
+		}
+
+		voiceReferenceAbortRef.current?.abort();
+		const controller = new AbortController();
+		voiceReferenceAbortRef.current = controller;
+		clearVoiceReferenceDraft();
+		setIsGeneratingVoiceReference(true);
+		// 强化性别与年龄约束：参考音频的文本与指令都要明确体现角色设定
+		const identityParts: string[] = [];
+		if (editForm.gender === "male") identityParts.push("男性");
+		else if (editForm.gender === "female") identityParts.push("女性");
+		const age = editForm.age?.trim();
+		if (age) identityParts.push(`年龄${age}`);
+		const identityText = identityParts.join("，");
+		const instructions = identityText
+			? [
+				identityText,
+				"声音必须严格符合该角色的性别与年龄特征",
+				designPrompt,
+				...(editForm.dialect ? [`说${editForm.dialect}`] : []),
+			].join("，")
+			: buildVoiceDesignInstruction({
+				gender: editForm.gender ?? "other",
+				age: editForm.age,
+				voiceDesignPrompt: designPrompt,
+				dialect: editForm.dialect,
+			});
+		const sampleText = identityText
+			? `你好，我是 ${editForm.name || "这个角色"}，${identityText}。这段声音用于试听我的音色。 我的声音是这样的：${designPrompt}`
+			: `你好，我是 ${editForm.name || "这个角色"}, 这段声音用于试听我的音色。 我的声音是这样的：${designPrompt}`;
+		try {
+			const audio = await synthesizeLocalSpeech(
+				sampleText,
+				{ ...ttsConfig, provider: "local", localEngine: "qwen3-voicedesign", localLanguage: "zh" },
+				controller.signal,
+				instructions,
+			);
+			if (controller.signal.aborted || voiceReferenceAbortRef.current !== controller) return;
+			const url = URL.createObjectURL(new Blob([audio], { type: "audio/wav" }));
+			setVoiceReferenceDraft({ characterId, audio, url });
+		} catch (error) {
+			if (controller.signal.aborted) return;
+			logger.errorGeneric("[CharacterSettings] 生成角色参考音频失败", { error });
+			const message = error instanceof Error ? error.message : String(error);
+			useUIStore.getState().showToast(`生成参考音频失败：${message}`, "error");
+		} finally {
+			if (voiceReferenceAbortRef.current === controller) {
+				voiceReferenceAbortRef.current = null;
+				setIsGeneratingVoiceReference(false);
+			}
+		}
+	}, [editingId, editForm.name, editForm.gender, editForm.age, editForm.voiceDesignPrompt, editForm.dialect, ttsConfig, clearVoiceReferenceDraft]);
+
+	const handleKeepVoiceReference = useCallback(async () => {
+		const draft = voiceReferenceDraft;
+		if (!draft || draft.characterId !== editingId) return;
+		setIsSavingVoiceReference(true);
+		try {
+			const path = await saveCharacterVoiceReference(novelId, draft.characterId, draft.audio);
+			audioCache.clear();
+			updateCharacter(novelId, draft.characterId, { localVoiceRefPath: path });
+			setEditForm(prev => prev.id === draft.characterId ? { ...prev, localVoiceRefPath: path } : prev);
+			setVoiceReferenceDraft(current => current?.url === draft.url ? null : current);
+			useUIStore.getState().showToast("参考音频已保存，Base TTS 将优先使用", "success");
+		} catch (error) {
+			logger.errorGeneric("[CharacterSettings] 保存角色参考音频失败", { error });
+			const message = error instanceof Error ? error.message : String(error);
+			useUIStore.getState().showToast(`保存参考音频失败：${message}`, "error");
+		} finally {
+			setIsSavingVoiceReference(false);
+		}
+	}, [voiceReferenceDraft, editingId, novelId, updateCharacter]);
+
+	const handleDiscardVoiceReference = useCallback(() => {
+		clearVoiceReferenceDraft();
+	}, [clearVoiceReferenceDraft]);
 
 	// AI完善角色卡片所有信息
 	const handleEnhanceCharacter = useCallback(async () => {
@@ -2228,17 +2350,28 @@ ${JSON.stringify(existingInfo, null, 2)}
 		};
 		
 		try {
+			// 本地可用时按角色资料选择引擎：有参考音频用 Base，否则用 VoiceDesign。
+			const characterTtsConfig = isTauriRuntime()
+				? {
+					...ttsConfig,
+					provider: "local" as const,
+					localEngine: character.localVoiceRefPath ? "qwen3-base" as const : "qwen3-voicedesign" as const,
+					localSpeakerRefPath: character.localVoiceRefPath || ttsConfig.localSpeakerRefPath,
+				}
+				: character.localVoiceRefPath
+					? { ...ttsConfig, localSpeakerRefPath: character.localVoiceRefPath }
+					: ttsConfig;
 			// 确定使用的音色
-			const voice = ttsConfig.provider === "external"
-				? externalVoiceForGender(ttsConfig, character.gender)
-				: character.voice || ttsConfig.voice || "冰糖";
+			const voice = characterTtsConfig.provider === "external"
+				? externalVoiceForGender(characterTtsConfig, character.gender)
+				: character.voice || characterTtsConfig.voice || "冰糖";
 			// 构建播放文本：角色名 + 备注
 			const playText = `${character.name}。${character.notes}`;
-			
-			logger.tts("播放角色备注", { character: character.name, voice, text: playText.slice(0, 50) + "...", voiceDesign: !!character.voiceDesignPrompt });
-			
-			// 合成音频（支持音色设计）
-			const audioBuffer = await synthesizeSpeechWithVoice(playText, ttsConfig, voice, character.voiceDesignPrompt);
+
+			logger.tts("播放角色备注", { character: character.name, voice, engine: characterTtsConfig.provider === "local" ? characterTtsConfig.localEngine : characterTtsConfig.provider, text: playText.slice(0, 50) + "...", voiceDesign: !!character.voiceDesignPrompt });
+
+			// 合成音频（支持音色设计与角色专属 Base 参考音频）
+			const audioBuffer = await synthesizeSpeechWithVoice(playText, characterTtsConfig, voice, buildVoiceDesignInstruction(character));
 			
 			if (cancelled) {
 				logger.tts("播放已取消", { character: character.name });
@@ -2512,31 +2645,41 @@ ${JSON.stringify(existingInfo, null, 2)}
 								<div>
 									{sortedCharacters.map((char) => {
 										const isExpanded = expandedCards.has(char.id);
+										const isEditing = editingId === char.id;
 										return (
-											<div key={char.id}>
+											<div key={char.id} className={`character-card-list-item${isEditing ? " editing" : ""}`}>
 												<CharacterCard
 													character={char}
 													isExpanded={isExpanded}
-													isEditing={editingId === char.id}
+													isEditing={isEditing}
 													isReanalyzing={isReanalyzing && reanalyzingCharacterId === char.id}
 													playingNoteId={playingNoteCharacterId}
 													voiceOptions={voiceOptions}
 													allEvents={allEvents}
-													onToggleExpand={() => toggleCardExpand(char.id)}
+													onToggleExpand={() => {
+														if (isEditing) {
+															cancelEdit();
+														} else {
+															toggleCardExpand(char.id);
+														}
+													}}
 													onEdit={() => startEdit(char)}
 													onDelete={() => handleDelete(char.id)}
 													onReanalyzeBiography={() => handleReanalyzeBiography(char)}
 													onPlayNote={() => handlePlayNote(char)}
-												/>
-												{editingId === char.id && (
-													<div ref={editFormRef}>
-														<CharacterEditForm
+												>
+													{isEditing && (
+														<div ref={editFormRef}>
+															<CharacterEditForm
 															editForm={editForm}
 															voiceOptions={voiceOptions}
 															dialectOptions={dialectOptions}
 															newAlias={newAlias}
 															newRelationTerm={newRelationTerm}
 															isGeneratingVoiceDesign={isGeneratingVoiceDesign}
+															isGeneratingVoiceReference={isGeneratingVoiceReference}
+															isSavingVoiceReference={isSavingVoiceReference}
+															voiceReferencePreviewUrl={voiceReferencePreviewUrl}
 															isEnhancingCharacter={isEnhancingCharacter}
 															onFormChange={setEditForm}
 															onNewAliasChange={setNewAlias}
@@ -2550,11 +2693,15 @@ ${JSON.stringify(existingInfo, null, 2)}
 															onSave={saveEdit}
 															onCancel={cancelEdit}
 															onGenerateVoiceDesign={handleGenerateVoiceDesign}
+															onGenerateVoiceReference={handleGenerateVoiceReference}
+															onKeepVoiceReference={handleKeepVoiceReference}
+															onDiscardVoiceReference={handleDiscardVoiceReference}
 															onEnhanceCharacter={handleEnhanceCharacter}
 															onShowEventModal={() => setShowEventModal(true)}
 														/>
-													</div>
-												)}
+														</div>
+													)}
+												</CharacterCard>
 											</div>
 										);
 									})}

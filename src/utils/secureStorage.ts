@@ -233,23 +233,24 @@ export async function preloadSecureStorage(): Promise<void> {
  * 安全存储敏感数据（加密后存储）
  * 写入内存缓存（同步）+ 异步持久化到 localStorage
  */
-export function secureStorageSet(key: string, value: string): boolean {
+export async function secureStorageSetAsync(key: string, value: string): Promise<boolean> {
 	try {
 		memoryCache.set(key, value);
 		ensureInit();
-		initPromise!.then(async () => {
-			try {
-				const encrypted = await encrypt(value);
-				localStorage.setItem(`${STORAGE_PREFIX}${key}`, encrypted);
-			} catch (e) {
-				logger.errorGeneric('secureStorage - Async persist failed:', e);
-			}
-		});
+		await initPromise!;
+		const encrypted = await encrypt(value);
+		localStorage.setItem(`${STORAGE_PREFIX}${key}`, encrypted);
 		return true;
 	} catch (e) {
 		logger.errorGeneric('secureStorage - Failed to set:', e);
 		return false;
 	}
+}
+
+export function secureStorageSet(key: string, value: string): boolean {
+	memoryCache.set(key, value);
+	void secureStorageSetAsync(key, value);
+	return true;
 }
 
 /**

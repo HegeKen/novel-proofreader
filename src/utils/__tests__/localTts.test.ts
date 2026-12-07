@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import type { TTSConfig } from "../../types";
 
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
 vi.mock("../localTts", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../localTts")>();
 	return {
@@ -9,8 +12,8 @@ vi.mock("../localTts", async (importOriginal) => {
 	};
 });
 
-import { audioCache, synthesizeSpeech, synthesizeSpeechWithVoice } from "../ttsService";
-import { localPlaybackRate, synthesizeExternalSpeech, synthesizeLocalSpeech } from "../localTts";
+import { audioCache, ScriptTTSPlayer, synthesizeSpeech, synthesizeSpeechWithVoice } from "../ttsService";
+import { localPlaybackRate, saveCharacterVoiceReference, synthesizeExternalSpeech, synthesizeLocalSpeech } from "../localTts";
 import { useWordReplacementStore } from "../../stores/wordReplacementStore";
 
 function localConfig(overrides: Partial<TTSConfig> = {}): TTSConfig {
@@ -75,6 +78,23 @@ describe("本地 TTS 调用链", () => {
 		const c = audioCache.generateKey("文本", localConfig({ localModelPath: "/models/other.gguf" }));
 		expect(a).not.toBe(b);
 		expect(a).not.toBe(c);
+	});
+
+	it("剧本加载时按角色保存 Base 参考音频路径", () => {
+		const player = new ScriptTTSPlayer(localConfig());
+		player.loadScript("小明：你好。", undefined, (name) => name === "小明" ? "/tts/char-1.wav" : undefined);
+		expect(player.getDialogues()[0].localSpeakerRefPath).toBe("/tts/char-1.wav");
+	});
+
+	it("保留参考音频时传递小说、角色与 WAV base64", async () => {
+		invokeMock.mockResolvedValueOnce("/data/tts/characters/novel-1/char-1.wav");
+		const audio = new Uint8Array([0x52, 0x49, 0x46, 0x46]).buffer;
+		await expect(saveCharacterVoiceReference("novel-1", "char-1", audio)).resolves.toBe("/data/tts/characters/novel-1/char-1.wav");
+		expect(invokeMock).toHaveBeenCalledWith("tts_voice_design_save_character_reference", {
+			novelId: "novel-1",
+			characterId: "char-1",
+			audioBase64: "UklGRg==",
+		});
 	});
 
 	it("VoiceDesign 模式把角色音色描述传给本地合成", async () => {

@@ -85,6 +85,10 @@ export interface TTSConfig {
 	localGpuLayers: number;
 	/** 使用本地情感分析模型（离线；替代 AI 做段落情感/语调标注） */
 	localEmotionEnabled?: boolean;
+	/** 本地分析时跨段追踪对话角色，减少无标记对白被判为旁白 */
+	localSpeakerTrackingEnabled?: boolean;
+	/** 本地整段朗读时随朗读滚动预分析，避免等待全章分析完成 */
+	localRollingAnalysisEnabled?: boolean;
 	// ── 本地 VoiceDesign（CrispASR）──
 	/** VoiceDesign talker GGUF 路径 */
 	voiceDesignModelPath: string;
@@ -333,6 +337,8 @@ export interface CharacterInfo {
 	notes?: string; // 人物小传（整合各维度信息的完整描述）
 	voice?: string; // 为该角色指定的音色
 	voiceDesignPrompt?: string; // 音色设计描述，用于TTS情感朗读
+	/** CrispASR 生成并由用户保留的 Base TTS 参考音频绝对路径 */
+	localVoiceRefPath?: string;
 	dialect?: string; // 方言：东北话/四川话/河南话/粤语/台湾腔/吴语等
 	aliases?: string[]; // 别称列表，如"我"、"主角"等
 	relationTerms?: string[]; // 关系代称列表，如"老婆"、"老公"等

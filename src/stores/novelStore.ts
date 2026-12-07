@@ -97,7 +97,7 @@ function flushPendingSave(): void {
 }
 
 /** 丢弃待写入内容（删除小说/清空缓存时调用，避免已删除的内容被重新写回） */
-function cancelPendingSave(): void {
+export function cancelPendingSave(): void {
 	if (saveTimer !== null) {
 		clearTimeout(saveTimer);
 		saveTimer = null;

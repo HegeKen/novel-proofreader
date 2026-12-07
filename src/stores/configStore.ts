@@ -33,6 +33,8 @@ const DEFAULT_TTS_CONFIG: TTSConfig = {
 	localLanguage: "zh",
 	localGpuLayers: -1,
 	localEmotionEnabled: false,
+	localSpeakerTrackingEnabled: true,
+	localRollingAnalysisEnabled: true,
 	voiceDesignModelPath: "",
 	voiceDesignCodecPath: "",
 	voiceDesignBinaryPath: "",

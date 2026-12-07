@@ -75,7 +75,7 @@ const ttsMock = vi.hoisted(() => {
 			this.onComplete = cb;
 		});
 		addDialogueStream = vi.fn(
-			async (_character: string, _text: string, _paragraphIndex: number, _prompt?: string, _speed?: number) => {},
+			async (_character: string, _text: string, _paragraphIndex: number, _prompt?: string, _speed?: number, _localSpeakerRefPath?: string) => {},
 		);
 		markStreamComplete = vi.fn(() => {});
 		stop = vi.fn(() => {});
@@ -225,6 +225,8 @@ beforeEach(() => {
 			...state.ttsConfig,
 			provider: "local",
 			localEmotionEnabled: false,
+			localSpeakerTrackingEnabled: true,
+			localRollingAnalysisEnabled: true,
 			apiKey: "",
 			characterVoices: {},
 			voice: "冰糖",
@@ -398,6 +400,11 @@ describe("useTTS 情感朗读凭据校验", () => {
 describe("useTTS 情感朗读流水线", () => {
 	it("逐段情感分析后按角色入队并标记流结束", async () => {
 		setTtsConfig({ provider: "local", localEmotionEnabled: true });
+		useCharacterStore.setState({
+			novelCharacters: {
+				[NOVEL_ID]: [{ id: "char-1", name: "小明", gender: "male", localVoiceRefPath: "/tts/characters/novel-1/char-1.wav" }],
+			},
+		});
 		emotionMocks.analyzeParagraphLocally.mockImplementation(async (text: string) =>
 			makeEmotionResult("小明", text),
 		);
@@ -417,9 +424,34 @@ describe("useTTS 情感朗读流水线", () => {
 			0,
 			undefined,
 			undefined,
+			"/tts/characters/novel-1/char-1.wav",
 		);
 		expect(script.markStreamComplete).toHaveBeenCalled();
 		expect(result.current.paragraphEmotionCache.size).toBe(2);
+		const tracker = emotionMocks.analyzeParagraphLocally.mock.calls[0][3];
+		expect(tracker).toBeDefined();
+		expect(emotionMocks.analyzeParagraphLocally.mock.calls[1][3]).toBe(tracker);
+	});
+
+	it("关闭角色追踪时不再向本地分析传递共享状态", async () => {
+		setTtsConfig({
+			provider: "local",
+			localEmotionEnabled: true,
+			localSpeakerTrackingEnabled: false,
+		});
+		emotionMocks.analyzeParagraphLocally.mockImplementation(async (text: string) =>
+			makeEmotionResult("小明", text),
+		);
+		const { result } = renderHook(() => useTTS());
+
+		await act(async () => {
+			await result.current.handleEnhancedChapterTTS();
+		});
+
+		expect(emotionMocks.analyzeParagraphLocally).toHaveBeenCalledTimes(2);
+		for (const call of emotionMocks.analyzeParagraphLocally.mock.calls) {
+			expect(call[3]).toBeUndefined();
+		}
 	});
 
 	it("分析途中停止不会提交缓存", async () => {
@@ -454,6 +486,82 @@ describe("useTTS 情感朗读流水线", () => {
 		expect(result.current.paragraphEmotionCache.size).toBe(0);
 	});
 
+	it("本地滚动预分析在首批四段后即开始入队", async () => {
+		setChapter(Array.from({ length: 9 }, (_, index) => `第${index + 1}段。`).join("\n"));
+		setTtsConfig({
+			provider: "local",
+			localEmotionEnabled: true,
+			localSpeakerTrackingEnabled: false,
+			localRollingAnalysisEnabled: true,
+		});
+		let releaseRolling!: () => void;
+		emotionMocks.analyzeParagraphLocally.mockImplementation(async (text: string) => {
+			if (text === "第5段。") {
+				await new Promise<void>((resolve) => {
+					releaseRolling = resolve;
+				});
+			}
+			return makeEmotionResult("小明", text);
+		});
+		const { result } = renderHook(() => useTTS());
+
+		let run!: Promise<void>;
+		await act(async () => {
+			run = result.current.handleBatchEnhancedChapterTTS(0);
+			await flush();
+		});
+
+		const script = ttsMock.scriptPlayers[0];
+		expect(emotionMocks.analyzeParagraphLocally).toHaveBeenCalledTimes(5);
+		expect(script.addDialogueStream).toHaveBeenCalledTimes(4);
+		expect(script.markStreamComplete).not.toHaveBeenCalled();
+
+		await act(async () => {
+			releaseRolling();
+			await run;
+		});
+		expect(emotionMocks.analyzeParagraphLocally).toHaveBeenCalledTimes(9);
+		expect(script.addDialogueStream).toHaveBeenCalledTimes(9);
+		expect(script.markStreamComplete).toHaveBeenCalled();
+	});
+
+	it("关闭滚动预分析时仍等待本地全章分析完成", async () => {
+		setChapter(Array.from({ length: 6 }, (_, index) => `第${index + 1}段。`).join("\n"));
+		setTtsConfig({
+			provider: "local",
+			localEmotionEnabled: true,
+			localSpeakerTrackingEnabled: false,
+			localRollingAnalysisEnabled: false,
+		});
+		let releaseLast!: () => void;
+		emotionMocks.analyzeParagraphLocally.mockImplementation(async (text: string) => {
+			if (text === "第6段。") {
+				await new Promise<void>((resolve) => {
+					releaseLast = resolve;
+				});
+			}
+			return makeEmotionResult("小明", text);
+		});
+		const { result } = renderHook(() => useTTS());
+
+		let run!: Promise<void>;
+		await act(async () => {
+			run = result.current.handleBatchEnhancedChapterTTS(0);
+			await flush();
+		});
+
+		const script = ttsMock.scriptPlayers[0];
+		expect(emotionMocks.analyzeParagraphLocally).toHaveBeenCalledTimes(6);
+		expect(script.addDialogueStream).not.toHaveBeenCalled();
+
+		await act(async () => {
+			releaseLast();
+			await run;
+		});
+		expect(script.addDialogueStream).toHaveBeenCalledTimes(6);
+		expect(script.markStreamComplete).toHaveBeenCalled();
+	});
+
 	it("整段朗读使用 AI 批量分析结果逐段入队", async () => {
 		setTtsConfig({ provider: "local", localEmotionEnabled: false });
 		useAIConfigStore.setState((state) => ({
@@ -472,8 +580,8 @@ describe("useTTS 情感朗读流水线", () => {
 		expect(aiMocks.sendChatCompletion).toHaveBeenCalledTimes(1);
 		const script = ttsMock.scriptPlayers[0];
 		expect(script.addDialogueStream).toHaveBeenCalledTimes(2);
-		// 第 1 段有情感结果 → 按角色；第 2 段无结果 → 旁白兜底（仅 3 个参数）
-		expect(script.addDialogueStream).toHaveBeenNthCalledWith(2, "旁白", "第二段内容。", 1);
+		// 第 1 段有情感结果 → 按角色；第 2 段无结果 → 旁白兜底
+		expect(script.addDialogueStream).toHaveBeenNthCalledWith(2, "旁白", "第二段内容。", 1, undefined, undefined, undefined);
 		expect(script.markStreamComplete).toHaveBeenCalled();
 	});
 

@@ -4,6 +4,8 @@ import { useCharacterStore } from "../../stores/characterStore";
 import { useRoleplayStore } from "../../stores/roleplayStore";
 import { useUIStore } from "../../stores/uiStore";
 import { isMacOSPlatform, openFullDiskAccessSettings } from "../../utils/systemPermissions";
+import { exportAppBackup, importAppBackup, restoreAppBackup } from "../../utils/appBackup";
+import { logger } from "../../utils/logger";
 import { Icons } from "../Icons";
 import { ConfirmModal } from "./ConfirmModal";
 
@@ -23,6 +25,7 @@ export function DataManagementSection() {
 
 	const showToast = useUIStore((s) => s.showToast);
 	const isMacOS = isMacOSPlatform();
+	const [backupOperation, setBackupOperation] = useState<"export" | "import" | null>(null);
 
 	const handleOpenFullDiskAccess = async () => {
 		try {
@@ -38,8 +41,61 @@ export function DataManagementSection() {
 		title?: string;
 		message: string;
 		danger?: boolean;
+		confirmText?: string;
 		onConfirm: () => void;
 	}>({ show: false, message: "", onConfirm: () => {} });
+
+	const performExport = async () => {
+		setBackupOperation("export");
+		try {
+			const result = await exportAppBackup();
+			if (result === "success") showToast("全量备份已完成", "success");
+			if (result === "started") showToast("备份下载已开始，大型模型需要更长的打包时间", "success", 5000);
+		} catch (error) {
+			logger.errorGeneric("[Backup] 导出失败", error);
+			showToast(`备份失败：${error instanceof Error ? error.message : String(error)}`, "error", 6000);
+		} finally {
+			setBackupOperation(null);
+		}
+	};
+
+	const handleExportBackup = () => {
+		setConfirmModal({
+			show: true,
+			title: "备份全部 App 数据",
+			message: "备份将包含书籍正文、角色、API 设置与密钥、本地模型、替换词等全部应用数据。\n\n任何获得备份文件的人都可能使用其中的 API Key，请将文件保存在安全位置。",
+			confirmText: "开始备份",
+			onConfirm: () => { void performExport(); },
+		});
+	};
+
+	const performImport = async () => {
+		setBackupOperation("import");
+		try {
+			const data = await importAppBackup();
+			if (!data) return;
+			await restoreAppBackup(data);
+			showToast("备份导入完成，即将重新加载应用", "success");
+			window.setTimeout(() => window.location.reload(), 800);
+		} catch (error) {
+			useNovelStore.getState().saveCurrentNovel();
+			logger.errorGeneric("[Backup] 导入失败", error);
+			showToast(`导入失败：${error instanceof Error ? error.message : String(error)}`, "error", 6000);
+		} finally {
+			setBackupOperation(null);
+		}
+	};
+
+	const handleImportBackup = () => {
+		setConfirmModal({
+			show: true,
+			title: "导入全量备份",
+			message: "导入后，备份中的设置、书籍和角色将替换当前数据，同名本地模型文件也会被覆盖。\n\n建议先备份当前数据。确认后继续选择 ZIP 备份文件。",
+			danger: true,
+			confirmText: "选择备份文件",
+			onConfirm: () => { void performImport(); },
+		});
+	};
 
 	const handleClearNovelData = (novelId: string, novelName: string) => {
 		setConfirmModal({
@@ -133,6 +189,31 @@ export function DataManagementSection() {
 				</div>
 			)}
 
+			<div className="data-action-card data-action-card--backup">
+				<div className="action-header">
+					<div className="action-icon backup"><Icons.saveOriginal size={20} /></div>
+					<div className="action-title">
+						<span className="action-label">数据备份与恢复</span>
+						<span className="action-desc">
+							将书籍正文、角色与关系、AI/API 设置、本地模型、语音与校对设置、替换词、阅读进度等打包为一个 ZIP 文件。
+						</span>
+					</div>
+				</div>
+				<div className="action-footer backup-action-footer">
+					<span className="backup-sensitive"><Icons.alertCircle size={14} />备份包含 API Key 等敏感信息，请妥善保管；模型越大，备份文件越大。</span>
+					<div className="backup-action-buttons">
+						<button className="btn btn-primary" onClick={handleExportBackup} disabled={backupOperation !== null}>
+							{backupOperation === "export" ? <Icons.loader2 size={14} className="spin" /> : <Icons.download size={14} />}
+							{backupOperation === "export" ? "正在备份" : "备份全部数据"}
+						</button>
+						<button className="btn btn-secondary" onClick={handleImportBackup} disabled={backupOperation !== null}>
+							{backupOperation === "import" ? <Icons.loader2 size={14} className="spin" /> : <Icons.upload size={14} />}
+							{backupOperation === "import" ? "正在导入" : "导入备份"}
+						</button>
+					</div>
+				</div>
+			</div>
+
 			{/* 小说列表 */}
 			{novels.length > 0 && (
 				<div className="novel-list-section">
@@ -219,7 +300,7 @@ export function DataManagementSection() {
 				title={confirmModal.title}
 				message={confirmModal.message}
 				danger={confirmModal.danger}
-				confirmText="确定"
+				confirmText={confirmModal.confirmText ?? "确定"}
 				cancelText="取消"
 				onConfirm={() => {
 					confirmModal.onConfirm();
