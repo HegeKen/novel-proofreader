@@ -4,6 +4,7 @@
 import { Component, type ReactNode } from "react";
 import { Icons } from "./Icons";
 import { logger } from "../utils/logger";
+import { Button } from "./Button";
 
 interface Props {
 	children: ReactNode;
@@ -44,27 +45,24 @@ export class ErrorBoundary extends Component<Props, State> {
 			if (this.props.fallback) return this.props.fallback;
 
 			return (
-				<div className="error-boundary">
-					<div className="error-boundary-icon">
-						<Icons.alertCircle size={28} />
-					</div>
-					<h2 className="error-boundary-title">应用出现异常</h2>
-					<p className="error-boundary-message">
-						{this.state.error?.message}
-					</p>
-					<div className="error-boundary-actions">
-						<button className="btn" onClick={this.handleReset}>
-							<Icons.reset size={16} />
-							<span>重试</span>
-						</button>
-						<button className="btn" onClick={this.handleReload}>
-							<Icons.refreshCw size={16} />
-							<span>重新加载</span>
-						</button>
-						<button className="btn" onClick={this.handleCopy}>
-							<Icons.copy size={16} />
-							<span>复制错误</span>
-						</button>
+				<div className="err-page">
+					<div className="err-card">
+						<span className="err-icon">
+							<Icons.alertCircle size={22} />
+						</span>
+						<h2 className="err-title">应用出现异常</h2>
+						<p className="err-message">{this.state.error?.message}</p>
+						<div className="err-actions">
+							<Button variant="secondary" size="sm" onClick={this.handleReset} icon={<Icons.reset size={14} />}>
+								重试
+							</Button>
+							<Button variant="secondary" size="sm" onClick={this.handleReload} icon={<Icons.refreshCw size={14} />}>
+								重新加载
+							</Button>
+							<Button variant="ghost" size="sm" onClick={this.handleCopy} icon={<Icons.copy size={14} />}>
+								复制错误
+							</Button>
+						</div>
 					</div>
 				</div>
 			);

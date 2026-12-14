@@ -1,4 +1,7 @@
-import { useRef, useEffect, useCallback, useState, useMemo } from "react";
+// ============================================================
+// 阅读器主面板 — 内部顶栏 / 正文滚动区 / 底部朗读与设置控制
+// ============================================================
+import { Fragment, useRef, useEffect, useCallback, useState, useMemo } from "react";
 import { useNovelStore } from "../stores/novelStore";
 import { useUIStore } from "../stores/uiStore";
 import { useCharacterStore } from "../stores/characterStore";
@@ -8,6 +11,7 @@ import { useConfigStore } from "../stores/configStore";
 import { useReadingProgressStore } from "../stores/readingProgressStore";
 import { getNonEmptyParagraphs, isDefaultChapterTitle, getChapterDisplayTitle, buildParagraphIndexMap, buildOriginalToFilteredMap } from "../utils/chapterSplit";
 import { getGenderName } from "../utils/characterRoles";
+import { MIMO_VOICE_OPTIONS } from "../utils/ttsVoice";
 import { useTTS } from "../hooks/useTTS";
 import { useSearch } from "../hooks/useSearch";
 import { useReadingProgress } from "../hooks/useReadingProgress";
@@ -18,11 +22,19 @@ import type { BridgeParams } from "../utils/aiClient";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { EmptyState } from "./EmptyState";
 import { Icons } from "./Icons";
-import { Button } from "./Button";
-import { Select } from "./Select";
-import { Modal, CloseButton } from "./Modal";
+import { Button, IconButton } from "./ui/button";
+import { Dialog } from "./ui/dialog";
+import { Select } from "./ui/select";
+import { Input } from "./ui/input";
+import { Field } from "./ui/field";
+import { Switch } from "./ui/switch";
+import { Slider } from "./ui/slider";
+import { Progress } from "./ui/progress";
+import { Popover } from "./ui/popover";
+import { Spinner } from "./ui/spinner";
 import { PeakHourBanner } from "./PeakHourBanner";
 import { logger } from "../utils/logger";
+import { registerBackHandler } from "../utils/mobileBack";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import type { ReadingBackground } from "../types";
 
@@ -75,6 +87,13 @@ const READING_BACKGROUND_COLORS: Record<string, string> = Object.fromEntries(
 /** 按 value 查找阅读主题预设 */
 function getReadingPreset(value: string): ReadingThemePreset | undefined {
 	return READING_THEME_PRESETS.find((preset) => preset.value === value);
+}
+
+/** 秒数格式化为 mm:ss */
+function formatClock(totalSeconds: number): string {
+	const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
+	const seconds = Math.floor(totalSeconds % 60).toString().padStart(2, "0");
+	return `${minutes}:${seconds}`;
 }
 
 export function ReaderPanel({
@@ -136,6 +155,7 @@ export function ReaderPanel({
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const chapterListContentRef = useRef<HTMLDivElement>(null);
 	const activeChapterItemRef = useRef<HTMLDivElement>(null);
+	const bgImageInputRef = useRef<HTMLInputElement>(null);
 
 	const chapter = chapters[currentChapterIndex];
 	const paragraphs = useMemo(() => {
@@ -196,6 +216,29 @@ export function ReaderPanel({
 	const [isGeneratingBridge, setIsGeneratingBridge] = useState(false);
 	const [bridgeContent, setBridgeContent] = useState("");
 	const [showBridgePreview, setShowBridgePreview] = useState(false);
+
+	// Android 返回键：逐层关闭阅读页的浮层面板
+	useEffect(() => {
+		return registerBackHandler(() => {
+			if (showBridgePreview) {
+				setShowBridgePreview(false);
+				return true;
+			}
+			if (showTTSPanel) {
+				setShowTTSPanel(false);
+				return true;
+			}
+			if (showReadingSettings) {
+				setShowReadingSettings(false);
+				return true;
+			}
+			if (showChapterList) {
+				setShowChapterList(false);
+				return true;
+			}
+			return false;
+		});
+	}, [showBridgePreview, showTTSPanel, showReadingSettings, showChapterList]);
 
 	const {
 		ttsPlaying, ttsHighlightedPara, isStreamTTSPlaying, enhancedTTSPreparing,
@@ -344,9 +387,7 @@ export function ReaderPanel({
 		paragraphIndexMap,
 	]);
 
-
-
-	/** textarea 键盘事件：Ctrl+Enter 保存，Escape 取消 */
+	/** 取消编辑 */
 	const cancelEditing = useCallback(() => {
 		setEditingIndex(null);
 	}, []);
@@ -414,13 +455,13 @@ export function ReaderPanel({
 		// 计算元素相对于容器的位置
 		const containerRect = container.getBoundingClientRect();
 		const elementRect = el.getBoundingClientRect();
-		
+
 		// 计算元素相对于容器顶部的偏移
 		const elementOffsetTop = elementRect.top - containerRect.top + container.scrollTop;
-		
+
 		// 计算滚动目标位置，使元素居中
 		const scrollTarget = elementOffsetTop - (containerRect.height / 2) + (elementRect.height / 2);
-		
+
 		// 使用平滑滚动
 		container.scrollTo({
 			top: scrollTarget,
@@ -467,8 +508,6 @@ export function ReaderPanel({
 			scrollToParagraph(applyAnimation.paragraphIndex);
 		}
 	}, [applyAnimation, scrollToParagraph]);
-
-
 
 	useEffect(() => {
 		const container = containerRef.current;
@@ -614,70 +653,78 @@ export function ReaderPanel({
 		isDragging.current = false;
 	}, []);
 
+	/** 选择本地图片作为阅读背景 */
+	const handleBgImageChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+		const file = e.target.files?.[0];
+		if (!file) return;
+		const reader = new FileReader();
+		reader.onload = (ev) => {
+			const url = ev.target?.result as string;
+			setBgImageUrl(url);
+			setReadingBackground("image");
+		};
+		reader.readAsDataURL(file);
+	}, [setBgImageUrl, setReadingBackground]);
+
 	if (!chapter) {
 		return (
-			<div className="reader-panel empty">
-				<EmptyState icon={<Icons.book size={48} />} message="请导入 TXT 小说文件开始阅读" />
+			<div className="reader reader--empty">
+				<EmptyState icon={<Icons.book size={40} />} message="请导入 TXT 小说文件开始阅读" />
 			</div>
 		);
 	}
 
+	const chapterDisplayTitle = chapter.title || `第 ${currentChapterIndex + 1} 章`;
+
 	return (
-		<div className="reader-panel">
-			<div className="reader-toolbar">
-				<span
-					className="chapter-title"
+		<div className="reader">
+			{/* ── 内部顶栏：章节标题 / 进度 / 操作 ────────────────── */}
+			<header className="reader-topbar">
+				<button
+					type="button"
+					className="reader-chapter-trigger"
 					onClick={() => setShowChapterList(true)}
+					aria-expanded={showChapterList}
+					title="打开目录"
 				>
-					{chapter.title || ""}
-					<Icons.chevronDown size={14} className="chapter-dropdown-icon" />
+					<span className="reader-chapter-title truncate">{chapterDisplayTitle}</span>
+					<Icons.chevronDown size={14} className="reader-chapter-caret" />
+				</button>
+				<span className="reader-topbar-meta num">
+					{currentChapterIndex + 1}/{chapters.length}
 				</span>
 				{showReadingModeToggle && (
-					<div className="reading-mode-toggle">
-						<span className="toggle-label">
-							<Icons.book size={14} />
-							阅读模式
-						</span>
-						<label className="toggle-switch">
-							<input
-								type="checkbox"
-								checked={readingMode}
-								onChange={(e) => setReadingMode(e.target.checked)}
-							/>
-							<span className="toggle-slider"></span>
-						</label>
+					<div className="reader-mode-toggle">
+						<Icons.book size={14} />
+						<span className="reader-mode-label">阅读模式</span>
+						<Switch
+							checked={readingMode}
+							onCheckedChange={setReadingMode}
+							aria-label="阅读模式"
+						/>
 					</div>
 				)}
-				<Button
-					onClick={() => setShowSearch(true)}
-					icon={<Icons.search size={18} />}
-				>
-					搜索
-				</Button>
-			</div>
-			<div className="reader-progress-bar">
-				<div 
-					className="reader-progress-fill" 
-					style={{ width: `${readingProgressPercent}%` }}
-				></div>
-			</div>
+				<div className="reader-topbar-actions">
+					<Button
+						variant="ghost"
+						size="sm"
+						onClick={() => setShowSearch(true)}
+						aria-label="搜索本章"
+					>
+						<Icons.search size={15} />
+						<span className="reader-btn-label">搜索</span>
+					</Button>
+				</div>
+			</header>
+			<Progress value={readingProgressPercent} className="reader-topbar-progress" />
+
+			{/* ── 正文滚动区 ────────────────────────────────────── */}
 			<div
-				className={`reader-content${readingMode ? " reading-mode" : ""}${pageFlipping !== 'none' ? ` flipping-${pageFlipping}` : ''}`}
+				className={`reader-body${readingMode ? " is-reading" : ""}${pageFlipping !== 'none' ? ` is-flipping is-${pageFlipping}` : ''}`}
 				ref={containerRef}
 				onTouchStart={handleTouchStart}
 				onTouchMove={handleTouchMove}
 				onTouchEnd={handleTouchEnd}
-				onClick={(e) => {
-					if (!showReadingSettings) return;
-					const target = e.target as HTMLElement;
-					if (
-						target.closest(".reading-settings-panel") ||
-						target.closest(".reading-settings-toggle")
-					) {
-						return;
-					}
-					setShowReadingSettings(false);
-				}}
 				style={{
 					...(readingMode && {
 						backgroundColor:
@@ -692,52 +739,54 @@ export function ReaderPanel({
 					}),
 				}}
 			>
-				{/* 翻页阴影效果 */}
+				{/* 翻页动效（纯色遮罩层，不使用渐变） */}
 				{showPageShadow && (
-					<div className="reader-page-overlay active">
-						<div className={`reader-page-shadow-${pageFlipping === 'next' ? 'left' : 'right'}`}></div>
-					</div>
+					<div className={`reader-flip is-${pageFlipping === 'next' ? 'next' : 'prev'}`} aria-hidden="true" />
 				)}
+
 				{/* 流式AI情感增强 - 等待选择段落提示 */}
 				{isStreamTTSWaitingForStart && (
-					<div className="tts-selection-hint">
-						<div className="tts-selection-hint-content">
-							<Icons.volume size={20} />
+					<div className="reader-hint" role="status">
+						<div className="reader-hint-text">
+							<Icons.volume size={16} />
 							<span>情感朗读模式：请点击想要开始朗读的段落</span>
 						</div>
-						<button
-							className="tts-selection-hint-cancel"
+						<IconButton
+							size="sm"
+							label="取消选择"
 							onClick={() => setIsStreamTTSWaitingForStart(false)}
 						>
-							<Icons.close size={16} />
-						</button>
+							<Icons.close size={14} />
+						</IconButton>
 					</div>
 				)}
 				{/* 整段朗读 - 等待选择起始段落提示 */}
 				{isBatchTTSWaitingForStart && (
-					<div className="tts-selection-hint">
-						<div className="tts-selection-hint-content">
-							<Icons.sparkles size={20} />
+					<div className="reader-hint" role="status">
+						<div className="reader-hint-text">
+							<Icons.sparkles size={16} />
 							<span>整段朗读模式：请点击起始段落，将从该段至章节结束一次性分析后逐段朗读</span>
 						</div>
-						<button
-							className="tts-selection-hint-cancel"
+						<IconButton
+							size="sm"
+							label="取消选择"
 							onClick={() => setIsBatchTTSWaitingForStart(false)}
 						>
-							<Icons.close size={16} />
-						</button>
+							<Icons.close size={14} />
+						</IconButton>
 					</div>
 				)}
+
 				{paragraphs.map((para, filteredIndex) => {
 					// 获取原始段落索引（与校对区一致）
 					const originalIndex = paragraphIndexMap[filteredIndex];
-					
+
 					const isAnimTarget =
 						!readingMode &&
 						applyAnimation?.chapterId === chapter.id &&
 						applyAnimation?.paragraphIndex === originalIndex;
 					const animClass = isAnimTarget
-						? ` anim-${applyAnimation!.phase}`
+						? ` is-anim-${applyAnimation!.phase}`
 						: "";
 					const isEditing = editingIndex === filteredIndex;
 
@@ -826,6 +875,8 @@ export function ReaderPanel({
 					}
 
 					const isTTSHighlighted = readingMode && ttsHighlightedPara !== -1 && paragraphIndexMap[ttsHighlightedPara] === originalIndex;
+					const isSelectingParagraph =
+						(isStreamTTSWaitingForStart || isBatchTTSWaitingForStart) && readingMode;
 
 					return (
 						<div
@@ -834,7 +885,7 @@ export function ReaderPanel({
 							ref={(el) => {
 								paragraphRefs.current[originalIndex] = el;
 							}}
-							className={`reader-paragraph${readingMode ? " reading-mode" : ""}${highlightedParagraph === originalIndex && !readingMode ? " highlighted" : ""}${isTTSHighlighted ? " tts-highlighted" : ""}${animClass}${isEditing ? " editing" : ""}${(isStreamTTSWaitingForStart || isBatchTTSWaitingForStart) && readingMode ? " clickable-para" : ""}`}
+							className={`reader-paragraph${readingMode ? " is-reading" : ""}${highlightedParagraph === originalIndex && !readingMode ? " is-highlighted" : ""}${!readingMode && startLine === originalIndex ? " is-start" : ""}${isTTSHighlighted ? " is-tts" : ""}${isEditing ? " is-editing" : ""}${isSelectingParagraph ? " is-clickable" : ""}${animClass}`}
 							onClick={() => {
 								if (isScrolling.current) return;
 								if (!isEditing) {
@@ -859,21 +910,23 @@ export function ReaderPanel({
 							}}
 						>
 							{!readingMode && (
-								<span
-									className={`line-number${startLine === originalIndex ? " start-line" : ""}`}
+								<button
+									type="button"
+									className={`reader-line-no${startLine === originalIndex ? " is-start" : ""}`}
 									onClick={(e) => {
 										e.stopPropagation();
 										setStartLine(startLine === originalIndex ? null : originalIndex);
 									}}
 									title={startLine === originalIndex ? "取消起始行" : "设为校对起始行"}
+									aria-label={startLine === originalIndex ? "取消起始行" : "设为校对起始行"}
 								>
 									{originalIndex + 1}
-								</span>
+								</button>
 							)}
 							{isEditing ? (
 								<AutoResizeTextarea
 									onReady={handleLineEditorReady}
-									className="line-edit-textarea"
+									className="reader-line-editor"
 									value={editValue}
 									onChange={handleTextareaInput}
 									onKeyDown={handleTextareaKeyDown}
@@ -882,790 +935,766 @@ export function ReaderPanel({
 									maxHeight={320}
 								/>
 							) : highlightInfo ? (
-								<span className="line-text">
+								<span className="reader-text">
 									{highlightInfo.before}
 									<span
-										className={`text-highlight ${highlightInfo.isOld ? "highlight-old" : "highlight-new"}`}
+										className={`reader-mark ${highlightInfo.isOld ? "is-old" : "is-new"}`}
 									>
 										{highlightInfo.highlight}
 									</span>
 									{highlightInfo.after}
 								</span>
 							) : (
-								<span className="line-text">{para}</span>
+								<span className="reader-text">{para}</span>
 							)}
 						</div>
 					);
 				})}
 			</div>
 
-			{/* 上一章 / 下一章 导航按钮（仅桌面端） */}
+			{/* 上一章 / 下一章 导航（仅桌面端、非阅读模式） */}
 			{!isMobile && !readingMode && chapters.length > 1 && (
-				<div className="chapter-nav-buttons">
-					<button
-						className="btn"
+				<div className="reader-chapter-nav">
+					<Button
+						variant="ghost"
+						size="sm"
+						className="reader-chapter-nav-btn"
 						disabled={currentChapterIndex <= 0}
 						onClick={() => setCurrentChapterIndex(currentChapterIndex - 1)}
 					>
-						<Icons.skipBack size={16} />
-						<span>{currentChapterIndex > 0 ? getChapterDisplayTitle(chapters[currentChapterIndex - 1], currentChapterIndex - 1) : "已是第一章"}</span>
-					</button>
-					<button
-						className="btn"
+						<Icons.skipBack size={15} />
+						<span className="truncate">
+							{currentChapterIndex > 0 ? getChapterDisplayTitle(chapters[currentChapterIndex - 1], currentChapterIndex - 1) : "已是第一章"}
+						</span>
+					</Button>
+					<Button
+						variant="ghost"
+						size="sm"
+						className="reader-chapter-nav-btn is-next"
 						disabled={currentChapterIndex >= chapters.length - 1}
 						onClick={() => setCurrentChapterIndex(currentChapterIndex + 1)}
 					>
-						<span>{currentChapterIndex < chapters.length - 1 ? getChapterDisplayTitle(chapters[currentChapterIndex + 1], currentChapterIndex + 1) : "已是最后一章"}</span>
-						<Icons.skipForward size={16} />
-					</button>
+						<span className="truncate">
+							{currentChapterIndex < chapters.length - 1 ? getChapterDisplayTitle(chapters[currentChapterIndex + 1], currentChapterIndex + 1) : "已是最后一章"}
+						</span>
+						<Icons.skipForward size={15} />
+					</Button>
 				</div>
 			)}
 
-			{/* 阅读模式下显示悬浮设置按钮和面板 */}
+			{/* ── 底部控制条（阅读模式） ─────────────────────────── */}
 			{readingMode && (
-				<>
-					{/* 阅读设置面板（显示在按钮上方） */}
-					{showReadingSettings && (
-						<div
-							className="reading-settings-panel glass-panel"
-							onClick={(e) => e.stopPropagation()}
-						>
-							<div className="glass-panel-header">
-								<div className="glass-panel-title">
-									<Icons.book size={16} />
-									<span>阅读设置</span>
-								</div>
-								<button
-									className="close-btn"
-									onClick={() => setShowReadingSettings(false)}
-								>
-									<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
-										<path d="M3 3L13 13M13 3L3 13" />
-									</svg>
-								</button>
-							</div>
+				<div className="reader-dock">
+					<PeakHourBanner baseURL={aiConfig.baseURL} model={aiConfig.model} />
 
-							<div className="panel-body">
-								{/* 行间距设置 */}
-								<div className="setting-item">
-									<span className="setting-label">行间距</span>
-									<div className="setting-control">
-										<input
-											type="range"
-											min="12"
-											max="40"
-											step="1"
-											value={lineSpacing}
-											onChange={(e) => setLineSpacing(parseInt(e.target.value))}
-										/>
-										<span className="setting-value">{lineSpacing}px</span>
-									</div>
-								</div>
-
-								{/* 字体大小设置 */}
-								<div className="setting-item">
-									<span className="setting-label">字体大小</span>
-									<div className="setting-control">
-										<input
-											type="range"
-											min="12"
-											max="28"
-											step="1"
-											value={fontSize}
-											onChange={(e) => setFontSize(parseInt(e.target.value))}
-										/>
-										<span className="setting-value">{fontSize}px</span>
-									</div>
-								</div>
-
-								{/* 首行缩进设置（整数选项） */}
-								<div className="setting-item">
-									<span className="setting-label">首行缩进</span>
-									<div className="setting-control">
-										<input
-											type="range"
-											min="0"
-											max="4"
-											step="1"
-											value={paragraphIndent}
-											onChange={(e) =>
-												setParagraphIndent(parseInt(e.target.value))
-											}
-										/>
-										<span className="setting-value">{paragraphIndent}字符</span>
-									</div>
-								</div>
-
-								{/* 阅读背景设置 */}
-							<div className="setting-item">
-								<span className="setting-label">阅读背景</span>
-								<div className="setting-control background-options">
-									{READING_THEME_PRESETS.map((bg) => (
-										<button
-											key={bg.value}
-											className={`background-option${readingBackground === bg.value ? " active" : ""}`}
-											style={{ backgroundColor: bg.color }}
-											onClick={() => setReadingBackground(bg.value)}
-											title={bg.label}
-										>
-											{readingBackground === bg.value && "✓"}
-										</button>
-									))}
-								</div>
-							</div>
-
-							{/* 自定义颜色选项 */}
-							<div className="setting-item">
-								<span className="setting-label">自定义颜色</span>
-								<div className="setting-control color-options">
-									<div className="color-input-group">
-										<label>文字</label>
-										<input
-											type="color"
-											value={customTextColor}
-											onChange={(e) =>
-												setCustomColors(e.target.value, customBgColor)
-											}
-										/>
-									</div>
-									<div className="color-input-group">
-										<label>背景</label>
-										<input
-											type="color"
-											value={customBgColor}
-											onChange={(e) =>
-												setCustomColors(customTextColor, e.target.value)
-											}
-										/>
-									</div>
-									<button
-										className={`background-option custom-color-btn${readingBackground === "custom" ? " active" : ""}`}
-										style={
-											{
-												"--custom-bg": customBgColor,
-												"--custom-text": customTextColor,
-											} as React.CSSProperties
-										}
-										onClick={() => setReadingBackground("custom")}
-										title="应用自定义颜色"
-									></button>
-								</div>
-							</div>
-
-							{/* 图片背景选项 */}
-							<div className="setting-item">
-								<span className="setting-label">图片背景</span>
-								<div className="setting-control image-options">
-									<input
-										type="file"
-										accept="image/*"
-										id="bg-image-upload"
-										className="hidden-file-input"
-										onChange={(e) => {
-											const file = e.target.files?.[0];
-											if (file) {
-												const reader = new FileReader();
-												reader.onload = (ev) => {
-													const url = ev.target?.result as string;
-													setBgImageUrl(url);
-													setReadingBackground("image");
-												};
-												reader.readAsDataURL(file);
-											}
-										}}
-									/>
-									<label htmlFor="bg-image-upload" className="image-upload-btn">
-										📷 选择图片
-									</label>
-									{readingBackground === "image" && bgImageUrl && (
-										<button
-											className="image-remove-btn"
-											onClick={() => {
-												setBgImageUrl("");
-												setReadingBackground("cream");
-											}}
-										>
-											✕
-										</button>
-									)}
-								</div>
-							</div>
-
-							{/* 阅读时长提醒 */}
-							<div className="setting-item">
-								<span className="setting-label">阅读提醒</span>
-								<div className="setting-control reminder-options">
-									<label className="toggle-label-inline">
-										<div className="toggle-switch-small">
-											<input
-												type="checkbox"
-												checked={readingReminderEnabled}
-												onChange={(e) => setReadingReminderEnabled(e.target.checked)}
-											/>
-											<span className="toggle-slider-small"></span>
-										</div>
-										<span className="toggle-text-small">启用提醒</span>
-									</label>
-									{readingReminderEnabled && (
-										<div className="reminder-interval">
-											<span>间隔</span>
-											<input
-												type="number"
-												min="5"
-												max="120"
-												step="5"
-												value={readingReminderMinutes}
-												onChange={(e) => setReadingReminderMinutes(parseInt(e.target.value) || 30)}
-												className="reminder-input"
-											/>
-											<span>分钟</span>
-										</div>
-									)}
-								</div>
-							</div>
-							</div>
-						</div>
-					)}
-
-					{/* TTS 面板 */}
-					{showTTSPanel && readingMode && (
-						<div className="tts-panel glass-panel">
-							<div className="glass-panel-header">
-								<div className="glass-panel-title">
-									<Icons.volume size={16} />
-									<span>语音朗读设置</span>
-								</div>
-								<button
-									className="close-btn"
-									onClick={() => setShowTTSPanel(false)}
-								>
-									<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
-										<path d="M3 3L13 13M13 3L3 13" />
-									</svg>
-								</button>
-							</div>
-							<div className="glass-panel-body">
-								<div className="tts-setting-item">
-									<label>音色</label>
-									{ttsConfig.provider === "local" ? (
-										<span className="local-tts-hint local-tts-hint--flush">
-											{ttsConfig.localEngine === "qwen3-voicedesign"
-												? "音色由「设置 → TTS → 音色描述」决定"
-												: "音色由「设置 → TTS → 参考音频」决定"}
-										</span>
-									) : ttsConfig.provider === "external" ? (
-										<span className="local-tts-hint local-tts-hint--flush">
-											音色由外部 TTS 服务配置决定
-										</span>
-									) : (
-										<Select
-											value={ttsConfig.voice}
-											onChange={(value) => updateTTSConfig({ voice: value })}
-											options={[
-												{ value: "冰糖", label: "冰糖" },
-												{ value: "茉莉", label: "茉莉" },
-												{ value: "苏打", label: "苏打" },
-												{ value: "白桦", label: "白桦" },
-												{ value: "Mia", label: "Mia" },
-												{ value: "Chloe", label: "Chloe" },
-												{ value: "Milo", label: "Milo" },
-												{ value: "Dean", label: "Dean" }
-											]}
-										/>
-									)}
-								</div>
-								<div className="tts-setting-item">
-									<label>
-										语速{" "}
-										<span className="label-hint">
-											{ttsConfig.provider === "local" ? "（5=原速，本地以播放倍率实现）" : "（5=日常对话，3=舒缓，7=激动）"}
-										</span>
-									</label>
-									<div className="tts-slider-group">
-										<input
-											type="range"
-											min="1"
-											max="10"
-											value={ttsConfig.speed}
-											onChange={(e) => updateTTSConfig({ speed: parseInt(e.target.value) })}
-										/>
-										<span className="tts-value">{ttsConfig.speed}</span>
-									</div>
-								</div>
-								<div className="tts-setting-item">
-									<label>音量</label>
-									<div className="tts-slider-group">
-										<input
-											type="range"
-											min="1"
-											max="10"
-											value={ttsConfig.volume}
-											onChange={(e) => updateTTSConfig({ volume: parseInt(e.target.value) })}
-										/>
-										<span className="tts-value">{ttsConfig.volume}</span>
-									</div>
-								</div>
-								<div className="tts-setting-item">
-									<label>情感分析</label>
-									<div className="tts-emotion-row">
-										<span className="local-tts-hint local-tts-hint--flush">
-											{ttsConfig.localEmotionEnabled ? "本地离线模型（无需 API Key）" : "AI 大模型"}
-										</span>
-										<button
-											type="button"
-											className="tts-emotion-config-btn"
-											onClick={() => {
-												setShowTTSPanel(false);
-												onOpenEmotionSettings?.();
-											}}
-										>
-											配置
-										</button>
-									</div>
-								</div>
-								{ttsConfig.localEmotionEnabled && (
-									<>
-										<div className="tts-setting-item">
-											<label className="toggle-label-inline">
-												<div className="toggle-switch-small">
-													<input
-														type="checkbox"
-														aria-label="角色追踪"
-														checked={ttsConfig.localSpeakerTrackingEnabled !== false}
-														onChange={(e) => updateTTSConfig({ localSpeakerTrackingEnabled: e.target.checked })}
-													/>
-													<span className="toggle-slider-small"></span>
-												</div>
-												<span className="toggle-text-small">角色追踪</span>
-											</label>
-											<span className="local-tts-hint local-tts-hint--flush">跨段延续对话角色，减少无标记对白误判为旁白</span>
-										</div>
-										<div className="tts-setting-item">
-											<label className="toggle-label-inline">
-												<div className="toggle-switch-small">
-													<input
-														type="checkbox"
-														aria-label="滚动预分析"
-														checked={ttsConfig.localRollingAnalysisEnabled !== false}
-														onChange={(e) => updateTTSConfig({ localRollingAnalysisEnabled: e.target.checked })}
-													/>
-													<span className="toggle-slider-small"></span>
-												</div>
-												<span className="toggle-text-small">滚动预分析</span>
-											</label>
-											<span className="local-tts-hint local-tts-hint--flush">首批段落就绪即播放，后续分析随朗读滚动补充</span>
-										</div>
-									</>
+					{/* 朗读播放条 */}
+					{(ttsPlaying || isStreamTTSPlaying || enhancedTTSPreparing || batchTTSPreparing) && (
+						<div className="reader-playbar">
+							<div className="reader-playbar-info">
+								{currentPlayingCharacter && (
+									<span className="reader-speaker">
+										<Icons.user size={13} />
+										<span className="truncate">{currentPlayingCharacter}</span>
+									</span>
+								)}
+								{(isStreamTTSPlaying || (ttsPlaying && remainingSeconds > 0)) && (
+									<span className="reader-playbar-time num">
+										{(ttsPlaying || isStreamTTSPlaying) && remainingSeconds > 0 && (
+											<span className="reader-time" title="剩余时间">
+												<Icons.clock size={13} />
+												<span>{formatClock(remainingSeconds)}</span>
+											</span>
+										)}
+										{/* 流式/整段朗读为长时间任务，显示已播放时长 */}
+										{isStreamTTSPlaying && (
+											<span className="reader-time" title="已播放时长">
+												<Icons.clock size={13} />
+												<span>{formatClock(streamElapsedSeconds)}</span>
+											</span>
+										)}
+									</span>
 								)}
 							</div>
+							<div className="reader-playbar-controls">
+								<IconButton label="上一条" onClick={handleTTSPrev}>
+									<Icons.skipBack size={16} />
+								</IconButton>
+								<Button
+									variant="primary"
+									size="sm"
+									className="reader-play-toggle"
+									onClick={handleTTSToggle}
+									aria-label={ttsPlaying ? "暂停" : "播放"}
+								>
+									{ttsPlaying ? <Icons.pause size={16} /> : <Icons.play size={16} />}
+								</Button>
+								<IconButton label="下一条" onClick={handleTTSNext}>
+									<Icons.skipForward size={16} />
+								</IconButton>
+								<IconButton label="停止并退出" onClick={handleTTSStop}>
+									<Icons.close size={16} />
+								</IconButton>
+							</div>
 						</div>
 					)}
 
-
-			{/* 阅读模式底部工具栏 */}
-			{readingMode && (
-				<div className="reader-bar">
-					<PeakHourBanner baseURL={aiConfig.baseURL} model={aiConfig.model} />
-					{/* 播放控制条 - 放在 actions 上方 */}
-					{(ttsPlaying || isStreamTTSPlaying || enhancedTTSPreparing || batchTTSPreparing) && (
-						<div className="tts-playback-controls">
-							{currentPlayingCharacter && (
-								<div className="current-speaker">
-									<Icons.user size={14} />
-									<span>{currentPlayingCharacter}</span>
-								</div>
-							)}
-							{(ttsPlaying || isStreamTTSPlaying) && remainingSeconds > 0 && (
-								<div className="tts-remaining-time">
-									<Icons.clock size={14} />
-									<span>{Math.floor(remainingSeconds / 60).toString().padStart(2, '0')}:{(remainingSeconds % 60).toString().padStart(2, '0')}</span>
-								</div>
-							)}
-							{/* 流式/整段朗读为长时间任务，显示已播放时长 */}
-							{isStreamTTSPlaying && (
-								<div className="tts-elapsed-time" title="已播放时长">
-									<Icons.clock size={14} />
-									<span>{Math.floor(streamElapsedSeconds / 60).toString().padStart(2, '0')}:{(streamElapsedSeconds % 60).toString().padStart(2, '0')}</span>
-								</div>
-							)}
-							<button
-								className="tts-playback-btn"
-								onClick={handleTTSPrev}
-								title="上一条"
-							>
-								<Icons.skipBack size={18} />
-							</button>
-							<button
-								className="tts-playback-btn play-pause"
-								onClick={handleTTSToggle}
-								title={ttsPlaying ? "暂停" : "播放"}
-							>
-								{ttsPlaying ? <Icons.pause size={22} /> : <Icons.play size={22} />}
-							</button>
-							<button
-								className="tts-playback-btn"
-								onClick={handleTTSNext}
-								title="下一条"
-							>
-								<Icons.skipForward size={18} />
-							</button>
-							<button
-								className="tts-playback-btn stop"
-								onClick={handleTTSStop}
-								title="停止并退出"
-							>
-								<Icons.x size={18} />
-							</button>
-						</div>
-					)}
-					<div className="reader-bar-actions">
-						<button
-							className={`reader-bar-btn  ${ttsPlaying ? "playing" : ""}`}
+					<div className="reader-dock-actions">
+						<Button
+							variant={ttsPlaying ? "secondary" : "ghost"}
+							size="sm"
+							className={`reader-dock-btn${ttsPlaying ? " is-active" : ""}`}
 							onClick={handleTTSToggle}
 							title="朗读"
 						>
-							<Icons.bookHeadphones size={16} />
-							<span>朗读</span>
-						</button>
-						<button
-							className={`reader-bar-btn  ${enhancedTTSPreparing ? "preparing" : ""} ${isStreamTTSWaitingForStart ? "waiting-selection" : ""}`}
+							<Icons.bookHeadphones size={15} />
+							<span className="reader-btn-label">朗读</span>
+						</Button>
+						<Button
+							variant="ghost"
+							size="sm"
+							className={`reader-dock-btn${enhancedTTSPreparing ? " is-busy" : ""}${isStreamTTSWaitingForStart ? " is-waiting" : ""}`}
 							onClick={handleEnterStreamTTSSelectionMode}
 							disabled={enhancedTTSPreparing}
 							title={isStreamTTSWaitingForStart ? "取消选择段落" : "情感朗读"}
 						>
 							{enhancedTTSPreparing ? (
 								<>
-									<span className="spinner"></span>
-									<span>AI增强中...</span>
+									<Spinner />
+									<span className="reader-btn-label">AI增强中...</span>
 								</>
 							) : isStreamTTSWaitingForStart ? (
 								<>
-									<Icons.close size={16} />
-									<span>取消选择</span>
+									<Icons.close size={15} />
+									<span className="reader-btn-label">取消选择</span>
 								</>
 							) : (
 								<>
-									<Icons.volume size={16} />
-									<span>情感朗读</span>
+									<Icons.volume size={15} />
+									<span className="reader-btn-label">情感朗读</span>
 								</>
 							)}
-						</button>
-						<button
-							className={`reader-bar-btn  ${batchTTSPreparing ? "preparing" : ""} ${isBatchTTSWaitingForStart ? "waiting-selection" : ""}`}
+						</Button>
+						<Button
+							variant="ghost"
+							size="sm"
+							className={`reader-dock-btn${batchTTSPreparing ? " is-busy" : ""}${isBatchTTSWaitingForStart ? " is-waiting" : ""}`}
 							onClick={handleEnterBatchTTSSelectionMode}
 							disabled={batchTTSPreparing}
 							title={isBatchTTSWaitingForStart ? "取消选择段落" : "整段朗读：从所选段落至章节结束，分析角色与情感后逐段朗读"}
 						>
 							{batchTTSPreparing ? (
 								<>
-									<span className="spinner"></span>
-									<span>分析中...</span>
+									<Spinner />
+									<span className="reader-btn-label">分析中...</span>
 								</>
 							) : isBatchTTSWaitingForStart ? (
 								<>
-									<Icons.close size={16} />
-									<span>取消选择</span>
+									<Icons.close size={15} />
+									<span className="reader-btn-label">取消选择</span>
 								</>
 							) : (
 								<>
-									<Icons.sparkles size={16} />
-									<span>整段朗读</span>
+									<Icons.sparkles size={15} />
+									<span className="reader-btn-label">整段朗读</span>
 								</>
 							)}
-						</button>
-						<button
-							className={`reader-bar-btn  ${showTTSPanel ? "active" : ""}`}
-							onClick={() => {
-								if (showTTSPanel) {
-									setShowTTSPanel(false);
-								} else {
-									setShowTTSPanel(true);
-									setShowReadingSettings(false);
-								}
-							}}
-						>
-							<Icons.bookAudio size={16} />
-							<span>语音设置</span>
-						</button>
-						<button
-							className={`reader-bar-btn  ${showReadingSettings ? "active" : ""}`}
-							onClick={() => {
-								if (showReadingSettings) {
-									setShowReadingSettings(false);
-								} else {
-									setShowReadingSettings(true);
-									setShowTTSPanel(false);
-								}
-							}}
-						>
-							<Icons.lineStyle size={16} />
-							<span>阅读设置</span>
-						</button>
-					</div>
-					<div className="reading-progress">
-						<div className="progress-info">
-							<span className="progress-label">阅读进度</span>
-							<span className="progress-value">{readingProgressPercent}%</span>
-						</div>
-						<div className="progress-bar">
-							<div className="progress-fill" style={{ width: `${readingProgressPercent}%` }}></div>
-						</div>
-						<div className="time-info">
-							<span className="time-label">预计剩余</span>
-							<span className="time-value">{estimatedRemainingMinutes > 0 ? `${estimatedRemainingMinutes} 分钟` : '--'}</span>
-						</div>
-					</div>
-				</div>
-			)}
+						</Button>
 
-					{/* 章节列表弹窗 */}
-					{showChapterList && (
-						<div
-							className="chapter-list-overlay"
-							onClick={() => {
-								setShowChapterList(false);
-								setShowReadingSettings(false);
+						{/* 语音设置浮层 */}
+						<Popover
+							open={showTTSPanel}
+							onOpenChange={(open) => {
+								setShowTTSPanel(open);
+								if (open) setShowReadingSettings(false);
 							}}
+							side="top"
+							align="end"
+							className="reader-popover"
+							trigger={
+								<Button
+									variant="ghost"
+									size="sm"
+									className={`reader-dock-btn${showTTSPanel ? " is-active" : ""}`}
+									aria-expanded={showTTSPanel}
+									title="语音设置"
+								>
+									<Icons.bookAudio size={15} />
+									<span className="reader-btn-label">语音设置</span>
+								</Button>
+							}
 						>
-							<div className="chapter-list-modal modal-container" onClick={(e) => e.stopPropagation()}>
-								<div className="config-header">
-									<div className="config-title">
-										<Icons.list size={18} />
-										<span>目录</span>
+							<div className="reader-popover-head">
+								<Icons.volume size={14} />
+								<span>语音朗读</span>
+							</div>
+							<div className="reader-popover-body">
+								<div className="reader-setting">
+									<span className="reader-setting-label">音色</span>
+									<div className="reader-setting-control is-stack">
+										{ttsConfig.provider === "local" ? (
+											<span className="reader-setting-hint">
+												{ttsConfig.localEngine === "qwen3-voicedesign"
+													? "音色由「设置 → TTS → 音色描述」决定"
+													: "音色由「设置 → TTS → 参考音频」决定"}
+											</span>
+										) : ttsConfig.provider === "external" ? (
+											<span className="reader-setting-hint">音色由外部 TTS 服务配置决定</span>
+										) : (
+											<Select
+												value={ttsConfig.voice}
+												onChange={(value) => updateTTSConfig({ voice: value })}
+												options={MIMO_VOICE_OPTIONS}
+											/>
+										)}
 									</div>
-									<button
-										className="close-btn"
-										onClick={() => setShowChapterList(false)}
-									>
-										<svg
-											width="16"
-											height="16"
-											viewBox="0 0 16 16"
-											fill="none"
-											stroke="currentColor"
-											strokeWidth="2"
+								</div>
+
+								<div className="reader-setting">
+									<span className="reader-setting-label">
+										语速
+										<span className="reader-setting-hint">
+											{ttsConfig.provider === "local" ? "（5=原速，本地以播放倍率实现）" : "（5=日常对话，3=舒缓，7=激动）"}
+										</span>
+									</span>
+									<div className="reader-setting-control">
+										<Slider
+											min={1}
+											max={10}
+											step={1}
+											value={[ttsConfig.speed]}
+											onValueChange={(value) => updateTTSConfig({ speed: value[0] })}
+											aria-label="语速"
+										/>
+										<span className="reader-setting-value num">{ttsConfig.speed}</span>
+									</div>
+								</div>
+
+								<div className="reader-setting">
+									<span className="reader-setting-label">音量</span>
+									<div className="reader-setting-control">
+										<Slider
+											min={1}
+											max={10}
+											step={1}
+											value={[ttsConfig.volume]}
+											onValueChange={(value) => updateTTSConfig({ volume: value[0] })}
+											aria-label="音量"
+										/>
+										<span className="reader-setting-value num">{ttsConfig.volume}</span>
+									</div>
+								</div>
+
+								<div className="reader-setting">
+									<span className="reader-setting-label">情感分析</span>
+									<div className="reader-setting-control is-between">
+										<span className="reader-setting-hint">
+											{ttsConfig.localEmotionEnabled ? "本地离线模型（无需 API Key）" : "AI 大模型"}
+										</span>
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={() => {
+												setShowTTSPanel(false);
+												onOpenEmotionSettings?.();
+											}}
 										>
-											<path d="M3 3L13 13M13 3L3 13" />
-										</svg>
-									</button>
+											配置
+										</Button>
+									</div>
 								</div>
-								<div className="chapter-list-content" ref={chapterListContentRef}>
-									{chapters.map((ch, index) => {
-										const isActive = index === currentChapterIndex;
-										const hasNoTitle = isDefaultChapterTitle(ch.title);
-										const isSuggestingLocal = suggestingId === ch.id;
-										const showSuggestionsLocal = suggestingId === ch.id && (chapterTitleSuggestions[ch.id]?.length ?? 0) > 0;
 
-										return (
-											<>
-												<div key={ch.id}>
-													<div
-														ref={isActive ? activeChapterItemRef : null}
-														className={`chapter-list-item${isActive ? " active" : ""}`}
-														onClick={() => {
-															setCurrentChapterIndex(index);
-															setShowChapterList(false);
-														}}
-													>
-														<span className="chapter-index">{index + 1}</span>
-														<span className="chapter-name">
-															{ch.title || `第 ${index + 1} 章`}
-														</span>
-														{hasNoTitle && (
-															<button
-																className="suggest-title-btn"
-																onClick={(e) => {
-																	e.stopPropagation();
-																	handleSuggestChapterTitle(ch.id, index);
-																}}
-																disabled={isSuggestingLocal}
-															>
-																<Icons.sparkle size={14} />
-															</button>
-														)}
-													</div>
-													{showSuggestionsLocal && (
-														<div className="chapter-title-suggestions">
-															<div className="suggestions-header">
-																<span>AI推荐章节名</span>
-																<button
-																	className="close-suggestions"
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		chapterTitleSuggestion.handleCloseSuggestions(ch.id);
-																	}}
-																>
-																	<Icons.x size={14} />
-																</button>
-															</div>
-															{(chapterTitleSuggestions[ch.id] || []).map((title, idx) => (
-																<button
-																	key={idx}
-																	className="suggestion-item"
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		handleApplyChapterTitle(ch.id, title);
-																	}}
-																>
-																	{title}
-																</button>
-															))}
-														</div>
-													)}
-												</div>
-												{/* 章节之间的桥接按钮 */}
-												{index < chapters.length - 1 && (
-													<div className="chapter-bridge-row">
-														<button
-															className="chapter-bridge-btn"
-															onClick={(e) => {
-																e.stopPropagation();
-																handleGenerateBridge(index);
-															}}
-															disabled={isGeneratingBridge && bridgingIndex === index}
-															title={ch.title ? `生成"${ch.title}"到"${chapters[index + 1]?.title || "第" + (index + 2) + "章"}"之间的衔接段落` : "生成章节衔接段落"}
-														>
-															{isGeneratingBridge && bridgingIndex === index ? (
-																<><span className="spinner"></span><span>生成中</span></>
-															) : (
-																<><Icons.combine size={12} /><span>衔接</span></>
-															)}
-														</button>
-													</div>
-												)}
-											</>
-										);
-									})}
-									<AIContinuation />
-								</div>
-							</div>
-						</div>
-					)}
-				</>
-			)}
-
-			{/* 搜索弹窗 */}
-			{showSearch && (
-				<div className="chapter-list-overlay" onClick={closeSearch}>
-					<div className="config-modal" onClick={(e) => e.stopPropagation()}>
-						<div className="config-header">
-							<div className="config-title">
-								<Icons.search size={18} />
-								<span>搜索</span>
-							</div>
-							<CloseButton onClick={closeSearch} />
-						</div>
-						<div className="search-input-row">
-							<div className="search-input-wrapper">
-								<Icons.search size={16} className="search-input-icon" />
-								<input
-									type="text"
-									className="search-input"
-									placeholder="输入搜索内容..."
-									value={searchQuery}
-									onChange={(e) => {
-										setSearchQuery(e.target.value);
-										performSearch(e.target.value);
-									}}
-									onKeyDown={(e) => {
-										if (e.key === "Enter") {
-											const idx = nextMatch();
-											if (idx !== null) setHighlightedParagraph(idx);
-										} else if (e.key === "Escape") {
-											closeSearch();
-										}
-									}}
-									autoFocus
-								/>
-								{searchQuery && (
-									<button
-										className="search-clear-btn"
-										onClick={() => {
-											setSearchQuery("");
-											performSearch("");
-										}}
-									>
-										<Icons.close size={14} />
-									</button>
+								{ttsConfig.localEmotionEnabled && (
+									<>
+										<Field
+											inline
+											label="角色追踪"
+											hint="跨段延续对话角色，减少无标记对白误判为旁白"
+										>
+											<Switch
+												aria-label="角色追踪"
+												checked={ttsConfig.localSpeakerTrackingEnabled !== false}
+												onCheckedChange={(checked) => updateTTSConfig({ localSpeakerTrackingEnabled: checked })}
+											/>
+										</Field>
+										<Field
+											inline
+											label="滚动预分析"
+											hint="首批段落就绪即播放，后续分析随朗读滚动补充"
+										>
+											<Switch
+												aria-label="滚动预分析"
+												checked={ttsConfig.localRollingAnalysisEnabled !== false}
+												onCheckedChange={(checked) => updateTTSConfig({ localRollingAnalysisEnabled: checked })}
+											/>
+										</Field>
+									</>
 								)}
 							</div>
-							<span className="search-count">
-								{searchResults.length > 0 ? `${currentMatchIndex + 1}/${searchResults.length}` : searchQuery ? "无匹配" : ""}
+						</Popover>
+
+						{/* 阅读设置浮层 */}
+						<Popover
+							open={showReadingSettings}
+							onOpenChange={(open) => {
+								setShowReadingSettings(open);
+								if (open) setShowTTSPanel(false);
+							}}
+							side="top"
+							align="end"
+							className="reader-popover"
+							trigger={
+								<Button
+									variant="ghost"
+									size="sm"
+									className={`reader-dock-btn${showReadingSettings ? " is-active" : ""}`}
+									aria-expanded={showReadingSettings}
+									title="阅读设置"
+								>
+									<Icons.lineStyle size={15} />
+									<span className="reader-btn-label">阅读设置</span>
+								</Button>
+							}
+						>
+							<div className="reader-popover-head">
+								<Icons.book size={14} />
+								<span>阅读设置</span>
+							</div>
+							<div className="reader-popover-body">
+								{/* 行间距 */}
+								<div className="reader-setting">
+									<span className="reader-setting-label">行间距</span>
+									<div className="reader-setting-control">
+										<Slider
+											min={12}
+											max={40}
+											step={1}
+											value={[lineSpacing]}
+											onValueChange={(value) => setLineSpacing(value[0])}
+											aria-label="行间距"
+										/>
+										<span className="reader-setting-value num">{lineSpacing}px</span>
+									</div>
+								</div>
+
+								{/* 字体大小 */}
+								<div className="reader-setting">
+									<span className="reader-setting-label">字体大小</span>
+									<div className="reader-setting-control">
+										<Slider
+											min={12}
+											max={28}
+											step={1}
+											value={[fontSize]}
+											onValueChange={(value) => setFontSize(value[0])}
+											aria-label="字体大小"
+										/>
+										<span className="reader-setting-value num">{fontSize}px</span>
+									</div>
+								</div>
+
+								{/* 首行缩进 */}
+								<div className="reader-setting">
+									<span className="reader-setting-label">首行缩进</span>
+									<div className="reader-setting-control">
+										<Slider
+											min={0}
+											max={4}
+											step={1}
+											value={[paragraphIndent]}
+											onValueChange={(value) => setParagraphIndent(value[0])}
+											aria-label="首行缩进"
+										/>
+										<span className="reader-setting-value num">{paragraphIndent}字符</span>
+									</div>
+								</div>
+
+								{/* 阅读背景主题 */}
+								<div className="reader-setting">
+									<span className="reader-setting-label">阅读背景</span>
+									<div className="reader-theme-grid">
+										{READING_THEME_PRESETS.map((bg) => (
+											<button
+												key={bg.value}
+												type="button"
+												className={`reader-theme-swatch${readingBackground === bg.value ? " is-active" : ""}`}
+												style={{ backgroundColor: bg.color, color: bg.textColor }}
+												onClick={() => setReadingBackground(bg.value)}
+												title={bg.label}
+												aria-label={bg.label}
+												aria-pressed={readingBackground === bg.value}
+											>
+												{readingBackground === bg.value && <Icons.check size={11} />}
+											</button>
+										))}
+									</div>
+								</div>
+
+								{/* 自定义颜色 */}
+								<div className="reader-setting">
+									<span className="reader-setting-label">自定义颜色</span>
+									<div className="reader-color-row">
+										<label className="reader-color-field">
+											<span>文字</span>
+											<Input
+												type="color"
+												className="reader-color-input"
+												value={customTextColor}
+												onChange={(e) => setCustomColors(e.target.value, customBgColor)}
+												aria-label="自定义文字颜色"
+											/>
+										</label>
+										<label className="reader-color-field">
+											<span>背景</span>
+											<Input
+												type="color"
+												className="reader-color-input"
+												value={customBgColor}
+												onChange={(e) => setCustomColors(customTextColor, e.target.value)}
+												aria-label="自定义背景颜色"
+											/>
+										</label>
+										<button
+											type="button"
+											className={`reader-theme-swatch reader-theme-swatch--custom${readingBackground === "custom" ? " is-active" : ""}`}
+											style={{ backgroundColor: customBgColor, color: customTextColor }}
+											onClick={() => setReadingBackground("custom")}
+											title="应用自定义颜色"
+											aria-label="应用自定义颜色"
+											aria-pressed={readingBackground === "custom"}
+										>
+											Aa
+										</button>
+									</div>
+								</div>
+
+								{/* 图片背景 */}
+								<div className="reader-setting">
+									<span className="reader-setting-label">图片背景</span>
+									<div className="reader-setting-control is-between">
+										<input
+											ref={bgImageInputRef}
+											type="file"
+											accept="image/*"
+											className="sr-only"
+											onChange={handleBgImageChange}
+											aria-label="选择背景图片"
+										/>
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={() => bgImageInputRef.current?.click()}
+										>
+											<Icons.upload size={14} />
+											<span>选择图片</span>
+										</Button>
+										{readingBackground === "image" && bgImageUrl && (
+											<IconButton
+												size="sm"
+												label="移除背景图片"
+												onClick={() => {
+													setBgImageUrl("");
+													setReadingBackground("cream");
+												}}
+											>
+												<Icons.x size={14} />
+											</IconButton>
+										)}
+									</div>
+								</div>
+
+								{/* 阅读时长提醒 */}
+								<div className="reader-setting">
+									<Field
+										inline
+										label="阅读提醒"
+										hint={readingReminderEnabled ? undefined : "按阅读时长定时提示休息"}
+									>
+										<Switch
+											aria-label="启用阅读提醒"
+											checked={readingReminderEnabled}
+											onCheckedChange={setReadingReminderEnabled}
+										/>
+									</Field>
+									{readingReminderEnabled && (
+										<div className="reader-setting-control is-between">
+											<span className="reader-setting-hint">提醒间隔</span>
+											<div className="reader-number-field">
+												<Input
+													inputSize="sm"
+													type="number"
+													min={5}
+													max={120}
+													step={5}
+													value={readingReminderMinutes}
+													onChange={(e) => setReadingReminderMinutes(parseInt(e.target.value) || 30)}
+													className="reader-number-input"
+													aria-label="提醒间隔（分钟）"
+												/>
+												<span className="reader-setting-hint">分钟</span>
+											</div>
+										</div>
+									)}
+								</div>
+							</div>
+						</Popover>
+					</div>
+
+					{/* 阅读进度 */}
+					<div className="reader-dock-progress">
+						<div className="reader-dock-progress-info">
+							<span>阅读进度</span>
+							<span className="num">{readingProgressPercent}%</span>
+							<span className="reader-dock-progress-time">
+								预计剩余 {estimatedRemainingMinutes > 0 ? `${estimatedRemainingMinutes} 分钟` : "--"}
 							</span>
 						</div>
-								<div className="search-nav">
-							<button className="search-nav-btn" onClick={() => {
-								const idx = prevMatch();
-								if (idx !== null) setHighlightedParagraph(idx);
-							}} disabled={searchResults.length === 0} title="上一个">
-								<Icons.chevronUp size={16} />
-							</button>
-							<button className="search-nav-btn" onClick={() => {
-								const idx = nextMatch();
-								if (idx !== null) setHighlightedParagraph(idx);
-							}} disabled={searchResults.length === 0} title="下一个">
-								<Icons.chevronDown size={16} />
-							</button>
-						</div>
-						<div className="search-results-list">
-							{searchResults.map((result, index) => (
-								<div
-									key={index}
-									className={`search-result-item${index === currentMatchIndex ? " current" : ""}`}
-									onClick={() => {
-										const idx = handleSearchResultClick(index);
-										if (idx !== null) setHighlightedParagraph(idx);
-									}}
-								>
-									{result.text}
-								</div>
-							))}
-						</div>
+						<Progress value={readingProgressPercent} className="reader-dock-progress-bar" />
 					</div>
 				</div>
 			)}
 
-			{/* 阅读时长提醒弹窗 */}
-			<Modal open={showReadingReminder} onClose={() => setShowReadingReminder(false)} title="温馨提醒" icon={<Icons.eye size={16} />}>
-				<div className="config-section">
-					<p className="modal-description modal-description--center">
-						您已阅读 {Math.floor(readingTimeElapsed / 60000)} 分钟，请注意休息，保护眼睛！
-					</p>
-				</div>
-				<div className="character-actions-fab-wrapper">
-					<button className="btn" onClick={() => {
-						setShowReadingReminder(false);
-						setReadingMode(false);
-					}}>
-						<Icons.x size={18} />
-						<span>退出阅读模式</span>
-					</button>
-					<button className="btn" onClick={() => setShowReadingReminder(false)}>
-						<Icons.eye size={18} />
-						<span>继续阅读</span>
-					</button>
-				</div>
-			</Modal>
+			{/* ── 目录弹窗 ──────────────────────────────────────── */}
+			<Dialog
+				open={showChapterList}
+				onClose={() => setShowChapterList(false)}
+				title="目录"
+				icon={<Icons.list size={16} />}
+				size="md"
+				bodyClassName="reader-chapter-dialog-body"
+			>
+				<div className="reader-chapter-list" ref={chapterListContentRef}>
+					{chapters.map((ch, index) => {
+						const isActive = index === currentChapterIndex;
+						const hasNoTitle = isDefaultChapterTitle(ch.title);
+						const isSuggestingLocal = suggestingId === ch.id;
+						const showSuggestionsLocal = suggestingId === ch.id && (chapterTitleSuggestions[ch.id]?.length ?? 0) > 0;
+						const isBridging = isGeneratingBridge && bridgingIndex === index;
 
-			{/* AI章节衔接预览弹窗 */}
-			<Modal open={!!(showBridgePreview && bridgeContent)} onClose={handleCancelBridge} title="章节衔接预览" icon={<Icons.combine size={18} />} className="config-modal bridge-preview-modal" portal overlayClassName="chapter-list-overlay">
-				<div className="bridge-preview-content">
-					<p className="bridge-preview-hint">
-						将衔接段落追加到第 {(bridgingIndex ?? 0) + 1} 章末尾
-					</p>
-					<div className="bridge-preview-text">{bridgeContent}</div>
+						return (
+							<Fragment key={ch.id}>
+								<div
+									ref={isActive ? activeChapterItemRef : null}
+									className={`reader-chapter-item${isActive ? " is-active" : ""}`}
+								>
+									<button
+										type="button"
+										className="reader-chapter-pick"
+										onClick={() => {
+											setCurrentChapterIndex(index);
+											setShowChapterList(false);
+										}}
+										aria-current={isActive || undefined}
+									>
+										<span className="reader-chapter-index num">{index + 1}</span>
+										<span className="reader-chapter-name truncate">
+											{ch.title || `第 ${index + 1} 章`}
+										</span>
+									</button>
+									{hasNoTitle && (
+										<IconButton
+											size="sm"
+											label="AI 推荐章节名"
+											className="reader-chapter-ai"
+											onClick={() => handleSuggestChapterTitle(ch.id, index)}
+											disabled={isSuggestingLocal}
+										>
+											<Icons.sparkle size={13} />
+										</IconButton>
+									)}
+									{/* 章节衔接按钮：跟在章节标题后，靠右显示 */}
+									{index < chapters.length - 1 && (
+										<Button
+											variant="ghost"
+											size="sm"
+											className="reader-bridge-btn"
+											onClick={() => handleGenerateBridge(index)}
+											disabled={isBridging}
+											title={ch.title ? `生成"${ch.title}"到"${chapters[index + 1]?.title || "第" + (index + 2) + "章"}"之间的衔接段落` : "生成章节衔接段落"}
+										>
+											{isBridging ? (
+												<>
+													<Spinner />
+													<span>生成中</span>
+												</>
+											) : (
+												<>
+													<Icons.combine size={13} />
+													<span>衔接</span>
+												</>
+											)}
+										</Button>
+									)}
+									{/* 最后一章：续写按钮与「衔接」同位置 */}
+									{index === chapters.length - 1 && <AIContinuation />}
+								</div>
+								{showSuggestionsLocal && (
+									<div className="reader-suggest">
+										<div className="reader-suggest-head">
+											<span>AI 推荐章节名</span>
+											<IconButton
+												size="sm"
+												label="关闭推荐"
+												onClick={() => chapterTitleSuggestion.handleCloseSuggestions(ch.id)}
+											>
+												<Icons.close size={12} />
+											</IconButton>
+										</div>
+										{(chapterTitleSuggestions[ch.id] || []).map((title, idx) => (
+											<button
+												key={idx}
+												type="button"
+												className="reader-suggest-item"
+												onClick={() => handleApplyChapterTitle(ch.id, title)}
+											>
+												{title}
+											</button>
+										))}
+									</div>
+								)}
+							</Fragment>
+						);
+					})}
 				</div>
-				<div className="config-actions">
-					<button className="btn btn-cancel" onClick={handleCancelBridge}>
-						取消
-					</button>
-					<button className="btn" onClick={handleApplyBridge}>
-						<Icons.combine size={16} />
-						<span>追加到本章</span>
-					</button>
-				</div>
-			</Modal>
+			</Dialog>
 
+			{/* ── 搜索弹窗 ──────────────────────────────────────── */}
+			<Dialog
+				open={showSearch}
+				onClose={closeSearch}
+				title="搜索"
+				icon={<Icons.search size={16} />}
+				size="md"
+			>
+				<div className="reader-search-bar">
+					<Input
+						type="text"
+						placeholder="输入搜索内容..."
+						value={searchQuery}
+						onChange={(e) => {
+							setSearchQuery(e.target.value);
+							performSearch(e.target.value);
+						}}
+						onKeyDown={(e) => {
+							if (e.key === "Enter") {
+								const idx = nextMatch();
+								if (idx !== null) setHighlightedParagraph(idx);
+							} else if (e.key === "Escape") {
+								closeSearch();
+							}
+						}}
+						autoFocus
+						aria-label="搜索内容"
+					/>
+					{searchQuery && (
+						<IconButton
+							size="sm"
+							label="清空搜索"
+							onClick={() => {
+								setSearchQuery("");
+								performSearch("");
+							}}
+						>
+							<Icons.close size={14} />
+						</IconButton>
+					)}
+					<span className="reader-search-count num">
+						{searchResults.length > 0 ? `${currentMatchIndex + 1}/${searchResults.length}` : searchQuery ? "无匹配" : ""}
+					</span>
+					<IconButton
+						size="sm"
+						label="上一个"
+						disabled={searchResults.length === 0}
+						onClick={() => {
+							const idx = prevMatch();
+							if (idx !== null) setHighlightedParagraph(idx);
+						}}
+					>
+						<Icons.chevronUp size={15} />
+					</IconButton>
+					<IconButton
+						size="sm"
+						label="下一个"
+						disabled={searchResults.length === 0}
+						onClick={() => {
+							const idx = nextMatch();
+							if (idx !== null) setHighlightedParagraph(idx);
+						}}
+					>
+						<Icons.chevronDown size={15} />
+					</IconButton>
+				</div>
+				<div className="reader-search-results">
+					{searchResults.map((result, index) => (
+						<button
+							key={index}
+							type="button"
+							className={`reader-search-result${index === currentMatchIndex ? " is-current" : ""}`}
+							onClick={() => {
+								const idx = handleSearchResultClick(index);
+								if (idx !== null) setHighlightedParagraph(idx);
+							}}
+						>
+							{result.text}
+						</button>
+					))}
+				</div>
+			</Dialog>
+
+			{/* ── 阅读时长提醒 ──────────────────────────────────── */}
+			<Dialog
+				open={showReadingReminder}
+				onClose={() => setShowReadingReminder(false)}
+				title="温馨提醒"
+				icon={<Icons.eye size={16} />}
+				size="sm"
+				footer={
+					<>
+						<Button
+							variant="secondary"
+							onClick={() => {
+								setShowReadingReminder(false);
+								setReadingMode(false);
+							}}
+						>
+							<Icons.close size={15} />
+							<span>退出阅读模式</span>
+						</Button>
+						<Button variant="primary" onClick={() => setShowReadingReminder(false)}>
+							<Icons.eye size={15} />
+							<span>继续阅读</span>
+						</Button>
+					</>
+				}
+			>
+				<p className="reader-dialog-text">
+					您已阅读 {Math.floor(readingTimeElapsed / 60000)} 分钟，请注意休息，保护眼睛！
+				</p>
+			</Dialog>
+
+			{/* ── AI 章节衔接预览 ───────────────────────────────── */}
+			<Dialog
+				open={!!(showBridgePreview && bridgeContent)}
+				onClose={handleCancelBridge}
+				title="章节衔接预览"
+				icon={<Icons.combine size={16} />}
+				size="md"
+				footer={
+					<>
+						<Button variant="secondary" onClick={handleCancelBridge}>
+							取消
+						</Button>
+						<Button variant="primary" onClick={handleApplyBridge}>
+							<Icons.combine size={15} />
+							<span>追加到本章</span>
+						</Button>
+					</>
+				}
+			>
+				<p className="reader-dialog-text">
+					将衔接段落追加到第 {(bridgingIndex ?? 0) + 1} 章末尾
+				</p>
+				<div className="reader-bridge-text">{bridgeContent}</div>
+			</Dialog>
 		</div>
 	);
 }

@@ -58,6 +58,26 @@ pub fn macos_open_full_disk_access_settings() -> Result<(), String> {
     }
 }
 
+/// 检测是否已获得「完全磁盘访问权限」
+/// 依据：能打开用户 TCC 数据库即代表已授权，反之会被系统拒绝（EPERM）
+#[command]
+pub fn macos_check_full_disk_access() -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "无法获取用户主目录".to_string())?;
+        let tcc = std::path::Path::new(&home)
+            .join("Library")
+            .join("Application Support")
+            .join("com.apple.TCC")
+            .join("TCC.db");
+        Ok(std::fs::File::open(tcc).is_ok())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(false)
+    }
+}
+
 #[command]
 pub async fn start_proofread_service(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "android")]

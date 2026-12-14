@@ -4,6 +4,7 @@
 // ============================================================
 import { useCallback, useEffect, useState } from "react";
 import { fetchAccountBalance, detectProvider, type AccountBalance } from "../../utils/aiClient";
+import { Button } from "../ui";
 import { Icons } from "../Icons";
 
 interface BalanceSectionProps {
@@ -57,68 +58,68 @@ export function BalanceSection({ baseUrl, apiKey }: BalanceSectionProps) {
 	if (!isDeepSeekOfficial(baseUrl) || !apiKey) return null;
 
 	return (
-		<div className="config-section">
-			<div className="section-label">
-				<Icons.wallet size={14} />
-				账户余额
-				<span className="balance-actions">
-					<button
-						className="btn btn-sm"
+		<div className="cfg-group">
+			<div className="cfg-group-head">
+				<div className="cfg-group-heading">
+					<div className="cfg-group-title"><Icons.wallet size={14} />账户余额</div>
+					<p className="cfg-group-desc">余额数据由服务商接口实时返回，仅 DeepSeek 官方接口提供。</p>
+				</div>
+				<div className="cfg-group-actions">
+					<Button
+						size="sm"
+						variant="secondary"
 						onClick={loadBalance}
 						disabled={state.status === "loading"}
-						title="刷新余额"
 					>
-						<Icons.refreshCw size={12} className={state.status === "loading" ? "spinning" : ""} />
-					</button>
-				</span>
+						<Icons.refreshCw size={12} className={state.status === "loading" ? "spin" : undefined} />
+						刷新
+					</Button>
+				</div>
 			</div>
+			<div className="cfg-group-body">
+				{state.status === "loading" && (
+					<span className="cfg-hint">正在查询余额…</span>
+				)}
 
-			{state.status === "loading" && (
-				<div className="test-row">
-					<span className="balance-loading"><Icons.loader2 size={14} className="spinning" />查询中...</span>
-				</div>
-			)}
-
-			{state.status === "error" && (
-				<div className="test-row">
-					<div className="test-result error">
-						<div className="result-header">
+				{state.status === "error" && (
+					<div className="cfg-result cfg-result--danger">
+						<div className="cfg-result-head">
 							<Icons.xCircle size={16} />
-							<span className="result-status">余额查询失败</span>
+							<span className="cfg-result-status">余额查询失败</span>
 						</div>
-						<div className="result-message"><p>{state.message}</p></div>
+						<div className="cfg-result-body"><p>{state.message}</p></div>
 					</div>
-				</div>
-			)}
+				)}
 
-			{state.status === "success" && state.data.balance_infos.length > 0 && (
-				<div className="balance-list">
-					{!state.data.is_available && (
-						<div className="balance-unavailable">
-							<Icons.alertTriangle size={14} />
-							账户当前不可用，请检查账户状态
+				{state.status === "success" && state.data.balance_infos.length > 0 && (
+					<>
+						{!state.data.is_available && (
+							<div className="cfg-note cfg-note--warn">
+								<Icons.alertTriangle size={14} />
+								<span>账户当前不可用，请检查账户状态。</span>
+							</div>
+						)}
+						<div className="cfg-stat-grid">
+							{state.data.balance_infos.map((info) => (
+								<div key={info.currency} className="cfg-stat">
+									<span className="cfg-stat-label">{info.currency} 余额</span>
+									<span className="cfg-stat-value">
+										{Number(info.total_balance).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}
+									</span>
+									<span className="cfg-stat-note">
+										赠送 {Number(info.granted_balance).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}
+										· 充值 {Number(info.topped_up_balance).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}
+									</span>
+								</div>
+							))}
 						</div>
-					)}
-					{state.data.balance_infos.map((info) => (
-						<div key={info.currency} className="balance-item">
-							<span className="balance-currency">{info.currency}</span>
-							<span className="balance-total">
-								<strong>{Number(info.total_balance).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}</strong>
-							</span>
-							<span className="balance-detail">
-								赠送 {Number(info.granted_balance).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}
-								· 充值 {Number(info.topped_up_balance).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}
-							</span>
-						</div>
-					))}
-				</div>
-			)}
+					</>
+				)}
 
-			{state.status === "success" && state.data.balance_infos.length === 0 && (
-				<div className="test-row">
-					<span className="balance-empty">账户暂无余额信息</span>
-				</div>
-			)}
+				{state.status === "success" && state.data.balance_infos.length === 0 && (
+					<span className="cfg-hint">账户暂无余额信息</span>
+				)}
+			</div>
 		</div>
 	);
 }

@@ -1,0 +1,353 @@
+/* ============================================================
+   设计令牌 — 极简中性体系（唯一来源）
+   中性灰阶 + 单一强调色 + 细边框 + 小圆角，不使用渐变/发光/玻璃模糊。
+   组件样式一律引用这里的变量，禁止裸十六进制色值与裸圆角。
+   ============================================================ */
+
+:root {
+	/* ── 中性面层（深色为默认主题）────────────────────────── */
+	--bg: #0a0b0d;
+	--surface: #101114;
+	--surface-2: #16171b;
+	--surface-3: #1c1d22;
+	--surface-hover: #202127;
+	--surface-active: #26272e;
+	--fg: #ececef;
+	--fg-2: #a1a2a9;
+	--fg-3: #6c6d74;
+	--line: #232429;
+	--line-strong: #33343b;
+
+	/* ── 强调与语义色（每类只有一个主色）───────────────────── */
+	--accent: #5b8cff;
+	--accent-hover: #7aa2ff;
+	--accent-soft: rgba(91, 140, 255, 0.14);
+	--accent-line: rgba(91, 140, 255, 0.4);
+	--accent-rgb: 91, 140, 255;
+
+	--red: #f2555a;
+	--red-soft: rgba(242, 85, 90, 0.14);
+	--red-rgb: 242, 85, 90;
+	--green: #3ecf8e;
+	--green-soft: rgba(62, 207, 142, 0.14);
+	--green-rgb: 62, 207, 142;
+	--yellow: #e8b339;
+	--yellow-soft: rgba(232, 179, 57, 0.14);
+	--yellow-rgb: 232, 179, 57;
+
+	/* ── 中文排版字体 ─────────────────────────────────────── */
+	--font-ui:
+		-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+		"Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+	--font-reading:
+		"Songti SC", "Source Han Serif SC", "Noto Serif SC", "STSong", Georgia,
+		serif;
+	--font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+	/* ── 字号阶梯 ─────────────────────────────────────────── */
+	--fs-2xs: 10px;
+	--fs-xs: 11px;
+	--fs-sm: 12px;
+	--fs-base: 13px;
+	--fs-md: 14px;
+	--fs-lg: 16px;
+	--fs-xl: 18px;
+	--fs-2xl: 20px;
+	--fs-3xl: 24px;
+	--fs-4xl: 28px;
+	--fs-5xl: 36px;
+	--fs-6xl: 42px;
+	--fs-7xl: 48px;
+
+	/* ── 间距阶梯（4 的倍数为主）───────────────────────────── */
+	--sp-1: 2px;
+	--sp-2: 4px;
+	--sp-3: 6px;
+	--sp-4: 8px;
+	--sp-5: 10px;
+	--sp-6: 12px;
+	--sp-8: 16px;
+	--sp-10: 20px;
+	--sp-12: 24px;
+	--sp-16: 32px;
+	--sp-20: 40px;
+	--sp-24: 48px;
+
+	/* ── 圆角（克制的小圆角）──────────────────────────────── */
+	--r-xs: 4px;
+	--r-sm: 6px;
+	--r-md: 8px;
+	--r-lg: 12px;
+	--r-xl: 16px;
+	--r-xxl: 20px;
+	--r-full: 9999px;
+	--r-badge: var(--r-sm);
+
+	/* ── 阴影（仅用于浮层，层级靠边框而非投影）─────────────── */
+	--shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+	--shadow-md: 0 6px 16px rgba(0, 0, 0, 0.36);
+	--shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.48);
+	--shadow-glow: 0 0 0 3px var(--accent-soft);
+	--shadow-inner: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+
+	/* ── 控件与容器尺寸 ───────────────────────────────────── */
+	--control-h-sm: 28px;
+	--control-h-md: 34px;
+	--control-h-lg: 40px;
+	--header-h: 52px;
+	--mobile-nav-h: 56px;
+	/* ── 安全区（安卓状态栏 / 刘海 / 手势条）──────────────── */
+	--safe-top: env(safe-area-inset-top, 0px);
+	--safe-bottom: env(safe-area-inset-bottom, 0px);
+	--sidebar-novel-w: 244px;
+	--sidebar-chapter-w: 232px;
+	--aside-w: 380px;
+	--modal-w-sm: 400px;
+	--modal-w-md: 520px;
+	--modal-w-lg: 720px;
+	--modal-pad-x: 20px;
+	--modal-footer-pad: var(--sp-6) var(--modal-pad-x);
+
+	/* ── 动效 ─────────────────────────────────────────────── */
+	--ease: cubic-bezier(0.2, 0, 0, 1);
+	--ease-bounce: cubic-bezier(0.34, 1.4, 0.64, 1);
+	--duration: 140ms;
+	--duration-slow: 220ms;
+
+	/* ── 层级表 ───────────────────────────────────────────── */
+	--z-ground: 0;
+	--z-base: 1;
+	--z-raised: 2;
+	--z-elevated: 5;
+	--z-sticky: 10;
+	--z-hint: 50;
+	--z-header: 100;
+	--z-panel: 101;
+	--z-mobile-nav: 102;
+	--z-overlay-dim: 990;
+	--z-overlay: 999;
+	--z-modal: 1000;
+	--z-toast: 1200;
+	--z-toast-float: 2000;
+	--z-max: 9999;
+
+	/* ── 遮罩层 ───────────────────────────────────────────── */
+	--scrim-strong: rgba(0, 0, 0, 0.6);
+	--scrim-medium: rgba(0, 0, 0, 0.45);
+	--scrim-dark: rgba(0, 0, 0, 0.3);
+	--scrim-soft: rgba(0, 0, 0, 0.24);
+	--scrim-base: rgba(0, 0, 0, 0.18);
+	--scrim-line: rgba(0, 0, 0, 0.12);
+	--scrim-dim: rgba(0, 0, 0, 0.1);
+	--scrim-faint: rgba(0, 0, 0, 0.08);
+	--scrim-whisper: rgba(0, 0, 0, 0.05);
+	--scrim-veil: rgba(0, 0, 0, 0.03);
+	--scrim-hairline: rgba(0, 0, 0, 0.06);
+	--scrim-soft-strong: rgba(0, 0, 0, 0.15);
+
+	/* ── 反白叠加 ─────────────────────────────────────────── */
+	--sheen-strong: rgba(255, 255, 255, 0.24);
+	--sheen-soft: rgba(255, 255, 255, 0.16);
+	--sheen-hover: rgba(255, 255, 255, 0.28);
+	--sheen-veil: rgba(255, 255, 255, 0.95);
+	--sheen-strong-soft: rgba(255, 255, 255, 0.92);
+	--sheen-quiet: rgba(255, 255, 255, 0.75);
+	--sheen-faint: rgba(255, 255, 255, 0.04);
+
+	/* ── 角色语义色 ───────────────────────────────────────── */
+	--role-male: #5b8cff;
+	--role-female: #e8709c;
+	--role-other: #9b7bf0;
+	--role-male-rgb: 91, 140, 255;
+	--role-female-rgb: 232, 112, 156;
+	--role-other-rgb: 155, 123, 240;
+
+	/* ── 差异高亮（固定色，深浅主题一致）──────────────────── */
+	--diff-remove-rgb: 242, 85, 90;
+	--diff-add-rgb: 62, 207, 142;
+	--diff-blue-rgb: 91, 140, 255;
+
+	/* ── 校对错误类型语义色 ───────────────────────────────── */
+	--error-typo: #f2555a;
+	--error-format: #e8b339;
+	--error-grammar: #5b8cff;
+	--error-punctuation: #3ecf8e;
+	--error-variant: #9b7bf0;
+	--error-network: #7c6cf0;
+
+	/* ── 阅读背景预设（纸张色，不随主题切换）───────────────── */
+	--reading-white-bg: #ffffff;
+	--reading-white-text: #2b2b2b;
+	--reading-cream-bg: #faf6ec;
+	--reading-cream-text: #4a3f30;
+	--reading-sepia-bg: #f2e6cf;
+	--reading-sepia-text: #4f3b2b;
+	--reading-mint-bg: #eaf4ec;
+	--reading-mint-text: #2c4536;
+	--reading-sky-bg: #e9f1f8;
+	--reading-sky-text: #1d4666;
+	--reading-lavender-bg: #f1ecf7;
+	--reading-lavender-text: #4a3168;
+	--reading-peach-bg: #fbeeea;
+	--reading-peach-text: #7a2f22;
+	--reading-sage-bg: #eeefec;
+	--reading-sage-text: #3f463e;
+	--reading-slate-bg: #e9ecef;
+	--reading-slate-text: #313a42;
+	--reading-dark-bg: #1c1d21;
+	--reading-dark-text: #d6d7db;
+	--reading-default-text: #2b2b2b;
+
+	/* 跟随主题时的阅读面 */
+	--reading-bg: #121316;
+	--reading-text: #e4e5e9;
+
+	/* ── 模型提供商品牌色 ─────────────────────────────────── */
+	--brand-default: #0e9f6e;
+	--brand-qwen: #615ced;
+	--brand-glm: #3b5998;
+
+	/* ── 关系图连线 ───────────────────────────────────────── */
+	--graph-edge: #7d7f88;
+
+	/* ── 兼容别名：历史代码仍按旧名引用，统一指向新语义令牌 ── */
+	--bg-base: var(--bg);
+	--bg-surface: var(--surface);
+	--bg-raised: var(--surface-2);
+	--bg-overlay: var(--surface-2);
+	--bg-hover: var(--surface-hover);
+	--bg-active: var(--surface-active);
+	--bg-highlight: var(--surface-3);
+	--bg-input: var(--surface-2);
+	--bg-card: var(--surface-2);
+	--bg-elevated: var(--surface-2);
+	--bg-primary: var(--surface);
+	--bg-secondary: var(--surface-2);
+	--bg-subtle: var(--surface-2);
+	--bg-deep: var(--bg);
+	--text-primary: var(--fg);
+	--text-secondary: var(--fg-2);
+	--text-muted: var(--fg-3);
+	--text: var(--fg);
+	--text-tertiary: var(--fg-3);
+	--text-color: var(--fg);
+	--border: var(--line);
+	--border-strong: var(--line-strong);
+	--border-light: var(--line);
+	--border-hover: var(--line-strong);
+	--glass-bg: var(--surface);
+	--glass-bg-strong: var(--surface-2);
+	--glass-border: var(--line);
+	--glass-blur: 0px;
+	--glass-blur-strong: 0px;
+	--accent-secondary: var(--accent);
+	--accent-gradient: linear-gradient(0deg, var(--accent), var(--accent));
+	--accent-dim: var(--accent-soft);
+	--accent-glow: var(--accent-soft);
+	--accent-color: var(--accent);
+	--accent-light: var(--accent-hover);
+	--accent-alpha: var(--accent-soft);
+	--accent-warm: #d9952b;
+	--accent-warm-dim: var(--yellow-soft);
+	--accent-warm-rgb: 217, 149, 43;
+	--accent-pink: #e8709c;
+	--red-dim: var(--red-soft);
+	--green-dim: var(--green-soft);
+	--yellow-dim: var(--yellow-soft);
+	--danger: var(--red);
+	--error: var(--red);
+	--success: var(--green);
+	--warning: var(--yellow);
+	--color-error: var(--red);
+	--color-success: var(--green);
+	--on-accent: #ffffff;
+	--on-warning: #1a1405;
+	--font-size: var(--fs-md);
+	--line-height: 30px;
+	--paragraph-spacing: var(--sp-4);
+	--text-indent: 2em;
+	--custom-bg: var(--surface);
+	--custom-text: var(--fg);
+	--toast-color: var(--accent);
+	--provider-color: var(--accent);
+}
+
+/* ── 亮色主题 ───────────────────────────────────────────── */
+[data-theme="light"] {
+	--bg: #f6f6f7;
+	--surface: #ffffff;
+	--surface-2: #f1f1f3;
+	--surface-3: #e8e8ec;
+	--surface-hover: #f3f3f5;
+	--surface-active: #e9e9ee;
+	--fg: #16171a;
+	--fg-2: #4a4c54;
+	--fg-3: #686a72;
+	--line: #dcdde2;
+	--line-strong: #c2c4cc;
+
+	--accent: #2456d6;
+	--accent-hover: #1c48bd;
+	--accent-soft: rgba(36, 86, 214, 0.1);
+	--accent-line: rgba(36, 86, 214, 0.34);
+	--accent-rgb: 36, 86, 214;
+
+	--red: #c92a32;
+	--red-soft: rgba(201, 42, 50, 0.1);
+	--red-rgb: 201, 42, 50;
+	--green: #137347;
+	--green-soft: rgba(19, 115, 71, 0.1);
+	--green-rgb: 19, 115, 71;
+	--yellow: #8f5c0c;
+	--yellow-soft: rgba(143, 92, 12, 0.12);
+	--yellow-rgb: 143, 92, 12;
+
+	/* 校对错误类型语义色（亮色下加深，保证白底/浅灰底可读） */
+	--error-typo: #c92a32;
+	--error-format: #94610f;
+	--error-grammar: #2456d6;
+	--error-punctuation: #137347;
+	--error-variant: #6746d8;
+	--error-network: #5646c7;
+
+	--shadow-sm: 0 1px 2px rgba(16, 17, 20, 0.06);
+	--shadow-md: 0 6px 18px rgba(16, 17, 20, 0.09);
+	--shadow-lg: 0 18px 44px rgba(16, 17, 20, 0.14);
+	--shadow-inner: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+
+	--scrim-strong: rgba(16, 17, 20, 0.42);
+	--scrim-medium: rgba(16, 17, 20, 0.3);
+	--scrim-dark: rgba(16, 17, 20, 0.2);
+	--scrim-soft: rgba(16, 17, 20, 0.16);
+	--scrim-base: rgba(16, 17, 20, 0.12);
+	--scrim-line: rgba(16, 17, 20, 0.08);
+	--scrim-dim: rgba(16, 17, 20, 0.06);
+	--scrim-faint: rgba(16, 17, 20, 0.05);
+	--scrim-whisper: rgba(16, 17, 20, 0.035);
+	--scrim-veil: rgba(16, 17, 20, 0.02);
+	--scrim-hairline: rgba(16, 17, 20, 0.04);
+	--scrim-soft-strong: rgba(16, 17, 20, 0.1);
+	--sheen-strong: rgba(255, 255, 255, 0.7);
+	--sheen-soft: rgba(255, 255, 255, 0.5);
+	--sheen-hover: rgba(255, 255, 255, 0.65);
+	--sheen-faint: rgba(255, 255, 255, 0.6);
+
+	--role-male: #2456d6;
+	--role-female: #c22a6b;
+	--role-other: #6746d8;
+	--role-male-rgb: 36, 86, 214;
+	--role-female-rgb: 194, 42, 107;
+	--role-other-rgb: 103, 70, 216;
+
+	--diff-remove-rgb: 201, 42, 50;
+	--diff-add-rgb: 19, 115, 71;
+	--diff-blue-rgb: 36, 86, 214;
+
+	--accent-warm: #8f5c0c;
+	--accent-warm-rgb: 143, 92, 12;
+
+	--reading-bg: #fbf9f4;
+	--reading-text: #2b2b2b;
+
+	--graph-edge: #8b8d96;
+}

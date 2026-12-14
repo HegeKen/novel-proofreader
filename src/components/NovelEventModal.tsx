@@ -3,8 +3,7 @@ import { useCharacterStore } from "../stores/characterStore";
 import { useNovelStore } from "../stores/novelStore";
 import type { NovelEvent, CharacterInfo, Chapter } from "../types";
 import { Icons } from "./Icons";
-import { Select } from "./Select";
-import { Modal } from "./Modal";
+import { Dialog, Select, Button, IconButton, Input, Field, Checkbox } from "./ui";
 import { useUIStore } from "../stores/uiStore";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useConfigStore } from "../stores/configStore";
@@ -62,44 +61,40 @@ interface EventEditFormContentProps {
 function EventEditFormContent({
 	formData, setFormData, characters, chapters, toggleCharacter, getVolumeForChapter, onCancel, onSave,
 }: EventEditFormContentProps) {
+	const chapterVolume = formData.chapter ? getVolumeForChapter(formData.chapter) : null;
 	return (
-		<>
-			<div className="form-field">
-				<label>事件标题</label>
-				<input
+		<div className="event-form">
+			<Field label="事件标题">
+				<Input
 					type="text"
-					className="config-input"
 					value={formData.title}
 					onChange={(e) => setFormData({ ...formData, title: e.target.value })}
 					placeholder="如：青云门拜师"
 				/>
-			</div>
-			<div className="form-field">
-				<label>时间顺序</label>
-				<input
+			</Field>
+			<Field label="时间顺序">
+				<Input
 					type="number"
-					className="config-input input-narrow"
+					className="event-input-narrow"
 					value={formData.timeOrder}
 					onChange={(e) =>
 						setFormData({ ...formData, timeOrder: Math.max(1, parseInt(e.target.value) || 1) })
 					}
 					min={1}
 				/>
-			</div>
-			<div className="form-field">
-				<label>章节顺序</label>
-				<input
+			</Field>
+			<Field label="章节顺序">
+				<Input
 					type="number"
-					className="config-input input-narrow"
+					className="event-input-narrow"
 					value={formData.chapterOrder}
 					onChange={(e) =>
 						setFormData({ ...formData, chapterOrder: Math.max(1, parseInt(e.target.value) || 1) })
 					}
 					min={1}
 				/>
-			</div>
-			<div className="form-field">
-				<label>所属分卷</label>
+			</Field>
+			<Field label="所属分卷">
 				<Select
 					value={formData.volume}
 					onChange={(value) => setFormData({ ...formData, volume: value })}
@@ -110,55 +105,42 @@ function EventEditFormContent({
 							.map((vol) => ({ value: vol.title, label: vol.title })),
 					]}
 				/>
-			</div>
-			<div className="form-field">
-				<label>发生章节</label>
-				<input
+			</Field>
+			<Field label="发生章节" hint={chapterVolume ? `所属分卷：${chapterVolume}` : undefined}>
+				<Input
 					type="text"
-					className="config-input"
 					value={formData.chapter}
 					onChange={(e) => setFormData({ ...formData, chapter: e.target.value })}
 					placeholder={formData.volume ? `如：${formData.volume} 中的章节名` : "如：第1章、第一章"}
 				/>
-				{formData.chapter && (() => {
-					const volume = getVolumeForChapter(formData.chapter);
-					return volume ? (
-						<span className="chapter-volume-hint">所属分卷：{volume}</span>
-					) : null;
-				})()}
-			</div>
-			<div className="form-field">
-				<label>时间信息</label>
-				<input
+			</Field>
+			<Field label="时间信息">
+				<Input
 					type="text"
-					className="config-input"
 					value={formData.timeInfo}
 					onChange={(e) => setFormData({ ...formData, timeInfo: e.target.value })}
 					placeholder="如：三年后、清晨、某日傍晚"
 				/>
-			</div>
-			<div className="form-field">
-				<label>事件描述</label>
+			</Field>
+			<Field label="事件描述">
 				<AutoResizeTextarea
-					className="config-input"
+					className="ui-textarea"
 					value={formData.description}
 					onChange={(e) => setFormData({ ...formData, description: e.target.value })}
 					placeholder="描述事件的具体经过..."
 					rows={3}
 				/>
-			</div>
-			<div className="form-field event-characters-field">
-				<label>涉及角色（{formData.involvedCharacterIds.length} 个）</label>
+			</Field>
+			<Field label={`涉及角色（${formData.involvedCharacterIds.length} 个）`} className="event-characters-field">
 				<div className="event-characters-list">
 					{characters.length === 0 && (
 						<span className="event-no-characters">暂无可选角色</span>
 					)}
 					{characters.map((ch) => (
 						<label key={ch.id} className="event-character-item">
-							<input
-								type="checkbox"
+							<Checkbox
 								checked={formData.involvedCharacterIds.includes(ch.id)}
-								onChange={() => toggleCharacter(ch.id)}
+								onCheckedChange={() => toggleCharacter(ch.id)}
 							/>
 							<span className="event-character-name">
 								{ch.name}
@@ -167,18 +149,18 @@ function EventEditFormContent({
 						</label>
 					))}
 				</div>
-			</div>
+			</Field>
 			<div className="event-edit-actions">
-				<button className="btn" onClick={onCancel}>
+				<Button variant="secondary" onClick={onCancel}>
 					<Icons.x size={14} />
 					<span>取消</span>
-				</button>
-				<button className="btn" onClick={onSave}>
+				</Button>
+				<Button variant="primary" onClick={onSave}>
 					<Icons.saveIcon size={14} />
 					<span>保存</span>
-				</button>
+				</Button>
 			</div>
-		</>
+		</div>
 	);
 }
 
@@ -843,60 +825,61 @@ ${eventsJson}`;
 	if (!show || !novelId) return null;
 
 	return (
-		<Modal
+		<Dialog
 			open={show && !!novelId}
 			onClose={onClose}
 			title="小说大事记"
-			icon={<Icons.list size={18} />}
-			className="config-modal novel-event-modal"
-			portal
+			icon={<Icons.list size={16} />}
+			size="lg"
+			className="event-dialog"
+			bodyClassName="event-dialog-body"
 			footer={
 				<>
-					<button
-						className="btn"
+					<Button
+						variant="secondary"
 						onClick={handleAdd}
 						disabled={editingId !== null}
 						title="新增大事记"
 					>
 						<Icons.plus size={16} />
 						<span>新增</span>
-					</button>
-					<button
-						className={`btn ${sortMode === 'time' ? 'active' : ''}`}
+					</Button>
+					<Button
+						variant={sortMode === "time" ? "primary" : "secondary"}
 						onClick={() => setSortMode(sortMode === 'chapter' ? 'time' : 'chapter')}
 						disabled={editingId !== null || sortedEvents.length === 0}
 						title={sortMode === 'chapter' ? "切换为按事件发生时间排序" : "切换为按章节顺序排序"}
 					>
 						<Icons.listOrdered size={16} />
 						<span>{sortMode === 'chapter' ? "按章节" : "按时间"}</span>
-					</button>
-					<button
-						className="btn"
+					</Button>
+					<Button
+						variant="secondary"
 						onClick={handleSyncChapters}
 						disabled={editingId !== null || isGenerating || storeEvents.length === 0}
 						title="重新匹配事件与章节，标准化章节字段"
 					>
 						<Icons.refreshCw size={16} />
 						<span>同步</span>
-					</button>
-					<button
-						className="btn"
+					</Button>
+					<Button
+						variant="secondary"
 						onClick={handleReorderWithAI}
 						disabled={editingId !== null || isGenerating || storeEvents.length === 0}
 						title="AI 根据故事逻辑重新排序现有大事记"
 					>
 						<Icons.arrowDownUp size={16} />
 						<span>{isGenerating ? "排序中..." : "AI 排序"}</span>
-					</button>
-					<button
-						className="btn"
+					</Button>
+					<Button
+						variant="secondary"
 						onClick={handleGenerateWithAI}
 						disabled={editingId !== null || isGenerating || !chapters.length}
 						title="AI 分析小说内容生成大事记"
 					>
 						<Icons.brain size={16} />
 						<span>{isGenerating ? "生成中..." : "AI 生成"}</span>
-					</button>
+					</Button>
 				</>
 			}
 		>
@@ -935,23 +918,27 @@ ${eventsJson}`;
 
 					{/* 补全模式：选择未覆盖章节重新生成 */}
 					{isCompletingMode && (
-						<div className="chapter-completion-panel">
-							<div className="chapter-completion-header">
-								<span className="chapter-completion-title">补全大事记</span>
-								<button className="chapter-completion-close" onClick={() => {
-									setIsCompletingMode(false);
-									setSelectedChapterIds(new Set());
-								}}>
+						<div className="event-complete-panel">
+							<div className="event-complete-header">
+								<span className="event-complete-title">补全大事记</span>
+								<IconButton
+									size="sm"
+									label="关闭补全模式"
+									onClick={() => {
+										setIsCompletingMode(false);
+										setSelectedChapterIds(new Set());
+									}}
+								>
 									<Icons.x size={14} />
-								</button>
+								</IconButton>
 							</div>
-							<div className="chapter-completion-info">
+							<div className="event-complete-info">
 								<p>以下章节尚未在大事记中涉及，请选择需要重新分析的章节：</p>
-								<span className="uncovered-count">共 {getUncoveredChapters.length} 个未覆盖章节</span>
+								<span className="event-complete-count">共 {getUncoveredChapters.length} 个未覆盖章节</span>
 							</div>
-							<div className="chapter-completion-list">
+							<div className="event-complete-list">
 								{getUncoveredChapters.length === 0 ? (
-									<div className="chapter-completion-empty">
+									<div className="event-complete-empty">
 										<Icons.checkCircle size={24} />
 										<p>所有章节均已被大事记覆盖</p>
 									</div>
@@ -959,11 +946,10 @@ ${eventsJson}`;
 									getUncoveredChapters.map((ch) => {
 										const volume = chapters.find(v => v.id === ch.parentId && v.isVolume);
 										return (
-											<label key={ch.id} className="chapter-completion-item">
-												<input
-													type="checkbox"
+											<label key={ch.id} className="event-complete-item">
+												<Checkbox
 													checked={selectedChapterIds.has(ch.id)}
-													onChange={() => {
+													onCheckedChange={() => {
 														setSelectedChapterIds(prev => {
 															const newSet = new Set(prev);
 															if (newSet.has(ch.id)) {
@@ -975,8 +961,8 @@ ${eventsJson}`;
 														});
 													}}
 												/>
-												<span className="chapter-completion-chapter">
-													{volume && <span className="chapter-completion-volume">{volume.title} · </span>}
+												<span className="event-complete-chapter">
+													{volume && <span className="event-complete-volume">{volume.title} · </span>}
 													{ch.title}
 												</span>
 											</label>
@@ -984,9 +970,10 @@ ${eventsJson}`;
 									})
 								)}
 							</div>
-							<div className="chapter-completion-actions">
-								<button
-									className="btn"
+							<div className="event-complete-actions">
+								<Button
+									variant="secondary"
+									size="sm"
 									onClick={() => {
 										if (selectedChapterIds.size === getUncoveredChapters.length) {
 											setSelectedChapterIds(new Set());
@@ -1007,15 +994,16 @@ ${eventsJson}`;
 											<span>全选</span>
 										</>
 									)}
-								</button>
-								<button
-									className="btn"
+								</Button>
+								<Button
+									variant="primary"
+									size="sm"
 									onClick={handleCompleteChapters}
 									disabled={selectedChapterIds.size === 0 || isGenerating}
 								>
 									<Icons.brain size={14} />
 									<span>{isGenerating ? "分析中..." : `分析选中 ${selectedChapterIds.size} 章`}</span>
-								</button>
+								</Button>
 							</div>
 						</div>
 					)}
@@ -1025,13 +1013,15 @@ ${eventsJson}`;
 						<div className="event-list-header">
 							<span className="event-list-count">共 {sortedEvents.length} 个事件</span>
 							{getUncoveredChapters.length > 0 && (
-								<button 
-									className={`event-list-complete-btn ${isCompletingMode ? "active" : ""}`}
+								<Button
+									variant={isCompletingMode ? "primary" : "secondary"}
+									size="sm"
+									className="event-list-complete-btn"
 									onClick={() => setIsCompletingMode(!isCompletingMode)}
 								>
 									<Icons.refreshCw size={14} />
 									<span>补全（{getUncoveredChapters.length}章缺失）</span>
-								</button>
+								</Button>
 							)}
 						</div>
 						{sortedEvents.length === 0 && (
@@ -1041,28 +1031,29 @@ ${eventsJson}`;
 							</div>
 						)}
 						{sortedEvents.map((evt, idx) => (
-							<div key={evt.id}>
+							<div key={evt.id} className="event-row">
 									<div className="event-item">
 										<div className="event-item-header">
 											<div className="event-item-order">{idx + 1}</div>
 											<div className="event-item-title">{evt.title}</div>
 											<div className="event-item-actions">
-												<button
-													className="action-btn edit"
-													title="编辑"
+												<IconButton
+													size="sm"
+													label="编辑"
 													onClick={() => handleEdit(evt)}
 													disabled={editingId !== null}
 												>
-													<Icons.edit size={16} />
-												</button>
-												<button
-													className="action-btn delete"
-													title="删除"
+													<Icons.edit size={15} />
+												</IconButton>
+												<IconButton
+													size="sm"
+													label="删除"
+													className="event-action-danger"
 													onClick={() => setShowDeleteConfirm(evt.id)}
 													disabled={editingId !== null}
 												>
-													<Icons.trash2 size={16} />
-												</button>
+													<Icons.trash2 size={15} />
+												</IconButton>
 											</div>
 										</div>
 										<div className="event-item-body">
@@ -1108,14 +1099,14 @@ ${eventsJson}`;
 										{/* 删除确认 */}
 										{showDeleteConfirm === evt.id && (
 											<div className="event-delete-confirm">
-												<span>确定删除「{evt.title}」？</span>
+												<span className="event-delete-confirm-text">确定删除「{evt.title}」？</span>
 												<div className="event-delete-confirm-actions">
-													<button className="btn btn-sm" onClick={() => setShowDeleteConfirm(null)}>
+													<Button size="sm" variant="secondary" onClick={() => setShowDeleteConfirm(null)}>
 														取消
-													</button>
-													<button className="btn btn-sm btn-danger" onClick={() => handleDelete(evt.id)}>
+													</Button>
+													<Button size="sm" variant="danger" onClick={() => handleDelete(evt.id)}>
 														删除
-													</button>
+													</Button>
 												</div>
 											</div>
 										)}
@@ -1153,6 +1144,6 @@ ${eventsJson}`;
 				}}
 				onCancel={() => setShowRegenerateConfirm(false)}
 			/>
-		</Modal>
+		</Dialog>
 	);
 };

@@ -1,0 +1,321 @@
+/* ============================================================
+   章节导航侧栏
+   ============================================================ */
+
+.chapter-nav {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+}
+
+.chapter-nav-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-2);
+	flex: none;
+	height: 44px;
+	padding: 0 var(--sp-3);
+	border-bottom: 1px solid var(--line);
+}
+
+.chapter-nav-title {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--fg-2);
+	letter-spacing: 0.02em;
+}
+
+.chapter-nav-meta {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	min-width: 0;
+}
+
+.chapter-nav-count {
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.chapter-nav-filter {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	height: 22px;
+	padding: 0 var(--sp-2);
+	border-radius: var(--r-sm);
+	border: 1px solid transparent;
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+	transition:
+		background var(--duration) var(--ease),
+		color var(--duration) var(--ease),
+		border-color var(--duration) var(--ease);
+}
+
+.chapter-nav-filter:hover {
+	background: var(--surface-hover);
+	color: var(--fg-2);
+}
+
+.chapter-nav-filter.is-on {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.chapter-nav-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	flex: none;
+	padding: var(--sp-2) var(--sp-2);
+	border-bottom: 1px solid var(--line);
+}
+
+.chapter-nav-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--sp-2);
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+/* ── 章节行 ─────────────────────────────────────────────── */
+.chapter-row {
+	position: relative;
+}
+
+.chapter-row-btn {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	padding: var(--sp-2) var(--sp-2);
+	border-radius: var(--r-md);
+	border: 1px solid transparent;
+	text-align: left;
+	color: var(--fg-2);
+	transition:
+		background var(--duration) var(--ease),
+		color var(--duration) var(--ease),
+		border-color var(--duration) var(--ease);
+}
+
+.chapter-row-btn:hover {
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+.chapter-row-btn.is-active {
+	background: var(--surface-2);
+	border-color: var(--line);
+	color: var(--fg);
+}
+
+.chapter-row-btn.is-active .chapter-row-index {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--on-accent);
+}
+
+.chapter-row-index {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 5px;
+	border-radius: var(--r-sm);
+	border: 1px solid var(--line);
+	background: var(--surface-2);
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.chapter-row-body {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+	flex: 1;
+}
+
+.chapter-row-title {
+	font-size: var(--fs-base);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chapter-row-meta {
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.chapter-row-check {
+	flex: none;
+	color: var(--green);
+}
+
+.chapter-row-ai {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 20px;
+	height: 20px;
+	border-radius: var(--r-sm);
+	color: var(--fg-3);
+	transition:
+		background var(--duration) var(--ease),
+		color var(--duration) var(--ease);
+}
+
+.chapter-row-ai:hover {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.chapter-row-ai.is-loading {
+	color: var(--accent);
+	animation: pulse-soft 1.2s var(--ease) infinite;
+}
+
+/* ── AI 章节名推荐 ──────────────────────────────────────── */
+.chapter-suggest {
+	margin: 2px 0 var(--sp-1) 28px;
+	padding: var(--sp-1);
+	border-radius: var(--r-md);
+	border: 1px solid var(--line);
+	background: var(--surface-2);
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.chapter-suggest-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 2px var(--sp-2);
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+}
+
+.chapter-suggest-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	border-radius: var(--r-xs);
+	color: var(--fg-3);
+}
+
+.chapter-suggest-close:hover {
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+.chapter-suggest-item {
+	padding: var(--sp-1) var(--sp-2);
+	border-radius: var(--r-sm);
+	text-align: left;
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+}
+
+.chapter-suggest-item:hover {
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+/* ── 分卷 ───────────────────────────────────────────────── */
+.chapter-volume {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-bottom: var(--sp-1);
+}
+
+.chapter-volume-btn {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	padding: var(--sp-2);
+	border-radius: var(--r-md);
+	border: 1px solid transparent;
+	font-size: var(--fs-base);
+	font-weight: 600;
+	color: var(--fg);
+	text-align: left;
+	transition: background var(--duration) var(--ease);
+}
+
+.chapter-volume-btn:hover {
+	background: var(--surface-hover);
+}
+
+.chapter-volume-btn.is-proofread .chapter-volume-title {
+	color: var(--fg-2);
+}
+
+.chapter-volume-chevron {
+	flex: none;
+	color: var(--fg-3);
+	transition: transform var(--duration) var(--ease);
+}
+
+.chapter-volume-chevron.is-expanded {
+	transform: rotate(90deg);
+}
+
+.chapter-volume-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chapter-volume-items {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding-left: var(--sp-3);
+}
+
+.chapter-volume-items .chapter-row-btn {
+	padding: var(--sp-1) var(--sp-2);
+}
+
+.chapter-volume-items .chapter-row-title {
+	font-size: var(--fs-sm);
+}
+
+.chapter-volume-items .chapter-row-meta {
+	font-size: var(--fs-2xs);
+}
+
+@media (max-width: 960px) {
+	.chapter-nav-list {
+		padding: var(--sp-3);
+	}
+
+	.chapter-row-btn {
+		padding: var(--sp-3);
+	}
+}

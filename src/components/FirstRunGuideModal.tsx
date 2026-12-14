@@ -59,76 +59,84 @@ export function FirstRunGuideModal({ open, onClose, onOpenConfig }: Props) {
 	};
 
 	return (
-		<Modal open onClose={onClose} title="欢迎使用 AI 排版校对助手" icon={<Icons.sparkles size={18} />}>
-			<p className="modal-description">
-				校对功能由大语言模型驱动，请选择模型来源（之后可随时在「设置 → AI 配置」中更改）。
-			</p>
+		<Modal open onClose={onClose} title="欢迎使用 AI 排版校对助手" icon={<Icons.sparkles size={16} />}>
+			<div className="guide-body">
+				<p className="ui-dialog-description">
+					校对功能由大语言模型驱动，请选择模型来源（之后可随时在「设置 → AI 配置」中更改）。
+				</p>
 
-			{/* 系统资源检测 */}
-			{sys && (
-				<div className="guide-system-info">
-					<Icons.monitor size={14} className="icon-inline-middle" />
-					本机内存 {Math.round(sys.total_memory_mb / 1024)} GB · 磁盘可用{" "}
-					{Math.round(sys.disk_available_mb / 1024)} GB
-					{diskLow && (
-						<span className="guide-disk-low">
-							磁盘空间偏低，不建议下载内置模型
+				{/* 系统资源检测 */}
+				{sys && (
+					<div className="guide-system-info">
+						<Icons.monitor size={14} />
+						<span>
+							本机内存 {Math.round(sys.total_memory_mb / 1024)} GB · 磁盘可用{" "}
+							{Math.round(sys.disk_available_mb / 1024)} GB
 						</span>
-					)}
+						{diskLow && (
+							<span className="guide-disk-low">
+								磁盘空间偏低，不建议下载内置模型
+							</span>
+						)}
+					</div>
+				)}
+
+				<div className="guide-option-list">
+					{/* 云端 API */}
+					<button
+						type="button"
+						className="guide-option-btn"
+						onClick={() => handleChoose("cloud")}
+					>
+						<span className="guide-option-icon"><Icons.globe size={16} /></span>
+						<span className="guide-option-text">
+							<span className="guide-option-title">云端 API（推荐新用户）</span>
+							<span className="guide-option-hint">
+								DeepSeek 等，校对质量最佳，按量计费
+							</span>
+						</span>
+						<Icons.chevronRight size={15} className="guide-option-arrow" />
+					</button>
+
+					{/* 本地外部服务 */}
+					<button
+						type="button"
+						className="guide-option-btn"
+						onClick={() => handleChoose("local-external")}
+					>
+						<span className="guide-option-icon"><Icons.server size={16} /></span>
+						<span className="guide-option-text">
+							<span className="guide-option-title">本地外部服务（Ollama / LM Studio）</span>
+							<span className="guide-option-hint">
+								零支出、数据不离开本机，需先安装并启动服务
+							</span>
+						</span>
+						<Icons.chevronRight size={15} className="guide-option-arrow" />
+					</button>
+
+					{/* 内置模型 */}
+					<button
+						type="button"
+						className="guide-option-btn"
+						onClick={handleDownloadRecommended}
+						disabled={!recommended || diskLow || downloading}
+					>
+						<span className="guide-option-icon"><Icons.downloadCloud size={16} /></span>
+						<span className="guide-option-text">
+							<span className="guide-option-title">
+								下载内置模型{recommended && `（${recommended.name}，约 ${(recommended.size_mb / 1024).toFixed(1)} GB）`}
+							</span>
+							<span className="guide-option-hint">
+								{downloading
+									? `下载中 ${builtin.downloading[recommended?.id ?? ""] ?? 0}%…`
+									: diskLow
+										? "磁盘空间不足"
+										: "完全离线可用，需重新编译启用推理引擎"}
+							</span>
+						</span>
+						<Icons.chevronRight size={15} className="guide-option-arrow" />
+					</button>
 				</div>
-			)}
-
-			<div className="guide-option-list">
-				{/* 云端 API */}
-				<button
-					className="btn guide-option-btn"
-					onClick={() => handleChoose("cloud")}
-				>
-					<Icons.globe size={16} />
-					<span>
-						<strong>云端 API</strong>（推荐新用户）
-						<br />
-						<span className="guide-option-hint">
-							DeepSeek 等，校对质量最佳，按量计费
-						</span>
-					</span>
-				</button>
-
-				{/* 本地外部服务 */}
-				<button
-					className="btn guide-option-btn"
-					onClick={() => handleChoose("local-external")}
-				>
-					<Icons.server size={16} />
-					<span>
-						<strong>本地外部服务</strong>（Ollama / LM Studio）
-						<br />
-						<span className="guide-option-hint">
-							零支出、数据不离开本机，需先安装并启动服务
-						</span>
-					</span>
-				</button>
-
-				{/* 内置模型 */}
-				<button
-					className="btn guide-option-btn"
-					onClick={handleDownloadRecommended}
-					disabled={!recommended || diskLow || downloading}
-				>
-					<Icons.downloadCloud size={16} />
-					<span>
-						<strong>下载内置模型</strong>
-						{recommended && `（${recommended.name}，约 ${(recommended.size_mb / 1024).toFixed(1)} GB）`}
-						<br />
-						<span className="guide-option-hint">
-							{downloading
-								? `下载中 ${builtin.downloading[recommended?.id ?? ""] ?? 0}%…`
-								: diskLow
-									? "磁盘空间不足"
-									: "完全离线可用，需重新编译启用推理引擎"}
-						</span>
-					</span>
-				</button>
 			</div>
 		</Modal>
 	);

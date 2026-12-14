@@ -1,9 +1,13 @@
+// ============================================================
+// 批量校对队列 — 紧凑章节选择列表 + 任务进度
+// ============================================================
 import { useState } from "react";
 import { useNovelStore } from "../stores/novelStore";
 import { useProofreadMetaStore } from "../stores/proofreadMetaStore";
 import { useAICheck } from "../hooks/useAICheck";
 import { useChapterTitleSuggestion } from "../hooks/useChapterTitleSuggestion";
 import { Icons } from "./Icons";
+import { Button, Checkbox, IconButton, Progress } from "./ui";
 import { isDefaultChapterTitle } from "../utils/chapterSplit";
 
 export function ProofreadQueuePanel() {
@@ -108,63 +112,60 @@ export function ProofreadQueuePanel() {
 	const doneCount = queue.filter((item) => item.status === "done").length;
 	const errorCount = queue.filter((item) => item.status === "error").length;
 
+	// 已完成（成功 + 失败）占队列总数的百分比
+	const finishedCount = doneCount + errorCount;
+	const progressPercent = queue.length > 0 ? Math.round((finishedCount / queue.length) * 100) : 0;
+
 	return (
-		<div className="proofread-queue-panel">
-			<div className="queue-stats">
-				<div className="usage-stat-card">
-					<div className="usage-stat-header">
-						<div className="usage-stat-icon">
-							<Icons.clock size={16} />
-						</div>
-					</div>
-					<div className="usage-stat-value">{pendingCount}</div>
-					<div className="usage-stat-label">待处理</div>
+		<div className="queue-panel">
+			{/* 队列概览：紧凑统计 + 进度条 */}
+			<div className="queue-overview">
+				<div className="queue-stats">
+					<span className="queue-stat">
+						<Icons.clock size={12} />
+						<strong>{pendingCount}</strong>
+						<span>待处理</span>
+					</span>
+					<span className="queue-stat">
+						<Icons.loader2 size={12} className={runningCount > 0 ? "spin" : undefined} />
+						<strong>{runningCount}</strong>
+						<span>进行中</span>
+					</span>
+					<span className="queue-stat">
+						<Icons.checkCircle size={12} />
+						<strong>{doneCount}</strong>
+						<span>已完成</span>
+					</span>
+					<span className="queue-stat">
+						<Icons.alertCircle size={12} />
+						<strong>{errorCount}</strong>
+						<span>失败</span>
+					</span>
 				</div>
-
-				<div className="usage-stat-card running">
-					<div className="usage-stat-header">
-						<div className="usage-stat-icon">
-							<Icons.loader2 size={16} />
-						</div>
-					</div>
-					<div className="usage-stat-value">{runningCount}</div>
-					<div className="usage-stat-label">进行中</div>
-				</div>
-
-				<div className="usage-stat-card success">
-					<div className="usage-stat-header">
-						<div className="usage-stat-icon">
-							<Icons.checkCircle size={16} />
-						</div>
-					</div>
-					<div className="usage-stat-value">{doneCount}</div>
-					<div className="usage-stat-label">已完成</div>
-				</div>
-
-				<div className="usage-stat-card failed">
-					<div className="usage-stat-header">
-						<div className="usage-stat-icon">
-							<Icons.alertCircle size={16} />
-						</div>
-					</div>
-					<div className="usage-stat-value">{errorCount}</div>
-					<div className="usage-stat-label">失败</div>
+				<div className="queue-progress">
+					<Progress value={progressPercent} />
+					<span className="queue-progress-text">
+						{finishedCount}/{queue.length} · {progressPercent}%
+					</span>
 				</div>
 			</div>
 
-			<div className="chapter-selection">
-				<div className="selection-header">
-					<label className="select-all">
-						<input
-							type="checkbox"
+			{/* 章节选择列表 */}
+			<div className="queue-section">
+				<div className="queue-section-head">
+					<label className="queue-select-all">
+						<Checkbox
 							checked={selectedChapters.length === chapters.length && chapters.length > 0}
-							onChange={toggleSelectAll}
+							onCheckedChange={toggleSelectAll}
 						/>
 						<span>全选</span>
 					</label>
+					<span className="queue-section-meta">
+						已选 {selectedChapters.length}/{chapters.length}
+					</span>
 				</div>
 
-				<div className="chapter-list">
+				<div className="queue-chapters">
 					{chapters.map((chapter, index) => {
 						const hasNoTitle = isDefaultChapterTitle(chapter.title);
 						const isSuggesting = suggestingChapterId === chapter.id;
@@ -172,45 +173,50 @@ export function ProofreadQueuePanel() {
 						const showSuggestions = suggestingChapterId === chapter.id && suggestions.length > 0;
 
 						return (
-							<div key={chapter.id}>
+							<div key={chapter.id} className="queue-chapter-block">
 								<div
-									className={`chapter-item ${selectedChapters.includes(chapter.id) ? "selected" : ""} ${index === currentChapterIndex ? "current" : ""}`}
+									className={`queue-chapter${selectedChapters.includes(chapter.id) ? " is-selected" : ""}${index === currentChapterIndex ? " is-current" : ""}`}
 								>
-									<input
-										type="checkbox"
+									<Checkbox
 										checked={selectedChapters.includes(chapter.id)}
-										onChange={() => toggleChapterSelection(chapter.id)}
+										onCheckedChange={() => toggleChapterSelection(chapter.id)}
+										aria-label={`选择章节 ${chapter.title}`}
 									/>
-									<span className="chapter-index">{index + 1}</span>
-									<span className="chapter-title-text">{chapter.title}</span>
+									<span className="queue-chapter-index">{index + 1}</span>
+									<span className="queue-chapter-title" title={chapter.title}>
+										{chapter.title}
+									</span>
 									{index === currentChapterIndex && (
-										<Icons.check size={14} className="current-indicator" />
+										<span className="queue-chapter-tag">当前</span>
 									)}
 									{hasNoTitle && (
-										<button
-											className="suggest-title-btn"
-											onClick={() => handleSuggestChapterTitle(chapter.id, index)}
+										<IconButton
+											size="sm"
+											label="AI 推荐章节名"
 											disabled={isSuggesting}
+											onClick={() => handleSuggestChapterTitle(chapter.id, index)}
 										>
-											<Icons.sparkle size={14} />
-										</button>
+											<Icons.sparkle size={13} />
+										</IconButton>
 									)}
 								</div>
 								{showSuggestions && (
-									<div className="chapter-title-suggestions">
-										<div className="suggestions-header">
-											<span>AI推荐章节名</span>
-											<button
-												className="close-suggestions"
+									<div className="queue-suggestions">
+										<div className="queue-suggestions-head">
+											<span>AI 推荐章节名</span>
+											<IconButton
+												size="sm"
+												label="关闭推荐"
 												onClick={() => handleCloseSuggestions(chapter.id)}
 											>
-												<Icons.x size={14} />
-											</button>
+												<Icons.x size={13} />
+											</IconButton>
 										</div>
 										{suggestions.map((title, idx) => (
 											<button
 												key={idx}
-												className="suggestion-item"
+												type="button"
+												className="queue-suggestion"
 												onClick={() => handleApplyChapterTitle(chapter.id, title)}
 											>
 												{title}
@@ -224,60 +230,79 @@ export function ProofreadQueuePanel() {
 				</div>
 			</div>
 
+			{/* 任务队列：紧凑行 */}
 			{queue.length > 0 && (
-				<div className="queue-list">
-					<div className="queue-list-header">任务队列</div>
-					{queue.map((item) => (
-						<div
-							key={item.id}
-							className={`queue-item ${item.status} ${currentTaskId === item.id ? "current" : ""}`}
-						>
-							<div className="queue-item-status">
-								{item.status === "pending" && <Icons.circle size={14} />}
-								{item.status === "running" && <Icons.loader2 size={14} className="spin" />}
-								{item.status === "done" && <Icons.checkCircle size={14} />}
-								{item.status === "error" && <Icons.alertTriangle size={14} />}
-							</div>
-							<div className="queue-item-title">{item.chapterTitle}</div>
-							<button
-								onClick={() => removeFromQueue(item.id)}
-								className="queue-item-remove"
+				<div className="queue-section">
+					<div className="queue-section-head">
+						<span className="queue-section-title">任务队列</span>
+						<span className="queue-section-meta">{queue.length} 项</span>
+					</div>
+					<div className="queue-tasks">
+						{queue.map((item) => (
+							<div
+								key={item.id}
+								className={`queue-task is-${item.status}${currentTaskId === item.id ? " is-current" : ""}`}
 							>
-								<Icons.x size={14} />
-							</button>
-							{item.status === "error" && (
-								<span className="queue-item-error">{item.errorMessage}</span>
-							)}
-						</div>
-					))}
+								<span className="queue-task-icon">
+									{item.status === "pending" && <Icons.circle size={13} />}
+									{item.status === "running" && <Icons.loader2 size={13} className="spin" />}
+									{item.status === "done" && <Icons.checkCircle size={13} />}
+									{item.status === "error" && <Icons.alertTriangle size={13} />}
+								</span>
+								<span className="queue-task-title" title={item.chapterTitle}>
+									{item.chapterTitle}
+								</span>
+								<span className="queue-task-state">
+									{item.status === "pending" ? "待处理" :
+										item.status === "running" ? "进行中" :
+										item.status === "done" ? "已完成" : "失败"}
+								</span>
+								<IconButton
+									size="sm"
+									label="从队列移除"
+									onClick={() => removeFromQueue(item.id)}
+								>
+									<Icons.x size={13} />
+								</IconButton>
+								{item.status === "error" && item.errorMessage && (
+									<span className="queue-task-error">{item.errorMessage}</span>
+								)}
+							</div>
+						))}
+					</div>
 				</div>
 			)}
 
-			<div className="character-actions-fab-wrapper">
-				<button
+			{/* 底部操作 */}
+			<div className="queue-actions">
+				<Button
+					size="sm"
+					variant="ghost"
 					onClick={clearQueue}
 					disabled={queue.length === 0}
-					className="btn"
 				>
-					<Icons.trash2 size={18} />
-					<span>清空队列</span>
-				</button>
-				<button
+					<Icons.trash2 size={14} />
+					清空队列
+				</Button>
+				<span className="queue-actions-spacer" />
+				<Button
+					size="sm"
+					variant="secondary"
 					onClick={handleAddToQueue}
 					disabled={selectedChapters.length === 0}
-					className="btn"
 				>
-					<Icons.plus size={18} />
-					<span>添加选中 ({selectedChapters.length})</span>
-				</button>
-				<button
+					<Icons.plus size={14} />
+					添加选中 ({selectedChapters.length})
+				</Button>
+				<Button
+					size="sm"
+					variant="primary"
 					onClick={processQueue}
 					disabled={pendingCount === 0 || isRunning}
-					className="btn"
 				>
-					<Icons.play size={18} />
-					<span>{isRunning ? "正在校对..." : `开始校对 (${pendingCount})`}</span>
-				</button>
+					<Icons.play size={14} />
+					{isRunning ? "正在校对…" : `开始校对 (${pendingCount})`}
+				</Button>
 			</div>
 		</div>
 	);

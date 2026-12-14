@@ -7,6 +7,7 @@
   ],
   "permissions": [
     "core:default",
+    "core:app:allow-exit",
     "fs:default",
     {
       "identifier": "fs:allow-exists",
@@ -46,6 +47,22 @@
         { "path": "$DOCUMENT/*" },
         { "path": "$DOCUMENT/novels/*" },
         { "path": "$DOCUMENT/characters/*" }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write-file",
+      "allow": [
+        { "path": "$APPDATA/novel-proofreader/sync-out/*" },
+        { "path": "$APPDATA/novel-proofreader/sync-out/audio/*" },
+        { "path": "$APPDATA/novel-proofreader/sync-out/ref/*" }
+      ]
+    },
+    {
+      "identifier": "fs:allow-read-file",
+      "allow": [
+        { "path": "$APPDATA/novel-proofreader/sync-in/*" },
+        { "path": "$APPDATA/novel-proofreader/sync-in/audio/*" },
+        { "path": "$APPDATA/novel-proofreader/sync-in/ref/*" }
       ]
     },
     {

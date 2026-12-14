@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { TTSConfig } from "../types";
 import { logger } from "./logger";
 import { applyWordReplacements } from "./textReplace";
+import { requestModelLoad } from "./modelLoadGate";
 
 export interface LocalTtsStatus {
 	binary_path: string | null;
@@ -150,6 +151,36 @@ function resetServerCache(): void {
 	serverKey = "";
 }
 
+/**
+ * 任务入口：本地朗读服务未启动时，先弹窗征求用户同意再加载模型。
+ * 用户取消时抛出 AbortError，避免静默拉起模型。
+ */
+export async function ensureLocalTtsReady(
+	config: TTSConfig,
+	signal?: AbortSignal,
+): Promise<LocalTtsServerInfo> {
+	if (isTauriRuntime() && !(serverPromise && serverKey === currentServerKey(config))) {
+		const status = await getLocalTtsStatus(config);
+		// 仅当模型文件齐备但服务未运行时提示；文件缺失交给启动流程报错
+		if (status && !status.server_running && status.model_path && status.mmproj_path) {
+			const ok = await withAbort(
+				requestModelLoad({
+					kind: "tts",
+					dedupeKey: "tts-base",
+					modelLabel: "本地朗读模型（Qwen3-TTS）",
+					estimate: "约 5–20 秒（取决于模型大小与设备性能）",
+					start: async () => {
+						await ensureLocalTtsServer(config);
+					},
+				}),
+				signal,
+			);
+			if (!ok) throw new DOMException("用户取消加载本地朗读模型", "AbortError");
+		}
+	}
+	return ensureLocalTtsServer(config);
+}
+
 /** 停止常驻服务 */
 export async function stopLocalTtsServer(): Promise<void> {
 	if (!isTauriRuntime()) return;
@@ -272,8 +303,36 @@ export async function ensureVoiceDesignServer(config: TTSConfig): Promise<VoiceD
 	}
 }
 
-export async function stopVoiceDesignServer(): Promise<void> {
-	if (!isTauriRuntime()) return;
+/**
+ * 任务入口：音色设计服务未启动时，先弹窗征求用户同意再加载模型。
+ */
+export async function ensureVoiceDesignReady(
+	config: TTSConfig,
+	signal?: AbortSignal,
+): Promise<VoiceDesignServerInfo> {
+	if (isTauriRuntime() && !(vdServerPromise && vdServerKey === voiceDesignServerKey(config))) {
+		const status = await getVoiceDesignStatus(config);
+		// 仅当模型文件齐备但服务未运行时提示；文件缺失交给启动流程报错
+		if (status && !status.server_running && status.model_path && status.codec_path) {
+			const ok = await withAbort(
+				requestModelLoad({
+					kind: "tts",
+					dedupeKey: "tts-voice-design",
+					modelLabel: "本地音色设计模型（CrispASR）",
+					estimate: "约 5–20 秒（取决于模型大小与设备性能）",
+					start: async () => {
+						await ensureVoiceDesignServer(config);
+					},
+				}),
+				signal,
+			);
+			if (!ok) throw new DOMException("用户取消加载本地音色设计模型", "AbortError");
+		}
+	}
+	return ensureVoiceDesignServer(config);
+}
+
+export async function stopVoiceDesignServer(): Promise<void> {	if (!isTauriRuntime()) return;
 	vdServerPromise = null;
 	vdServerKey = "";
 	try {
@@ -295,7 +354,7 @@ async function synthesizeVoiceDesignSpeech(
 	if (!instruct) {
 		throw new Error("VoiceDesign 需要填写音色描述（设置 → TTS → 音色描述）");
 	}
-	await withAbort(ensureVoiceDesignServer(config), signal);
+	await ensureVoiceDesignReady(config, signal);
 	if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
 	const callSynthesize = () =>
@@ -502,7 +561,7 @@ export async function synthesizeLocalSpeech(
 	if (config.localEngine === "qwen3-voicedesign") {
 		return synthesizeVoiceDesignSpeech(preparedText, config, instructions, signal);
 	}
-	await withAbort(ensureLocalTtsServer(config), signal);
+	await ensureLocalTtsReady(config, signal);
 	if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
 	logger.tts("[LocalTTS] 合成请求", {

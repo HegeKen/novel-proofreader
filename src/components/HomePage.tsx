@@ -1,10 +1,11 @@
-import { useState, useEffect } from "react";
-import { Users, Cloud, MessageSquare, Loader2, CheckCircle2, XCircle } from "lucide-react";
+// ============================================================
+// 首页 / 产品落地页 — 极简中性风格
+// 左侧产品名与一句话说明 + 主/次操作，右侧版本信息，下方更新日志
+// ============================================================
+import { useEffect, useState } from "react";
 import { Icons } from "./Icons";
-import { Modal } from "./Modal";
-import { Button } from "./Button";
-import { EmptyState } from "./EmptyState";
 import { DiffModal } from "./DiffModal";
+import { Badge, Button, Dialog, IconButton, Segmented, Spinner, Switch } from "./ui";
 import { logger } from "../utils/logger";
 import { useUIStore } from "../stores/uiStore";
 import { WEB_VERSION, getCurrentVersion } from "../utils/version";
@@ -26,6 +27,8 @@ export function HomePage({ onStart }: HomePageProps) {
 	const [showDownloadModal, setShowDownloadModal] = useState<boolean>(() => parseURLParams().modal === "download");
 	const [downloadingAsset, setDownloadingAsset] = useState<string | null>(null);
 	const [showDiffModal, setShowDiffModal] = useState<boolean>(() => parseURLParams().modal === "diff");
+	// 完整更新日志弹窗（首页只展示最近若干条）
+	const [showChangelogModal, setShowChangelogModal] = useState(false);
 
 	// 镜像源选择弹窗状态
 	const [mirrorPickerAsset, setMirrorPickerAsset] = useState<{ url: string; fileName: string; displayName: string; size: number } | null>(null);
@@ -163,7 +166,7 @@ export function HomePage({ onStart }: HomePageProps) {
 		parsed = parsed.replace(/>/g, '&gt;');
 		parsed = parsed.replace(/"/g, '&quot;');
 		parsed = parsed.replace(/'/g, '&#039;');
-		parsed = parsed.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+		parsed = parsed.replace(/`([^`]+)`/g, '<code class="home-inline-code">$1</code>');
 		parsed = parsed.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 		return parsed;
 	};
@@ -214,25 +217,25 @@ export function HomePage({ onStart }: HomePageProps) {
 		}
 
 		return (
-			<div className="timeline-list">
+			<div className="home-changelog-list">
 				{groupedSections.map((group, groupIdx) => (
-					<div key={groupIdx} className="timeline-section">
+					<div key={groupIdx} className="home-changelog-group">
 						{group.moduleName && (
-							<div className="timeline-module-title">
+							<div className="home-changelog-group-title">
 								<strong>{parseMarkdownText(group.moduleName)}</strong>
 							</div>
 						)}
 						{group.items.map((item, itemIdx) => (
-							<div key={itemIdx} className="timeline-item-line">
-								<span className="timeline-item-number">{itemIdx + 1}.</span>
-								<span className="timeline-item-text" dangerouslySetInnerHTML={{ __html: parseMarkdownText(item) }}></span>
+							<div key={itemIdx} className="home-changelog-item">
+								<span className="home-changelog-index">{itemIdx + 1}.</span>
+								<span className="home-changelog-text" dangerouslySetInnerHTML={{ __html: parseMarkdownText(item) }}></span>
 							</div>
 						))}
 					</div>
 				))}
 				{fullChangelogLink && (
-					<div className="timeline-full-changelog">
-						<a href={fullChangelogLink} target="_blank" rel="noopener noreferrer" className="full-changelog-link">
+					<div className="home-changelog-more">
+						<a href={fullChangelogLink} target="_blank" rel="noopener noreferrer" className="home-changelog-link">
 							<Icons.externalLink size={12} />
 							<span>Full Changelog</span>
 						</a>
@@ -242,27 +245,34 @@ export function HomePage({ onStart }: HomePageProps) {
 		);
 	};
 
-	const features = [
+	const features: {
+		icon: typeof Icons.search;
+		title: string;
+		description: string;
+		onClick?: () => void;
+		actionText?: string;
+	}[] = [
 		{
 			icon: Icons.search,
 			title: "AI 智能校对",
-			description: "基于 AI 的智能文本校对，自动检测排版错误、标点问题、用词不当等",
+			description: "自动检测排版错误、标点问题与用词不当",
 		},
 		{
 			icon: Icons.compare,
 			title: "文本对比",
-			description: "精确到单字符的双文本对比，高亮显示所有差异，支持从文件或小说库导入",
+			description: "精确到单字符的双文本对比，高亮全部差异",
 			onClick: () => setShowDiffModal(true),
+			actionText: "打开对比",
 		},
 		{
 			icon: Icons.book,
 			title: "小说阅读",
-			description: "优雅的阅读体验，支持章节拆分、阅读进度记忆",
+			description: "章节拆分、阅读进度记忆的阅读体验",
 		},
 		{
 			icon: Icons.brain,
 			title: "AI 角色分析",
-			description: "自动提取小说角色、人物关系，生成人物档案与关系图",
+			description: "自动提取角色、人物关系与人物档案",
 		},
 		{
 			icon: Icons.script,
@@ -272,26 +282,31 @@ export function HomePage({ onStart }: HomePageProps) {
 		{
 			icon: Icons.bookAudio,
 			title: "情感朗读",
-			description: "基于 TTS 的情感朗读，支持多种角色音色和语速调节",
+			description: "基于 TTS 的情感朗读，支持多种角色音色",
 		},
 		{
-			icon: Users,
+			icon: Icons.users,
 			title: "人物关系图",
-			description: "自动分析小说人物关系，可视化展示角色联系",
+			description: "可视化展示角色之间的联系与阵营",
 		},
 		{
 			icon: Icons.grammar,
 			title: "变体字检查",
-			description: "检测康熙变体字、半角全角字符、繁体字等，一键标准化",
+			description: "检测康熙变体字、全角半角与繁体字",
 		},
 		{
-			icon: Cloud,
+			icon: Icons.saveOriginal,
 			title: "数据安全",
-			description: "本地处理，隐私保护，所有数据仅存储在您的设备上",
+			description: "本地处理与存储，数据不离开你的设备",
 		}
 	];
 
-	const renderDownloadButton = (asset: NonNullable<GitHubRelease>["assets"][0], platformKey: string, index: number, isDownloading: boolean) => {
+	// 单条安装包行：点击下载，右侧按钮打开镜像源选择
+	const renderAssetRow = (
+		asset: NonNullable<GitHubRelease>["assets"][0],
+		platformKey: string,
+		isDownloading: boolean,
+	) => {
 		const arch = getArchitecture(asset.name);
 		const ext = getFileExtension(asset.name);
 		const isLLM = isLLMAsset(asset.name);
@@ -299,246 +314,292 @@ export function HomePage({ onStart }: HomePageProps) {
 		const displayName = platformKey === "macos" ? arch : `${arch} (${ext})`;
 		const fullName = `${displayName} · ${editionLabel}`;
 		return (
-			<div key={index} className="download-asset-wrapper">
+			<div key={asset.name} className="home-asset">
 				<button
+					type="button"
+					className="home-asset-main"
 					onClick={() => handleDownload(asset.browser_download_url, asset.name)}
-					className={`download-asset-btn${isDownloading ? " downloading" : ""}`}
 					disabled={isDownloading}
 				>
-					<div className="asset-icon">
+					<span className="home-asset-icon">
 						{isDownloading ? (
-							<Loader2 className="animate-spin" size={16} />
+							<Icons.loader2 size={16} className="spin" />
 						) : (
 							<Icons.download size={16} />
 						)}
-					</div>
-					<div className="asset-info">
-						<div className="asset-line">
-							<span className="asset-name">{displayName}</span>
-							<span className="asset-size">
-								{isDownloading ? "下载中..." : formatFileSize(asset.size)}
-							</span>
-						</div>
-						<div className="asset-line">
-							<span className={`asset-edition-badge ${isLLM ? "llm" : "standard"}`}>{editionLabel}</span>
-							<span className="asset-version">{release?.tag_name ?? ""}</span>
-						</div>
-					</div>
+					</span>
+					<span className="home-asset-info">
+						<span className="home-asset-name">{displayName}</span>
+						<span className="home-asset-meta">
+							<Badge tone={isLLM ? "accent" : "neutral"}>{editionLabel}</Badge>
+							<span className="home-asset-version">{release?.tag_name ?? ""}</span>
+							<span className="home-asset-size">{isDownloading ? "下载中…" : formatFileSize(asset.size)}</span>
+						</span>
+					</span>
 				</button>
-				<button
-					className="mirror-picker-btn"
-					title="选择下载源"
-					onClick={(e) => {
-						e.stopPropagation();
-						handleOpenMirrorPicker(asset.browser_download_url, asset.name, fullName, asset.size);
-					}}
+				<IconButton
+					label="选择下载源"
+					size="sm"
+					onClick={() => handleOpenMirrorPicker(asset.browser_download_url, asset.name, fullName, asset.size)}
 				>
 					<Icons.chevronDown size={14} />
-				</button>
+				</IconButton>
 			</div>
 		);
 	};
 
+	// 单条更新日志：首页列表与「完整更新日志」弹窗共用
+	const renderRelease = (rel: GitHubRelease, index: number) => (
+		<div key={`${rel.tag_name}-${index}`} className="home-release">
+			<div className="home-release-meta">
+				<span className="home-release-version">版本 {rel.tag_name}</span>
+				<span className="home-release-date">{new Date(rel.published_at).toLocaleDateString("zh-CN")}</span>
+				{index === 0 && <Badge tone="accent">最新</Badge>}
+			</div>
+			<div className="home-release-body">
+				{parseChangelogSimple(rel.body || "")}
+			</div>
+		</div>
+	);
+
 	return (
 		<div className="home-page">
-			<header className="app-header">
-				<div className="header-left">
-					<h1 className="app-title">
-						<a href="/" className="app-title-link">
-							<img src="/icons/icon.png" alt="" className="app-icon" />
-							AI排版校对助手
-						</a>
-					</h1>
-				</div>
-				<div className="header-center">
-				</div>
-				<div className="header-right">
+			<header className="home-topbar">
+				<a href="/" className="home-brand">
+					<img src="/icons/icon.png" alt="" className="home-brand-logo" />
+					<span className="home-brand-name">AI排版校对助手</span>
+				</a>
+				<div className="home-topbar-actions">
+					<Button variant="ghost" size="sm" onClick={() => setShowDownloadModal(true)}>
+						<Icons.download size={15} />
+						<span>下载</span>
+					</Button>
 					{onStart && (
-						<Button onClick={handleStartApp} icon={<Icons.book size={16} />}>
-							使用{targetLabel.edition}
+						<Button variant="primary" size="sm" onClick={handleStartApp}>
+							<Icons.book size={15} />
+							<span>使用{targetLabel.edition}</span>
 						</Button>
 					)}
-					<Button onClick={() => setShowDownloadModal(true)} icon={<Icons.download size={16} />}>
-						下载应用
-					</Button>
 				</div>
 			</header>
 
-			<section className="hero-section">
-				<div className="hero-content">
-					<div className="hero-icon">
-						<img src="/icons/icon.png" alt="Logo" />
-					</div>
-					<h1 className="hero-title">AI 排版校对助手</h1>
-					<p className="hero-subtitle">
-						智能校对 · 小说阅读 · 剧本改编
-					</p>
-					<p className="hero-description">
-						专为小说创作者打造的 AI 辅助工具，帮助您提升写作效率，让文字更加完美。
-					</p>
-
-					{onStart && (
-					<div className="hero-actions">
-						<button className="btn" onClick={handleStartApp}>
-							<Icons.book size={20} />
-							<span>{isWebBuild ? `立即体验网页版 V${WEB_VERSION}` : `立即体验 ${targetLabel.app}`}</span>
-						</button>
-						<button className="btn" onClick={() => setShowDiffModal(true)}>
-							<Icons.compare size={20} />
-							<span>文本对比</span>
-						</button>
-					</div>
-				)}
-				</div>
-				<div className="hero-decoration">
-					<div className="decoration-circle circle-1"></div>
-					<div className="decoration-circle circle-2"></div>
-					<div className="decoration-circle circle-3"></div>
-				</div>
-			</section>
-
-			<section className="features-section">
-				<h2 className="section-title">核心功能</h2>
-				<div className="features-grid">
-					{features.map((feature, index) => (
-						<div
-							key={index}
-							className={`feature-card ${feature.onClick ? "feature-card-clickable" : ""}`}
-							onClick={feature.onClick}
-						>
-							<div className="feature-icon">
-								<feature.icon size={28} />
-							</div>
-							<h3 className="feature-title">{feature.title}</h3>
-							<p className="feature-description">{feature.description}</p>
+			<main className="home-main">
+				<section className="home-hero">
+					<div className="home-hero-copy">
+						<h1 className="home-title">AI 排版校对助手</h1>
+						<p className="home-tagline">
+							专为小说创作者打造的 AI 校对与阅读工具，本地处理，数据不出设备。
+						</p>
+						<div className="home-actions">
+							{onStart && (
+								<Button variant="primary" size="lg" onClick={handleStartApp}>
+									<Icons.book size={16} />
+									<span>{isWebBuild ? `立即体验网页版 V${WEB_VERSION}` : `立即体验 ${targetLabel.app}`}</span>
+								</Button>
+							)}
+							<Button variant="outline" size="lg" onClick={() => setShowDiffModal(true)}>
+								<Icons.compare size={16} />
+								<span>文本对比</span>
+							</Button>
 						</div>
-					))}
-				</div>
-			</section>
-
-			<section className="about-section">
-				<h2 className="section-title">关于项目</h2>
-				<div className="about-content">
-					<p>
-						AI 排版校对助手是一款专为小说创作者设计的工具，集成了先进的 AI 技术，
-						帮助作者快速发现并修正文本中的各类问题。
-					</p>
-					<p>
-						项目完全开源，所有代码托管在 GitHub 上，欢迎贡献代码或提出建议。
-					</p>
-					<div className="about-links">
-						<a
-							href="https://github.com/HegeKen/novel-proofreader"
-							target="_blank"
-							rel="noopener noreferrer"
-							className="about-link"
-						>
-							<Icons.codeXml size={18} />
-							<span>GitHub</span>
-						</a>
-						<a
-							href="https://github.com/HegeKen/novel-proofreader/issues"
-							target="_blank"
-							rel="noopener noreferrer"
-							className="about-link"
-						>
-							<MessageSquare size={18} />
-							<span>反馈建议</span>
-						</a>
 					</div>
-				</div>
 
-				<div className="changelog-section">
-					<h3 className="changelog-title">更新日志</h3>
-					<div className="timeline">
-						{allReleases.length > 0 ? (
-							allReleases.map((rel, index) => (
-								<div key={index} className="timeline-item">
-									<div className="timeline-line">
-										<div className={`timeline-dot ${index === 0 ? 'timeline-dot-active' : ''}`}>
-											{index === 0 ? '+' : '✓'}
-										</div>
-										{index < allReleases.length - 1 && <div className="timeline-connector"></div>}
-									</div>
-									<div className="timeline-content">
-										<div className="timeline-header">
-											<span className="timeline-version">版本: {rel.tag_name}</span>
-											<span className="timeline-date">更新时间: {new Date(rel.published_at).toLocaleDateString("zh-CN")}</span>
-										</div>
-										<div className="timeline-body">
-											{parseChangelogSimple(rel.body || "")}
-										</div>
-									</div>
+					{/* 版本信息 */}
+					<aside className="home-version" aria-label="版本信息">
+						<div className="home-version-head">
+							<span>版本信息</span>
+							{loading ? (
+								<Spinner />
+							) : hasUpdate ? (
+								<Badge tone="accent">有新版本</Badge>
+							) : (
+								<Badge tone="success">已是最新</Badge>
+							)}
+						</div>
+						<div className="home-version-rows">
+							<div className="home-version-row">
+								<span className="home-version-key">当前版本</span>
+								<span className="home-version-val">{currentVersion ? `V${currentVersion}` : "—"}</span>
+							</div>
+							<div className="home-version-row">
+								<span className="home-version-key">最新版本</span>
+								<span className="home-version-val">{release?.tag_name ?? "—"}</span>
+							</div>
+							<div className="home-version-row">
+								<span className="home-version-key">运行平台</span>
+								<span className="home-version-val">{targetLabel.app}</span>
+							</div>
+							<div className="home-version-row">
+								<span className="home-version-key">更新时间</span>
+								<span className="home-version-val">
+									{release?.published_at ? new Date(release.published_at).toLocaleDateString("zh-CN") : "—"}
+								</span>
+							</div>
+						</div>
+						<div className="home-version-actions">
+							<Button variant="secondary" size="sm" block onClick={() => setShowDownloadModal(true)}>
+								<Icons.download size={15} />
+								<span>{hasUpdate ? "下载新版本" : "下载应用"}</span>
+							</Button>
+							<Button variant="ghost" size="sm" block onClick={() => setShowChangelogModal(true)}>
+								<Icons.history size={15} />
+								<span>全部更新日志</span>
+							</Button>
+						</div>
+					</aside>
+				</section>
+
+				<section className="home-features">
+					<div className="home-section-head">
+						<h2 className="home-section-title">核心功能</h2>
+						<span className="home-section-desc">完全开源，所有数据存储在本地</span>
+					</div>
+					<div className="home-feature-grid">
+						{features.map((feature, index) => {
+							const content = (
+								<>
+									<span className="home-feature-icon">
+										<feature.icon size={18} />
+									</span>
+									<span className="home-feature-title">
+										{feature.title}
+										{feature.onClick && <Icons.chevronRight size={14} />}
+									</span>
+									<span className="home-feature-desc">{feature.description}</span>
+								</>
+							);
+							return feature.onClick ? (
+								<button
+									key={index}
+									type="button"
+									className="home-feature home-feature--action"
+									onClick={feature.onClick}
+									title={feature.actionText}
+								>
+									{content}
+								</button>
+							) : (
+								<div key={index} className="home-feature">
+									{content}
 								</div>
-							))
-						) : (
-							<p className="changelog-empty">暂无更新日志</p>
+							);
+						})}
+					</div>
+				</section>
+
+				<section className="home-changelog">
+					<div className="home-section-head">
+						<h2 className="home-section-title">更新日志</h2>
+						{allReleases.length > 3 && (
+							<Button variant="ghost" size="sm" onClick={() => setShowChangelogModal(true)}>
+								<span>全部版本</span>
+								<Icons.chevronRight size={14} />
+							</Button>
 						)}
 					</div>
+					<div className="home-release-list">
+						{allReleases.length > 0 ? (
+							allReleases.slice(0, 3).map((rel, index) => renderRelease(rel, index))
+						) : (
+							<div className="ui-empty">
+								<span className="ui-empty-icon">
+									<Icons.history size={18} />
+								</span>
+								<span className="ui-empty-title">暂无更新日志</span>
+								<span className="ui-empty-hint">请检查网络，或稍后重试</span>
+							</div>
+						)}
+					</div>
+				</section>
+			</main>
+
+			<footer className="home-footer">
+				<span>© 2026 AI 排版校对助手 · 基于 React + Tauri 构建</span>
+				<div className="home-footer-links">
+					<a
+						href="https://github.com/HegeKen/novel-proofreader"
+						target="_blank"
+						rel="noopener noreferrer"
+						className="home-footer-link"
+					>
+						<Icons.codeXml size={14} />
+						<span>GitHub</span>
+					</a>
+					<a
+						href="https://github.com/HegeKen/novel-proofreader/issues"
+						target="_blank"
+						rel="noopener noreferrer"
+						className="home-footer-link"
+					>
+						<Icons.messageSquare size={14} />
+						<span>反馈建议</span>
+					</a>
 				</div>
-			</section>
+			</footer>
 
 			{/* 下载应用弹窗 */}
-			<Modal open={showDownloadModal} onClose={() => setShowDownloadModal(false)} title="下载应用" icon={<Icons.download size={16} />}>
-				<div className="config-section">
-					<div className="api-mirror-radio-group" role="radiogroup" aria-label="API 请求源">
-						<span className="api-mirror-radio-label">
-							<Icons.server size={14} />
-							API 源
-						</span>
-						{CORS_PROXIES.map((p, i) => (
-							<label
-								key={p.name}
-								className={`api-mirror-radio ${selectedApiProxyIndex === i ? "active" : ""}`}
-								title={p.description}
-							>
-								<input
-									type="radio"
-									name="api-proxy"
-									value={String(i)}
-									checked={selectedApiProxyIndex === i}
-									onChange={() => setSelectedApiProxyIndex(i)}
-								/>
-								<span>{p.name}</span>
-							</label>
-						))}
+			<Dialog
+				open={showDownloadModal}
+				onClose={() => setShowDownloadModal(false)}
+				title="下载应用"
+				icon={<Icons.download size={15} />}
+				size="lg"
+				footer={
+					<Button variant="secondary" onClick={() => setShowDownloadModal(false)}>
+						<Icons.close size={15} />
+						<span>关闭</span>
+					</Button>
+				}
+			>
+				<div className="home-dialog">
+					<div className="home-dialog-section">
+						<div className="home-dialog-row">
+							<span className="home-dialog-label">
+								<Icons.server size={14} />
+								API 源
+							</span>
+							<Segmented
+								value={String(selectedApiProxyIndex)}
+								onChange={(value) => setSelectedApiProxyIndex(Number(value))}
+								options={CORS_PROXIES.map((p, i) => ({ value: String(i), label: p.name }))}
+							/>
+						</div>
+						<p className="home-hint">{selectedApiProxy.description}</p>
 					</div>
-				</div>
-				{hasUpdate && release?.tag_name && (
-					<div className="config-section">
-						<p className="modal-description notice notice-warn">
-							🚀 发现新版本 {release.tag_name}，当前版本 {currentVersion}，建议更新以获取最新功能
+
+					{hasUpdate && release?.tag_name && (
+						<p className="home-notice home-notice--warn">
+							发现新版本 {release.tag_name}，当前版本 {currentVersion}，建议更新以获取最新功能
 						</p>
-					</div>
-				)}
-				{loading ? (
-					<div className="config-section">
-						<div className="loading-spinner">
-							<Loader2 className="animate-spin" size={24} />
+					)}
+
+					{loading ? (
+						<div className="home-loading">
+							<Spinner />
+							<span>正在获取版本信息…</span>
 						</div>
-					</div>
-				) : release?.assets && release.assets.length > 0 ? (
-					<>
-						<div className="config-section">
-							<p className="modal-description notice notice-info">
-								💡 如果 GitHub 官方源下载较慢，系统会自动尝试多个镜像加速源
+					) : release?.assets && release.assets.length > 0 ? (
+						<>
+							<p className="home-notice">
+								如果 GitHub 官方源下载较慢，系统会自动尝试多个镜像加速源
 							</p>
-						</div>
-						<div className="config-section">
-							<label className="platforms-toggle toggle-label-inline">
-								<span className="toggle-switch-small">
-									<input
-										type="checkbox"
-										checked={showAllPlatforms}
-										onChange={(e) => setShowAllPlatforms(e.target.checked)}
-									/>
-									<span className="toggle-slider-small"></span>
-								</span>
-								<span className="toggle-text-small">显示全部平台安装包{isWebBuild ? "（网页版默认开启）" : ""}</span>
-							</label>
-						</div>
-						<div className="config-section">
-							<div className="download-platforms-list">
+
+							<div className="home-switch-row">
+								<Switch
+									id="home-show-all-platforms"
+									checked={showAllPlatforms}
+									onCheckedChange={setShowAllPlatforms}
+								/>
+								<label
+									htmlFor="home-show-all-platforms"
+									className="home-switch-text"
+									onClick={() => setShowAllPlatforms(prev => !prev)}
+								>
+									显示全部平台安装包{isWebBuild ? "（网页版默认开启）" : ""}
+								</label>
+							</div>
+
+							<div className="home-platform-list">
 								{[
 									{ key: "macos", name: "macOS", icon: Icons.laptop },
 									{ key: "windows", name: "Windows", icon: Icons.monitor },
@@ -560,116 +621,120 @@ export function HomePage({ onStart }: HomePageProps) {
 										const bLLM = isLLMAsset(b.name) ? 1 : 0;
 										return aLLM - bLLM;
 									});
-									const assetPairs: typeof assets[] = [];
-									for (let i = 0; i < sortedAssets.length; i += 2) {
-										assetPairs.push(sortedAssets.slice(i, i + 2));
-									}
 									return (
-										<div key={platform.key} className="download-platform-section">
-											<div className="platform-header">
-												<platform.icon size={18} />
-												<span className="platform-name">{platform.name}</span>
+										<div key={platform.key} className="home-platform">
+											<div className="home-platform-head">
+												<platform.icon size={15} />
+												<span className="home-platform-name">{platform.name}</span>
 											</div>
-											<div className="platform-assets">
-												{assetPairs.map((pair, pairIndex) => (
-													<div key={pairIndex} className="asset-pair-row">
-														{pair.map((asset, assetIndex) =>
-															renderDownloadButton(asset, platform.key, pairIndex * 2 + assetIndex, downloadingAsset === asset.name)
-														)}
-														{pair.length === 1 && <div className="asset-pair-spacer" />}
-													</div>
-												))}
+											<div className="home-asset-list">
+												{sortedAssets.map(asset =>
+													renderAssetRow(asset, platform.key, downloadingAsset === asset.name)
+												)}
 											</div>
 										</div>
 									);
 								})}
 							</div>
+						</>
+					) : (
+						<div className="ui-empty">
+							<span className="ui-empty-icon">
+								<Icons.download size={18} />
+							</span>
+							<span className="ui-empty-title">暂无可用下载</span>
+							<span className="ui-empty-hint">请切换 API 源后重试</span>
 						</div>
-					</>
-				) : (
-					<div className="config-section">
-						<EmptyState
-							icon={<Icons.download size={24} />}
-							message="暂无可用下载"
-						/>
-					</div>
-				)}
-				<div className="character-actions-fab-wrapper">
-					<button className="btn" onClick={() => setShowDownloadModal(false)}>
-						<Icons.x size={18} />
-						<span>关闭</span>
-					</button>
+					)}
 				</div>
-			</Modal>
+			</Dialog>
 
 			{/* 镜像源选择弹窗 */}
-			<Modal open={!!mirrorPickerAsset} onClose={handleCloseMirrorPicker} title="选择下载源" icon={<Icons.download size={16} />}>
-				{mirrorPickerAsset && (
-					<>
-						<div className="config-section">
-							<div className="mirror-picker-info">
-								<span className="mirror-picker-file">{mirrorPickerAsset.displayName}</span>
-								<span className="mirror-picker-size">{formatFileSize(mirrorPickerAsset.size)}</span>
-							</div>
-						</div>
-						<div className="config-section">
-							<div className="mirror-picker-list">
-								{GITHUB_MIRRORS.map((mirror) => {
-									const mirrorKey = mirror.name;
-									const isDownloadingThis = downloadingMirror === mirrorKey;
-									const result = mirrorResults[mirrorKey];
-									return (
-										<button
-											key={mirrorKey}
-											className={`mirror-picker-item ${result === "success" ? "success" : ""} ${result === "error" ? "error" : ""}`}
-											onClick={() => handleMirrorDownload(mirror)}
-											disabled={isDownloadingThis || result === "success"}
-										>
-											<div className="mirror-picker-item-left">
-												<div className="mirror-picker-item-icon">
-													{isDownloadingThis ? (
-														<Loader2 className="animate-spin" size={18} />
-													) : result === "success" ? (
-														<CheckCircle2 size={18} />
-													) : result === "error" ? (
-														<XCircle size={18} />
-													) : (
-														<Icons.download size={18} />
-													)}
-												</div>
-												<div className="mirror-picker-item-info">
-													<span className="mirror-picker-item-name">{mirror.name}</span>
-													<span className="mirror-picker-item-desc">{mirror.description}</span>
-												</div>
-											</div>
-											{result === "success" && (
-												<span className="mirror-picker-item-status">下载成功</span>
-											)}
-											{result === "error" && (
-												<span className="mirror-picker-item-status error">下载失败</span>
-											)}
-										</button>
-									);
-								})}
-							</div>
-						</div>
-					</>
-				)}
-				<div className="character-actions-fab-wrapper">
-					<button className="btn" onClick={handleCloseMirrorPicker}>
-						<Icons.x size={18} />
+			<Dialog
+				open={!!mirrorPickerAsset}
+				onClose={handleCloseMirrorPicker}
+				title="选择下载源"
+				icon={<Icons.download size={15} />}
+				size="md"
+				footer={
+					<Button variant="secondary" onClick={handleCloseMirrorPicker}>
+						<Icons.close size={15} />
 						<span>关闭</span>
-					</button>
+					</Button>
+				}
+			>
+				{mirrorPickerAsset && (
+					<div className="home-dialog">
+						<div className="home-file-info">
+							<span className="home-file-name">{mirrorPickerAsset.displayName}</span>
+							<span className="home-file-size">{formatFileSize(mirrorPickerAsset.size)}</span>
+						</div>
+						<div className="home-mirror-list">
+							{GITHUB_MIRRORS.map((mirror) => {
+								const mirrorKey = mirror.name;
+								const isDownloadingThis = downloadingMirror === mirrorKey;
+								const result = mirrorResults[mirrorKey];
+								return (
+									<button
+										key={mirrorKey}
+										type="button"
+										className={`home-mirror${result === "success" ? " home-mirror--success" : ""}${result === "error" ? " home-mirror--error" : ""}`}
+										onClick={() => handleMirrorDownload(mirror)}
+										disabled={isDownloadingThis || result === "success"}
+									>
+										<span className="home-mirror-icon">
+											{isDownloadingThis ? (
+												<Icons.loader2 size={16} className="spin" />
+											) : result === "success" ? (
+												<Icons.checkCircle size={16} />
+											) : result === "error" ? (
+												<Icons.xCircle size={16} />
+											) : (
+												<Icons.download size={16} />
+											)}
+										</span>
+										<span className="home-mirror-info">
+											<span className="home-mirror-name">{mirror.name}</span>
+											<span className="home-mirror-desc">{mirror.description}</span>
+										</span>
+										{result === "success" && <span className="home-mirror-status">下载成功</span>}
+										{result === "error" && <span className="home-mirror-status home-mirror-status--error">下载失败</span>}
+									</button>
+								);
+							})}
+						</div>
+					</div>
+				)}
+			</Dialog>
+
+			{/* 完整更新日志弹窗 */}
+			<Dialog
+				open={showChangelogModal}
+				onClose={() => setShowChangelogModal(false)}
+				title="更新日志"
+				icon={<Icons.history size={15} />}
+				size="lg"
+				footer={
+					<Button variant="secondary" onClick={() => setShowChangelogModal(false)}>
+						<span>关闭</span>
+					</Button>
+				}
+			>
+				<div className="home-release-list">
+					{allReleases.length > 0 ? (
+						allReleases.map((rel, index) => renderRelease(rel, index))
+					) : (
+						<div className="ui-empty">
+							<span className="ui-empty-icon">
+								<Icons.history size={18} />
+							</span>
+							<span className="ui-empty-title">暂无更新日志</span>
+						</div>
+					)}
 				</div>
-			</Modal>
+			</Dialog>
 
 			<DiffModal open={showDiffModal} onClose={() => setShowDiffModal(false)} />
-
-			<footer className="footer">
-				<p>
-					© 2026 AI 排版校对助手 · 基于 React + Tauri 构建
-				</p>
-			</footer>
 		</div>
 	);
 }

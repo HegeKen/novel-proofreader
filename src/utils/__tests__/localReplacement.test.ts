@@ -55,13 +55,14 @@ const config: TTSConfig = {
 beforeEach(() => {
 	(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {};
 	useWordReplacementStore.setState({
+		enabled: true,
 		replacements: [{ id: "r1", original: "敏感", replacement: "温和" }],
 	});
 });
 
 afterEach(() => {
 	delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-	useWordReplacementStore.setState({ replacements: [] });
+	useWordReplacementStore.setState({ enabled: true, replacements: [] });
 	vi.mocked(invoke).mockClear();
 });
 
@@ -71,6 +72,14 @@ describe("本地 TTS 直接调用", () => {
 		const synthCall = vi.mocked(invoke).mock.calls.find(([cmd]) => cmd === "tts_local_synthesize");
 		expect(synthCall).toBeTruthy();
 		expect((synthCall![1] as { input: string }).input).toBe("这是温和内容。");
+	});
+
+	it("关闭敏感词替换后朗读文本保持原样", async () => {
+		useWordReplacementStore.setState({ enabled: false });
+		await synthesizeLocalSpeech("这是敏感内容。", config);
+		const synthCall = vi.mocked(invoke).mock.calls.find(([cmd]) => cmd === "tts_local_synthesize");
+		expect(synthCall).toBeTruthy();
+		expect((synthCall![1] as { input: string }).input).toBe("这是敏感内容。");
 	});
 
 	it("外部服务在 Tauri 环境走 Rust 代理", async () => {

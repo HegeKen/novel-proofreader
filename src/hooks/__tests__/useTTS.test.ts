@@ -117,8 +117,8 @@ vi.mock("../../utils/aiClient", async (importOriginal) => {
 
 const localTtsMocks = vi.hoisted(() => ({
 	isTauriRuntime: vi.fn(() => false),
-	ensureLocalTtsServer: vi.fn(async () => ({ port: 18800, started_secs: 0 })),
-	ensureVoiceDesignServer: vi.fn(async () => ({ port: 18801, started_secs: 0 })),
+	ensureLocalTtsReady: vi.fn(async () => ({ port: 18800, started_secs: 0 })),
+	ensureVoiceDesignReady: vi.fn(async () => ({ port: 18801, started_secs: 0 })),
 }));
 
 vi.mock("../../utils/localTts", () => localTtsMocks);
@@ -216,8 +216,8 @@ beforeEach(() => {
 	androidMocks.stopTtsService.mockClear();
 	androidMocks.updateTtsNotification.mockClear();
 	localTtsMocks.isTauriRuntime.mockReturnValue(false);
-	localTtsMocks.ensureLocalTtsServer.mockClear();
-	localTtsMocks.ensureVoiceDesignServer.mockClear();
+	localTtsMocks.ensureLocalTtsReady.mockClear();
+	localTtsMocks.ensureVoiceDesignReady.mockClear();
 
 	setChapter();
 	useConfigStore.setState((state) => ({
@@ -351,7 +351,7 @@ describe("useTTS 基础播放控制", () => {
 			await flush();
 		});
 
-		expect(localTtsMocks.ensureLocalTtsServer).toHaveBeenCalled();
+		expect(localTtsMocks.ensureLocalTtsReady).toHaveBeenCalled();
 	});
 });
 

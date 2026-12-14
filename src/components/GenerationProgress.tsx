@@ -24,34 +24,34 @@ interface GenerationProgressProps {
 /** 通用 AI 生成进度展示，消除各弹窗中的重复进度 UI */
 export function GenerationProgress({ phase, message, progress, elapsed, status, isRunning, onClose }: GenerationProgressProps) {
 	return (
-		<div className={`generation-progress ${status || "info"}`}>
-			<div className="generation-progress-header">
+		<div className={`gen-progress gen-progress--${status || "info"}`}>
+			<div className="gen-progress-header">
 				<Icons.brain size={16} />
-				<span className="generation-progress-phase">{phase}</span>
+				<span className="gen-progress-phase">{phase}</span>
 				{isRunning && (
-					<Icons.loader2 size={14} className="generation-spinner" />
+					<Icons.loader2 size={14} className="gen-progress-spinner spin" />
 				)}
 				{!isRunning && status && onClose && (
-					<button className="generation-progress-close" onClick={onClose}>
+					<button type="button" className="gen-progress-close" onClick={onClose} aria-label="关闭进度">
 						<Icons.x size={14} />
 					</button>
 				)}
 			</div>
-			<div className="generation-progress-bar">
+			<div className="gen-progress-bar">
 				<div
-					className="generation-progress-fill"
+					className="gen-progress-fill"
 					style={{ width: `${progress.total > 0 ? (progress.current / progress.total) * 100 : 0}%` }}
 				/>
 			</div>
-			<div className="generation-progress-footer">
-				<span className="generation-progress-message">{message}</span>
+			<div className="gen-progress-footer">
+				<span className="gen-progress-message">{message}</span>
 				{isRunning && elapsed !== undefined && (
-					<span className="generation-progress-counter">
+					<span className="gen-progress-counter">
 						已耗时 {formatElapsedTime(elapsed)}
 					</span>
 				)}
 				{progress.total > 1 && (
-					<span className="generation-progress-counter">{progress.current}/{progress.total}</span>
+					<span className="gen-progress-counter">{progress.current}/{progress.total}</span>
 				)}
 			</div>
 		</div>

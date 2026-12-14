@@ -47,6 +47,7 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         | "start_proofread_service"
         | "stop_proofread_service" => Ok(Value::Null),
         "macos_open_full_disk_access_settings" => Err("仅 macOS 桌面版支持该设置".to_string()),
+        "macos_check_full_disk_access" => Ok(Value::Bool(false)),
 
         // ---------------- 本地 LLM ----------------
         "llm_get_status" => blocking(llm_service::get_status).await,
@@ -234,6 +235,57 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         }
         "emotion_local_unload" => json_value(emotion::emotion_local_unload()),
 
+        // ---------------- 有声书音效代理 ----------------
+        "audiobook_fetch_sfx" => {
+            let url = str_arg(args, &["url"])?;
+            crate::sfx::audiobook_fetch_sfx(url).await.map(Value::String)
+        }
+
+        // ---------------- 本地音效库（按需抓取） ----------------
+        "sfx_library_status" => json_value(crate::sfx::library_status()),
+        "sfx_library_read" => {
+            let file = str_arg(args, &["file"])?;
+            crate::sfx::read_library_file(&file).map(Value::String)
+        }
+        "sfx_library_sync" => {
+            let force = opt_bool(args, &["force"]).unwrap_or(false);
+            let status = crate::sfx::sync_library(&SseSink, force).await?;
+            json_value(status)
+        }
+        "sfx_library_clear" => {
+            crate::sfx::clear_library()?;
+            Ok(Value::Null)
+        }
+
+        // ---------------- 多来源音效 ----------------
+        "sfx_remote_search" => {
+            let source = str_arg(args, &["source"])?;
+            let query = str_arg(args, &["query"])?;
+            let token = opt_string(args, &["token"]);
+            let page = opt_u32(args, &["page"]);
+            let items = crate::sfx::sfx_remote_search(source, query, token, page).await?;
+            vec_to_json(items)
+        }
+        "sfx_local_list" => json_value(crate::sfx::sfx_local_list()),
+        "sfx_local_import" => {
+            let paths = args
+                .get("paths")
+                .and_then(|value| value.as_array())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|item| item.as_str().map(|text| text.to_string()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let items = crate::sfx::sfx_local_import(paths)?;
+            vec_to_json(items)
+        }
+        "sfx_local_remove" => {
+            let file = str_arg(args, &["file"])?;
+            crate::sfx::sfx_local_remove(file)?;
+            Ok(Value::Null)
+        }
+
         other => Err(format!("Web 端暂不支持的命令: {other}")),
     }
 }
@@ -408,4 +460,13 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "emotion_local_import_dir",
     "emotion_local_analyze",
     "emotion_local_unload",
+    "audiobook_fetch_sfx",
+    "sfx_library_status",
+    "sfx_library_read",
+    "sfx_library_sync",
+    "sfx_library_clear",
+    "sfx_remote_search",
+    "sfx_local_list",
+    "sfx_local_import",
+    "sfx_local_remove",
 ];

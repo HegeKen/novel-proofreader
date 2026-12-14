@@ -5,6 +5,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Icons } from "./Icons";
+import { Modal } from "./Modal";
+import { Button } from "./Button";
+import { IconButton } from "./ui";
 import { completeServerSelection, useFilePickerStore, type FilePickerOptions } from "../stores/filePickerStore";
 import { listServerDir, listServerRoots, type ServerEntry, type ServerRoot } from "../lib/backend/serverFiles";
 import { logger } from "../utils/logger";
@@ -71,15 +74,6 @@ function ServerFilePickerContent({ options }: ContentProps) {
 		};
 	}, [currentPath]);
 
-	// Esc 关闭
-	useEffect(() => {
-		const handleKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") completeServerSelection(null);
-		};
-		window.addEventListener("keydown", handleKey);
-		return () => window.removeEventListener("keydown", handleKey);
-	}, []);
-
 	const roots = rootsResult.roots ?? [];
 	const isCurrentDir = dirResult?.path === currentPath;
 	const entries = isCurrentDir ? dirResult?.entries ?? EMPTY_ENTRIES : EMPTY_ENTRIES;
@@ -141,88 +135,83 @@ function ServerFilePickerContent({ options }: ContentProps) {
 	const title = options.title ?? (isDirectoryMode ? "选择服务器目录" : "选择服务器文件");
 
 	return (
-		<div
-			className="modal-overlay"
-			onMouseDown={(event) => {
-				if (event.target === event.currentTarget) completeServerSelection(null);
-			}}
+		<Modal
+			open
+			onClose={() => completeServerSelection(null)}
+			title={title}
+			icon={<Icons.server size={16} />}
+			size="md"
+			footer={
+				<>
+					<Button variant="ghost" onClick={() => completeServerSelection(null)}>
+						取消
+					</Button>
+					<Button variant="primary" onClick={handleConfirm}>
+						{isDirectoryMode ? "选择此目录" : "导入所选"}
+					</Button>
+				</>
+			}
 		>
-			<div className="config-modal server-picker-modal" role="dialog" aria-modal="true">
-				<div className="config-header">
-					<h2 className="config-title">
-						<span className="title-icon"><Icons.server size={18} /></span>
-						{title}
-					</h2>
-					<button className="close-btn" onClick={() => completeServerSelection(null)} title="关闭">
-						<Icons.close size={18} />
-					</button>
-				</div>
-				<div className="config-body">
-					{roots.length > 0 && (
-						<div className="server-picker-roots">
-							{roots.map((root) => (
-								<button
-									key={root.path}
-									className={`server-picker-root ${currentPath === root.path ? "active" : ""}`}
-									onClick={() => {
-										setCurrentPath(root.path);
-										setSelected([]);
-									}}
-									title={root.path}
-								>
-									<Icons.import size={14} />
-									{root.name}
-								</button>
-							))}
-						</div>
-					)}
-
-					<div className="server-picker-path">
-						<button className="server-picker-up" onClick={goUp} title="上一级">
-							<Icons.arrowLeft size={16} />
-						</button>
-						<span className="server-picker-path-text">{currentPath || "未选择目录"}</span>
-					</div>
-
-					<div className="server-picker-list">
-						{loading && <div className="server-picker-hint">加载中…</div>}
-						{!loading && error && <div className="server-picker-error">{error}</div>}
-						{!loading && !error && visibleEntries.length === 0 && (
-							<div className="server-picker-hint">该目录为空</div>
-						)}
-						{!loading && !error && visibleEntries.map((entry) => (
+			<div className="spicker-body">
+				{roots.length > 0 && (
+					<div className="spicker-roots">
+						{roots.map((root) => (
 							<button
-								key={entry.path}
-								className={`server-picker-item ${selected.includes(entry.path) ? "selected" : ""}`}
-								onClick={() => handleEntry(entry)}
-								onDoubleClick={() => {
-									handleEntry(entry);
-									if (!entry.isDir && !isDirectoryMode) {
-										completeServerSelection(entry.path);
-									}
+								key={root.path}
+								type="button"
+								className={`spicker-root${currentPath === root.path ? " is-active" : ""}`}
+								onClick={() => {
+									setCurrentPath(root.path);
+									setSelected([]);
 								}}
-								title={entry.path}
+								title={root.path}
 							>
-								<span className="server-picker-item-icon">
-									{entry.isDir ? <Icons.import size={16} /> : <Icons.file size={16} />}
-								</span>
-								<span className="server-picker-item-name">{entry.name}</span>
-								{entry.isDir && <Icons.chevronRight size={14} />}
-								{!entry.isDir && selected.includes(entry.path) && <Icons.check size={14} />}
+								<Icons.import size={14} />
+								{root.name}
 							</button>
 						))}
 					</div>
+				)}
 
-					<div className="server-picker-footer">
-						<button className="btn btn-secondary" onClick={() => completeServerSelection(null)}>
-							取消
+				<div className="spicker-path">
+					<IconButton size="sm" label="上一级" onClick={goUp}>
+						<Icons.arrowLeft size={16} />
+					</IconButton>
+					<span className="spicker-path-text">{currentPath || "未选择目录"}</span>
+				</div>
+
+				<div className="spicker-list">
+					{loading && <div className="spicker-hint">加载中…</div>}
+					{!loading && error && <div className="spicker-error">{error}</div>}
+					{!loading && !error && visibleEntries.length === 0 && (
+						<div className="spicker-hint">该目录为空</div>
+					)}
+					{!loading && !error && visibleEntries.map((entry) => (
+						<button
+							key={entry.path}
+							type="button"
+							className={`spicker-item${selected.includes(entry.path) ? " is-selected" : ""}`}
+							onClick={() => handleEntry(entry)}
+							onDoubleClick={() => {
+								handleEntry(entry);
+								if (!entry.isDir && !isDirectoryMode) {
+									completeServerSelection(entry.path);
+								}
+							}}
+							title={entry.path}
+						>
+							<span className="spicker-item-icon">
+								{entry.isDir ? <Icons.folder size={16} /> : <Icons.file size={16} />}
+							</span>
+							<span className="spicker-item-name">{entry.name}</span>
+							{entry.isDir && <Icons.chevronRight size={14} className="spicker-item-chevron" />}
+							{!entry.isDir && selected.includes(entry.path) && (
+								<Icons.check size={14} className="spicker-item-check" />
+							)}
 						</button>
-						<button className="btn btn-primary" onClick={handleConfirm}>
-							{isDirectoryMode ? "选择此目录" : "导入所选"}
-						</button>
-					</div>
+					))}
 				</div>
 			</div>
-		</div>
+		</Modal>
 	);
 }

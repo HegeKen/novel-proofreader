@@ -117,6 +117,11 @@ export interface TTSConfig {
 	externalTtsInstructions: string;
 	/** 合成语言 */
 	externalTtsLanguage: string;
+	// ── 小米 MiMo 云端 TTS 音色模式 ──
+	/** 预置音色（默认）、文本音色设计（mimo-v2.5-tts-voicedesign）或音色复刻（mimo-v2.5-tts-voiceclone） */
+	cloudVoiceMode?: "preset" | "voicedesign" | "voiceclone";
+	/** 音色复刻的全局参考音频路径（mp3/wav，角色自带参考音频时优先使用角色参考） */
+	cloudCloneRefPath?: string;
 }
 
 /** 校对引擎配置 */

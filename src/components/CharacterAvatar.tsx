@@ -1,12 +1,14 @@
 // ============================================================
-// 角色头像：性别渐变圆 + 名字首字；角色缺失时显示占位文字
+// 角色头像：姓氏首字 + 性别色调；角色缺失时显示占位文字
 // ============================================================
 import type { CharacterInfo } from "../types";
 
 interface CharacterAvatarProps {
 	character?: CharacterInfo | null;
-	/** 尺寸/场景样式类，如 avatar-circle、avatar-circle-sm、roleplay-msg-avatar */
-	className: string;
+	/** 尺寸/场景样式类，默认 char-avatar；其他模块仍可传入自己的类名 */
+	className?: string;
+	/** 预设尺寸（char-avatar--sm / --md / --lg） */
+	size?: "sm" | "md" | "lg";
 	/** 无角色时显示的占位文字 */
 	fallback?: string;
 	/** 无角色时的性别兜底类（默认 other） */
@@ -18,18 +20,19 @@ interface CharacterAvatarProps {
 
 export function CharacterAvatar({
 	character,
-	className,
+	className = "char-avatar",
+	size,
 	fallback = "?",
 	fallbackClass = "other",
 	textClassName,
 	onClick,
 }: CharacterAvatarProps) {
 	const text = character ? character.name.charAt(0) : fallback;
+	const classes = [className, size ? `char-avatar--${size}` : "", character ? character.gender : fallbackClass]
+		.filter(Boolean)
+		.join(" ");
 	return (
-		<span
-			className={`${className} ${character ? character.gender : fallbackClass}${onClick ? " clickable" : ""}`}
-			onClick={onClick}
-		>
+		<span className={classes + (onClick ? " clickable" : "")} onClick={onClick}>
 			{textClassName ? <span className={textClassName}>{text}</span> : text}
 		</span>
 	);

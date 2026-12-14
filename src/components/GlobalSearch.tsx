@@ -1,14 +1,15 @@
 // ============================================================
-// 跨小说全文搜索组件
+// 跨小说全文搜索组件（浮层结果列表 + 键盘导航）
 // ============================================================
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useNovelStore } from "../stores/novelStore";
 import { useUIStore } from "../stores/uiStore";
 import { useProofreadStore } from "../stores/proofreadStore";
 import { splitParagraphs, splitChapters } from "../utils/chapterSplit";
+import { registerBackHandler } from "../utils/mobileBack";
 import { Icons } from "./Icons";
-import { Modal } from "./Modal";
 import { Button } from "./Button";
+import { IconButton, Input } from "./ui";
 
 export interface SearchResult {
 	novelId: string;
@@ -28,6 +29,16 @@ export function GlobalSearch() {
 	const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
 	const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
 	const inputRef = useRef<HTMLInputElement>(null);
+	const resultsRef = useRef<HTMLDivElement>(null);
+
+	// Android 返回键：关闭搜索面板
+	useEffect(() => {
+		return registerBackHandler(() => {
+			if (!showSearch) return false;
+			setShowSearch(false);
+			return true;
+		});
+	}, [showSearch]);
 
 	const novels = useNovelStore((s) => s.novels);
 	const selectNovel = useNovelStore((s) => s.selectNovel);
@@ -121,6 +132,15 @@ export function GlobalSearch() {
 		}
 	}, [novels, selectNovel, setChapters, setCurrentChapterIndex, setReadingMode, setHighlightedParagraph]);
 
+	// 键盘导航：上下键移动高亮项
+	const moveMatch = useCallback((delta: number) => {
+		setCurrentMatchIndex((prev) => {
+			const next = prev + delta;
+			if (next < 0 || next >= searchResults.length) return prev;
+			return next;
+		});
+	}, [searchResults.length]);
+
 	// 快捷键处理
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
@@ -144,116 +164,170 @@ export function GlobalSearch() {
 		}
 	}, [showSearch]);
 
+	// 高亮项变化时滚动到可视区域
+	useEffect(() => {
+		if (!showSearch) return;
+		const container = resultsRef.current;
+		if (!container) return;
+		const item = container.querySelector<HTMLElement>(`[data-index="${currentMatchIndex}"]`);
+		item?.scrollIntoView({ block: "nearest" });
+	}, [showSearch, currentMatchIndex, searchResults.length]);
+
+	// 输入框内的键盘导航：↑↓ 切换高亮，Enter 打开当前结果
+	const handleInputKeyDown = useCallback(
+		(e: React.KeyboardEvent<HTMLInputElement>) => {
+			if (e.key === "ArrowDown") {
+				e.preventDefault();
+				moveMatch(1);
+			} else if (e.key === "ArrowUp") {
+				e.preventDefault();
+				moveMatch(-1);
+			} else if (e.key === "Enter") {
+				const target = searchResults[currentMatchIndex];
+				if (target) handleResultClick(target);
+			}
+		},
+		[moveMatch, searchResults, currentMatchIndex, handleResultClick],
+	);
+
 	return (
 		<>
 			<Button
+				variant="ghost"
+				size="sm"
 				onClick={() => setShowSearch(true)}
 				title="跨小说搜索 (Ctrl+F)"
-				icon={<Icons.search size={18} />}
+				icon={<Icons.search size={15} />}
 			>
 				全局搜索
 			</Button>
 
-			<Modal
-				open={showSearch}
-				onClose={() => setShowSearch(false)}
-				title="跨小说全文搜索"
-				icon={<Icons.search size={18} />}
-				portal
-				overlayClassName="global-search-overlay"
-				bodyClassName="global-search-body"
-			>
-				<div className="global-search-input-wrapper">
-					<Icons.search size={16} className="search-icon" />
-					<input
-						ref={inputRef}
-						type="text"
-						className="global-search-input"
-						placeholder="搜索所有已导入的小说..."
-						value={searchQuery}
-						onChange={(e) => {
-							setSearchQuery(e.target.value);
-							performSearch(e.target.value);
-						}}
+			{showSearch && (
+				<div className="search-layer">
+					{/* 点击遮罩关闭 */}
+					<div
+						className="search-layer-scrim"
+						onClick={() => setShowSearch(false)}
 					/>
-					{searchQuery && (
-						<button
-							className="global-search-clear"
-							onClick={() => {
-								setSearchQuery("");
-								performSearch("");
-							}}
-						>
-							<Icons.x size={14} />
-						</button>
-					)}
-				</div>
 
-				<div className="global-search-stats">
-					找到 {searchResults.length} 个匹配结果
-				</div>
-
-				<div className="global-search-results">
-					{searchResults.length === 0 ? (
-						<div className="global-search-empty">
-							<Icons.search size={24} />
-							<span>{searchQuery ? "未找到匹配结果" : "输入关键词开始搜索"}</span>
-						</div>
-					) : (
-						searchResults.map((result, index) => (
-							<div
-								key={index}
-								className={`global-search-result${index === currentMatchIndex ? " current" : ""}`}
-								onClick={() => handleResultClick(result)}
+					<div
+						className="search-float"
+						role="dialog"
+						aria-modal="true"
+						aria-label="跨小说全文搜索"
+					>
+						<div className="search-float-head">
+							<span className="search-float-title">
+								<Icons.search size={14} />
+								跨小说全文搜索
+							</span>
+							<IconButton
+								size="sm"
+								label="关闭搜索"
+								onClick={() => setShowSearch(false)}
 							>
-								<div className="result-novel">📚 {result.novelName}</div>
-								<div className="result-chapter">
-									<Icons.book size={14} />
-									{result.chapterTitle}
-									<span className="result-line-number">行 {result.lineNumber}</span>
-								</div>
-								<div className="result-text">
-									{result.text.slice(0, result.matchStart)}
-									<span className="match-highlight">
-										{result.text.slice(result.matchStart, result.matchEnd)}
-									</span>
-									{result.text.slice(result.matchEnd)}
-								</div>
-							</div>
-						))
-					)}
-				</div>
+								<Icons.close size={14} />
+							</IconButton>
+						</div>
 
-				{searchResults.length > 0 && (
-					<div className="global-search-nav">
-						<button
-							className="nav-btn"
-							onClick={() => {
-								if (currentMatchIndex > 0) {
-									setCurrentMatchIndex(currentMatchIndex - 1);
-								}
-							}}
-							disabled={currentMatchIndex === 0}
-						>
-							<Icons.chevronUp size={16} />
-						</button>
-						<span className="nav-info">
-							{currentMatchIndex + 1} / {searchResults.length}
-						</span>
-						<button
-							className="nav-btn"
-							onClick={() => {
-								if (currentMatchIndex < searchResults.length - 1) {
-									setCurrentMatchIndex(currentMatchIndex + 1);
-								}
-							}}
-							disabled={currentMatchIndex === searchResults.length - 1}
-						>
-							<Icons.chevronDown size={16} />
-						</button>
+						<div className="search-field">
+							<Icons.search size={14} className="search-field-icon" />
+							<Input
+								ref={inputRef}
+								inputSize="sm"
+								className="search-field-input"
+								placeholder="搜索所有已导入的小说…"
+								value={searchQuery}
+								onChange={(e) => {
+									setSearchQuery(e.target.value);
+									performSearch(e.target.value);
+								}}
+								onKeyDown={handleInputKeyDown}
+								aria-label="搜索关键词"
+							/>
+							{searchQuery && (
+								<IconButton
+									size="sm"
+									label="清空搜索"
+									className="search-field-clear"
+									onClick={() => {
+										setSearchQuery("");
+										performSearch("");
+									}}
+								>
+									<Icons.x size={13} />
+								</IconButton>
+							)}
+						</div>
+
+						<div className="search-meta">
+							找到 {searchResults.length} 个匹配结果
+						</div>
+
+						<div className="search-results" ref={resultsRef}>
+							{searchResults.length === 0 ? (
+								<div className="search-empty">
+									<Icons.search size={20} />
+									<span>{searchQuery ? "未找到匹配结果" : "输入关键词开始搜索"}</span>
+								</div>
+							) : (
+								searchResults.map((result, index) => (
+									<button
+										key={index}
+										type="button"
+										data-index={index}
+										className={`search-result${index === currentMatchIndex ? " is-active" : ""}`}
+										onClick={() => handleResultClick(result)}
+									>
+										<span className="search-result-head">
+											<span className="search-result-novel" title={result.novelName}>
+												{result.novelName}
+											</span>
+											<span className="search-result-chapter" title={result.chapterTitle}>
+												<Icons.book size={12} />
+												<span className="truncate">{result.chapterTitle}</span>
+											</span>
+											<span className="search-result-line">行 {result.lineNumber}</span>
+										</span>
+										<span className="search-result-text">
+											{result.text.slice(0, result.matchStart)}
+											<span className="search-mark">
+												{result.text.slice(result.matchStart, result.matchEnd)}
+											</span>
+											{result.text.slice(result.matchEnd)}
+										</span>
+									</button>
+								))
+							)}
+						</div>
+
+						{searchResults.length > 0 && (
+							<div className="search-footer">
+								<IconButton
+									size="sm"
+									label="上一个匹配"
+									onClick={() => moveMatch(-1)}
+									disabled={currentMatchIndex === 0}
+								>
+									<Icons.chevronUp size={14} />
+								</IconButton>
+								<span className="search-footer-count">
+									{currentMatchIndex + 1} / {searchResults.length}
+								</span>
+								<IconButton
+									size="sm"
+									label="下一个匹配"
+									onClick={() => moveMatch(1)}
+									disabled={currentMatchIndex === searchResults.length - 1}
+								>
+									<Icons.chevronDown size={14} />
+								</IconButton>
+								<span className="search-footer-hint">↑↓ 切换 · Enter 打开 · Esc 关闭</span>
+							</div>
+						)}
 					</div>
-				)}
-			</Modal>
+				</div>
+			)}
 		</>
 	);
 }

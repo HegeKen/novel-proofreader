@@ -1,7 +1,7 @@
 // ============================================================
 // 主布局 - Apple Liquid Glass Design
 // ============================================================
-import { useState, useEffect, useCallback, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { NovelList } from "./components/NovelList";
 import { ChapterNav } from "./components/ChapterNav";
 import { ReaderPanel } from "./components/ReaderPanel";
@@ -35,21 +35,31 @@ import type { CharacterInfo, NovelEvent } from "./types";
 import { getRoleName, RELATION_TYPE_OPTIONS } from "./utils/characterRoles";
 import { useMobile } from "./hooks/useMobile";
 import { ConfirmModal } from "./components/config/ConfirmModal";
+import { ModelLoadPromptModal } from "./components/ModelLoadPromptModal";
+import { useModelLoadPromptStore } from "./stores/modelLoadPromptStore";
+import { cancelModelLoad } from "./utils/modelLoadGate";
 import { FirstRunGuideModal } from "./components/FirstRunGuideModal";
 import { Button } from "./components/Button";
+import { DropdownMenu, TooltipProvider } from "./components/ui";
 import { getCurrentVersion } from "./utils/version";
 import { isSecureStorageEncrypted } from "./utils/secureStorage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { getBuildTarget } from "./lib/backend/runtime";
+import { runBackHandlers, setFallbackBackHandler } from "./utils/mobileBack";
 
 const ConfigModal = lazy(() => import("./components/ConfigModal").then(m => ({ default: m.ConfigModal })));
 type ConfigTab = import("./components/ConfigModal").ConfigTab;
 const CharacterSettings = lazy(() => import("./components/CharacterSettings").then(m => ({ default: m.CharacterSettings })));
 const RoleplayModal = lazy(() => import("./components/RoleplayModal").then(m => ({ default: m.RoleplayModal })));
+const AudiobookPanel = lazy(() => import("./components/AudiobookPanel").then(m => ({ default: m.AudiobookPanel })));
 const HomePage = lazy(() => import("./components/HomePage").then(m => ({ default: m.HomePage })));
 const ServerFilePickerModal = lazy(() => import("./components/ServerFilePickerModal").then(m => ({ default: m.ServerFilePickerModal })));
 
 type RightTab = "proofread" | "task";
-type MobileTab = "novels" | "chapters" | "reader" | "task" | "settings" | "roleplay";
+type MobileTab = "novels" | "chapters" | "reader" | "task" | "settings" | "roleplay" | "audiobook";
+
+/** 真实页面级 tab（roleplay / audiobook 为浮层面板，不进入返回历史） */
+const REAL_MOBILE_TABS: MobileTab[] = ["novels", "chapters", "reader", "task", "settings"];
 
 const VISITED_KEY = "proofreader_has_visited";
 
@@ -110,9 +120,34 @@ export default function App() {
 	// 首次启动（已进入主界面且未展示过引导）时弹出 AI 模型来源引导；关闭后置为已展示，故可直接派生
 	const showLocalGuide = !showHome && !localGuideShown;
 	const [showRoleplay, setShowRoleplay] = useState(false);
+	const [showAudiobook, setShowAudiobook] = useState(false);
 	const [rightTab, setRightTab] = useState<RightTab>("proofread");
 	const [mobileTab, setMobileTab] = useState<MobileTab>("novels");
 	const { isMobile, isTablet } = useMobile();
+
+	// ── 移动端返回键导航 ──
+	const mobileTabRef = useRef<MobileTab>("novels");
+	/** 页面级 tab 历史，用于逐级返回 */
+	const mobileTabHistoryRef = useRef<MobileTab[]>([]);
+	/** 打开有声书 / 角色扮演面板前的 tab，关闭时回到该 tab */
+	const panelReturnTabRef = useRef<MobileTab>("reader");
+	/** 上次按返回键的时间，用于双击退出 */
+	const lastBackAtRef = useRef(0);
+
+	useEffect(() => {
+		mobileTabRef.current = mobileTab;
+	}, [mobileTab]);
+
+	const switchMobileTab = useCallback((tab: MobileTab, recordHistory = true) => {
+		const current = mobileTabRef.current;
+		if (tab === current) return;
+		if (recordHistory && REAL_MOBILE_TABS.includes(current)) {
+			mobileTabHistoryRef.current.push(current);
+			if (mobileTabHistoryRef.current.length > 20) mobileTabHistoryRef.current.shift();
+		}
+		mobileTabRef.current = tab;
+		setMobileTab(tab);
+	}, []);
 
 	const [confirmModal, setConfirmModal] = useState<{
 		show: boolean;
@@ -367,9 +402,10 @@ export default function App() {
 		e.preventDefault();
 		setShowHome(true);
 		if (isMobile) {
-			setMobileTab("novels");
+			mobileTabHistoryRef.current = [];
+			switchMobileTab("novels", false);
 		}
-	}, [setShowHome, isMobile, setMobileTab]);
+	}, [setShowHome, isMobile, switchMobileTab]);
 
 	const handleVolumeKey = useCallback(
 		(e: KeyboardEvent) => {
@@ -575,362 +611,545 @@ export default function App() {
 		});
 	};
 
+	const closeAudiobook = useCallback(() => {
+		setShowAudiobook(false);
+		if (isMobile) switchMobileTab(panelReturnTabRef.current, false);
+	}, [isMobile, switchMobileTab]);
+
+	const closeRoleplay = useCallback(() => {
+		setShowRoleplay(false);
+		if (isMobile) switchMobileTab(panelReturnTabRef.current, false);
+	}, [isMobile, switchMobileTab]);
+
 	const handleMobileTabChange = (tab: MobileTab) => {
-		setMobileTab(tab);
+		switchMobileTab(tab);
 		if (tab === "task") {
 			setRightTab(tab);
 		}
-		// 角色扮演页面保留底部 tab 栏：切到其他 tab 时关闭角色扮演
+		// 角色扮演 / 有声书面板保留底部 tab：切到其他 tab 时关闭面板
 		setShowRoleplay(false);
+		setShowAudiobook(false);
 	};
 
+	// 返回键兜底：依次关闭弹窗浮层 → 退出阅读模式 → 回退 tab
+	const handleAppBack = useCallback((): boolean => {
+		// 内置模型加载确认弹窗置顶，返回键等价于取消任务
+		if (useModelLoadPromptStore.getState().open) {
+			cancelModelLoad();
+			return true;
+		}
+		if (confirmModal.show) {
+			if (confirmModal.onCancel) confirmModal.onCancel();
+			else setConfirmModal((prev) => ({ ...prev, show: false }));
+			return true;
+		}
+		if (configOpen) {
+			setConfigOpen(false);
+			return true;
+		}
+		if (showLocalGuide) {
+			handleCloseLocalGuide();
+			return true;
+		}
+		if (showCJKVariantModal) {
+			setShowCJKVariantModal(false);
+			return true;
+		}
+		if (showCharacterSettings) {
+			setShowCharacterSettings(null);
+			return true;
+		}
+		if (showAudiobook) {
+			closeAudiobook();
+			return true;
+		}
+		if (showRoleplay) {
+			closeRoleplay();
+			return true;
+		}
+		if (showMobileHeaderMenu) {
+			setShowMobileHeaderMenu(false);
+			return true;
+		}
+		if (readingMode) {
+			setReadingMode(false);
+			return true;
+		}
+		const previous = mobileTabHistoryRef.current.pop();
+		if (previous) {
+			switchMobileTab(previous, false);
+			return true;
+		}
+		return false;
+	}, [
+		confirmModal,
+		configOpen,
+		showLocalGuide,
+		handleCloseLocalGuide,
+		showCJKVariantModal,
+		showCharacterSettings,
+		setShowCharacterSettings,
+		showAudiobook,
+		closeAudiobook,
+		showRoleplay,
+		closeRoleplay,
+		showMobileHeaderMenu,
+		readingMode,
+		setReadingMode,
+		switchMobileTab,
+	]);
+
+	useEffect(() => {
+		setFallbackBackHandler(handleAppBack);
+		return () => setFallbackBackHandler(null);
+	}, [handleAppBack]);
+
+	// Android 返回键：注册后接管系统默认行为，连续两次返回退出 App
+	useEffect(() => {
+		if (getBuildTarget() !== "android") return;
+		let unregister: (() => Promise<void>) | null = null;
+		let disposed = false;
+		void import("@tauri-apps/api/app")
+			.then(async ({ onBackButtonPress, exit }) => {
+				const handle = await onBackButtonPress(() => {
+					if (runBackHandlers()) {
+						lastBackAtRef.current = 0;
+						return;
+					}
+					const now = Date.now();
+					if (now - lastBackAtRef.current < 2000) {
+						lastBackAtRef.current = 0;
+						void exit(0);
+						return;
+					}
+					lastBackAtRef.current = now;
+					useUIStore.getState().showToast("再按一次返回退出应用", "info");
+				});
+				if (disposed) {
+					void handle.unregister();
+					return;
+				}
+				unregister = () => handle.unregister();
+			})
+			.catch((error: unknown) => {
+				logger.errorGeneric("[Back]", "注册返回键监听失败:", error);
+			});
+		return () => {
+			disposed = true;
+			if (unregister) void unregister();
+		};
+	}, []);
+
 	return (
-		<div className="app">
-			{showHome ? (
-				<Suspense fallback={null}>
-					<ErrorBoundary>
-						<HomePage onStart={handleStartApp} />
-					</ErrorBoundary>
-				</Suspense>
-			) : (
-				<>
-					<header className="app-header">
-				<div className="header-left">
-					<h1 className="app-title">
-						<a href="/" onClick={handleTitleClick} className="app-title-link">
-							<img src="/icons/icon.png" alt="" className="app-icon" />
-							AI排版校对助手
-						</a>
-					</h1>
-				</div>
-				<div className="header-center">
-					<Button onClick={handleImport} aria-label="导入 TXT 或 EPUB 文件" icon={<Icons.import size={16} />}>
-							导入文件
-						</Button>
-						{currentNovelId && !isTablet && (
-							<>
-								<Button onClick={handleExportAsNew} icon={<Icons.save size={16} />}>
-									导出修改版本
-								</Button>
-								<Button onClick={handleExportEpub} title="导出为 EPUB 电子书" icon={<Icons.book size={16} />}>
-									导出 EPUB
-								</Button>
+		<TooltipProvider>
+			<div className="shell">
+				{showHome ? (
+					<Suspense fallback={null}>
+						<ErrorBoundary>
+							<HomePage onStart={handleStartApp} />
+						</ErrorBoundary>
+					</Suspense>
+				) : (
+					<>
+						<header className="shell-header">
+							<a href="/" onClick={handleTitleClick} className="shell-brand">
+								<img src="/icons/icon.png" alt="" />
+								<span className="shell-brand-name">AI排版校对助手</span>
+							</a>
+							<div className="shell-spacer" />
+							<div className="shell-actions">
 								<Button
-									onClick={handleSaveToOriginal}
-									icon={<Icons.fileOutput size={16} />}
+									variant="ghost"
+									size="sm"
+									onClick={handleImport}
+									icon={<Icons.import size={15} />}
 								>
-									保存到原文件
+									导入
 								</Button>
-								<Button
-									onClick={handleSaveCache}
-									title="手动保存当前进度到缓存"
-									icon={<Icons.cache size={16} />}
-								>
-									保存缓存
-									{lastCacheSaveTime && (
-										<span className="cache-time">
-											(
-											{new Date(lastCacheSaveTime).toLocaleTimeString("zh-CN", {
-												hour: "2-digit",
-												minute: "2-digit",
-											})}
-											)
-										</span>
-									)}
-								</Button>
-								<Button
-									onClick={handleExportAllData}
-									title="导出所有设置和校对结果"
-									icon={<Icons.downloadCloud size={16} />}
-								>
-									导出全部数据
-								</Button>
-								{!isMobile && (
-									<button
-										className="btn"
-										onClick={() => setShowRoleplay(true)}
-										title="角色扮演"
-									>
-										<Icons.messageSquare size={16} />
-										角色扮演
-									</button>
-								)}
-							</>
-						)}
-				</div>
-				<div className="header-right">
-					{(isMobile || isTablet) && currentNovelId ? (
-						<>
-							<GlobalSearch />
-							<Button
-								onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-								title={theme === "dark" ? "切换到亮色模式" : "切换到深色模式"}
-								aria-label={theme === "dark" ? "切换到亮色模式" : "切换到深色模式"}
-								icon={theme === "dark" ? <Icons.sun size={18} /> : <Icons.moon size={18} />}
-							>
-								{theme === "dark" ? "切换到亮色" : "切换到深色"}
-							</Button>
-							<Button onClick={() => openConfig()} aria-label="设置" icon={<Icons.bolt size={18} />}>
-								设置
-							</Button>
-							{/* 更多菜单：收纳低频操作 */}
-							<div className="header-more-wrapper">
-								<Button
-									onClick={() => setShowMobileHeaderMenu((v) => !v)}
-									aria-label="更多操作"
-									icon={<Icons.moreHorizontal size={18} />}
-								/>
-								{showMobileHeaderMenu && (
+								{currentNovelId && !isTablet && (
 									<>
-										<div className="header-menu-backdrop" onClick={() => setShowMobileHeaderMenu(false)} />
-										<div className="header-more-menu">
-											<button className="header-more-item" onClick={() => { handleExportNovel(); setShowMobileHeaderMenu(false); }}>
-												<Icons.download size={16} />
-												<span>导出整本小说</span>
-											</button>
-											<button className="header-more-item" onClick={() => { handleExportAsNew(); setShowMobileHeaderMenu(false); }}>
-												<Icons.save size={16} />
-												<span>导出修改版本</span>
-											</button>
-											<button className="header-more-item" onClick={() => { handleExportEpub(); setShowMobileHeaderMenu(false); }}>
-												<Icons.book size={16} />
-												<span>导出 EPUB</span>
-											</button>
-											<button className="header-more-item" onClick={() => { handleSaveToOriginal(); setShowMobileHeaderMenu(false); }}>
-												<Icons.fileOutput size={16} />
-												<span>保存到原文件</span>
-											</button>
-											<button className="header-more-item" onClick={() => { handleSaveCache(); setShowMobileHeaderMenu(false); }}>
-												<Icons.cache size={16} />
-												<span>保存缓存</span>
-											</button>
-											<button className="header-more-item" onClick={() => { handleExportAllData(); setShowMobileHeaderMenu(false); }}>
-												<Icons.downloadCloud size={16} />
-												<span>导出全部数据</span>
-											</button>
-											<button className="header-more-item" onClick={() => { setShowRoleplay(true); setShowMobileHeaderMenu(false); }}>
-												<Icons.messageSquare size={16} />
-												<span>角色扮演</span>
-											</button>
-										</div>
+										<div className="shell-actions-divider" />
+										<Button
+											variant="ghost"
+											size="sm"
+											onClick={handleExportAsNew}
+											icon={<Icons.save size={15} />}
+										>
+											导出修改版
+										</Button>
+										<Button
+											variant="ghost"
+											size="sm"
+											onClick={handleExportEpub}
+											title="导出为 EPUB 电子书"
+											icon={<Icons.book size={15} />}
+										>
+											导出 EPUB
+										</Button>
+										<Button
+											variant="ghost"
+											size="sm"
+											onClick={handleSaveToOriginal}
+											icon={<Icons.fileOutput size={15} />}
+										>
+											存回原文件
+										</Button>
+										<Button
+											variant="ghost"
+											size="sm"
+											onClick={handleSaveCache}
+											title="手动保存当前进度到缓存"
+											icon={<Icons.cache size={15} />}
+										>
+											保存缓存
+											{lastCacheSaveTime && (
+												<span className="shell-cache-time">
+													{new Date(lastCacheSaveTime).toLocaleTimeString("zh-CN", {
+														hour: "2-digit",
+														minute: "2-digit",
+													})}
+												</span>
+											)}
+										</Button>
+										{!isMobile && (
+											<>
+												<Button
+													variant="ghost"
+													size="sm"
+													onClick={() => setShowAudiobook(true)}
+													title="有声书配音编排"
+													icon={<Icons.bookAudio size={15} />}
+												>
+													有声书
+												</Button>
+												<Button
+													variant="ghost"
+													size="sm"
+													onClick={() => setShowRoleplay(true)}
+													title="角色扮演"
+													icon={<Icons.messageSquare size={15} />}
+												>
+													角色扮演
+												</Button>
+											</>
+										)}
 									</>
 								)}
 							</div>
-						</>
-					) : (
-						<>
-							<Button
-								onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-								title={theme === "dark" ? "切换到亮色模式" : "切换到深色模式"}
-								aria-label={theme === "dark" ? "切换到亮色模式" : "切换到深色模式"}
-								icon={theme === "dark" ? <Icons.sun size={18} /> : <Icons.moon size={18} />}
-							>
-								{theme === "dark" ? "切换到亮色" : "切换到深色"}
-							</Button>
-							<GlobalSearch />
-							<Button onClick={() => openConfig()} aria-label="设置" icon={<Icons.bolt size={18} />}>
-								设置
-							</Button>
-						</>
-					)}
-				</div>
-			</header>
-
-			<div className={`app-body ${isMobile && readingMode ? "app-body-reading-mode" : ""}`}>
-				<aside
-					className={`app-novel-list ${isMobile && mobileTab === "novels" ? "mobile-active" : ""} ${!isMobile && readingMode ? "hidden-panel" : ""}`}
-				>
-					<NovelList
-						onNovelSelect={() => isMobile && setMobileTab("chapters")}
-					/>
-				</aside>
-
-				<aside
-					className={`app-sidebar ${isMobile && mobileTab === "chapters" ? "mobile-active" : ""} ${!isMobile && readingMode ? "hidden-panel" : ""}`}
-				>
-					<ChapterNav
-						onChapterSelect={() => isMobile && setMobileTab("reader")}
-						onOpenCJKVariantScan={() => setShowCJKVariantModal(true)}
-					/>
-				</aside>
-
-				<main
-					className={`app-main ${rightTab === "task" ? "task-mode" : ""} ${isMobile && mobileTab === "reader" ? "mobile-fullscreen" : isMobile ? "hidden" : ""} ${!isMobile && readingMode ? "" : ""}`}
-				>
-					{isMobile && mobileTab === "reader" && (
-						<div className="mobile-reader-proofread">
-							<div className="mobile-reader-section">
-								<ReaderPanel showReadingModeToggle={true} isMobile={isMobile} onOpenEmotionSettings={() => openConfig("emotion")} />
+							<div className="shell-tools">
+								<GlobalSearch />
+								<Button
+									variant="ghost"
+									size="sm"
+									onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+									title={theme === "dark" ? "切换到亮色模式" : "切换到深色模式"}
+									aria-label={theme === "dark" ? "切换到亮色模式" : "切换到深色模式"}
+									icon={theme === "dark" ? <Icons.sun size={16} /> : <Icons.moon size={16} />}
+								>
+									{!isMobile && (theme === "dark" ? "亮色" : "深色")}
+								</Button>
+								<Button
+									variant="ghost"
+									size="sm"
+									onClick={() => openConfig()}
+									aria-label="设置"
+									title="设置"
+									icon={<Icons.settings size={16} />}
+								>
+									{!isMobile && "设置"}
+								</Button>
+								{(isMobile || isTablet) && currentNovelId && (
+									<DropdownMenu
+										open={showMobileHeaderMenu}
+										onOpenChange={setShowMobileHeaderMenu}
+										align="end"
+										items={[
+											{
+												label: "导出整本小说",
+												icon: <Icons.download size={15} />,
+												onSelect: () => handleExportNovel(),
+											},
+											{
+												label: "导出修改版本",
+												icon: <Icons.save size={15} />,
+												onSelect: () => handleExportAsNew(),
+											},
+											{
+												label: "导出 EPUB",
+												icon: <Icons.book size={15} />,
+												onSelect: () => handleExportEpub(),
+											},
+											{
+												label: "保存到原文件",
+												icon: <Icons.fileOutput size={15} />,
+												onSelect: () => handleSaveToOriginal(),
+											},
+											{
+												label: "保存缓存",
+												icon: <Icons.cache size={15} />,
+												onSelect: () => handleSaveCache(),
+											},
+											{
+												label: "导出全部数据",
+												icon: <Icons.downloadCloud size={15} />,
+												onSelect: () => handleExportAllData(),
+												separatorBefore: true,
+											},
+											{
+												label: "有声书配音",
+												icon: <Icons.bookAudio size={15} />,
+												onSelect: () => setShowAudiobook(true),
+												separatorBefore: true,
+											},
+											{
+												label: "角色扮演",
+												icon: <Icons.messageSquare size={15} />,
+												onSelect: () => setShowRoleplay(true),
+											},
+										]}
+										trigger={
+											<button type="button" className="ui-icon-btn ui-icon-btn--sm" aria-label="更多操作">
+												<Icons.moreHorizontal size={16} />
+											</button>
+										}
+									/>
+								)}
 							</div>
+						</header>
 
-							{!readingMode && (
-								<div className="mobile-proofread-section">
-									<div className="right-content">
-										<ProofreadPanel />
+						<div className={`shell-body${!isMobile && readingMode ? " is-reading" : ""}`}>
+							<aside
+								className={`shell-side shell-side--novels${isMobile && mobileTab === "novels" ? " is-active" : ""}`}
+							>
+								<NovelList onNovelSelect={() => isMobile && switchMobileTab("chapters")} />
+							</aside>
+
+							<aside
+								className={`shell-side shell-side--chapters${isMobile && mobileTab === "chapters" ? " is-active" : ""}`}
+							>
+								<ChapterNav
+									onChapterSelect={() => isMobile && switchMobileTab("reader")}
+									onOpenCJKVariantScan={() => setShowCJKVariantModal(true)}
+								/>
+							</aside>
+
+							<main className={`shell-main${isMobile && mobileTab === "reader" ? " is-active" : ""}`}>
+								{isMobile && mobileTab === "reader" ? (
+									<div className="mobile-workspace">
+										<div className="mobile-workspace-reader">
+											<ReaderPanel
+												showReadingModeToggle={true}
+												isMobile={isMobile}
+												onOpenEmotionSettings={() => openConfig("emotion")}
+											/>
+										</div>
+										{!readingMode && (
+											<div className="mobile-workspace-proof">
+												<ProofreadPanel />
+											</div>
+										)}
 									</div>
-								</div>
-							)}
-						</div>
-					)}
-					{!isMobile && <ReaderPanel showReadingModeToggle={true} isMobile={isMobile} onOpenEmotionSettings={() => openConfig("emotion")} />}
-				</main>
+								) : (
+									<ReaderPanel
+										showReadingModeToggle={true}
+										isMobile={isMobile}
+										onOpenEmotionSettings={() => openConfig("emotion")}
+									/>
+								)}
+							</main>
 
-				<aside
-					className={`app-right ${rightTab === "task" ? "task-mode" : ""} ${isMobile && mobileTab === "task" ? "mobile-active" : ""} ${!isMobile && readingMode ? "hidden-panel" : ""}`}
-				>
-					{isMobile && mobileTab === "task" ? (
-						<ScriptPanel />
-					) : (
-						<>
-							<div className="right-tabs">
-								<button
-									className={`tab-btn ${rightTab === "proofread" ? "active" : ""}`}
-									onClick={() => setRightTab("proofread")}
-								>
-									<Icons.search size={16} />
-									校对检测
-								</button>
-								<button
-									className={`tab-btn ${rightTab === "task" ? "active" : ""}`}
-									onClick={() => setRightTab("task")}
-								>
-									<Icons.script size={16} />
-									剧本改编
-								</button>
-							</div>
-							<div className="right-content">
-								{rightTab === "proofread" ? <ProofreadPanel /> : <ScriptPanel />}
-							</div>
-						</>
-					)}
-				</aside>
-			</div>
-
-			{isMobile && !(readingMode && mobileTab === "reader") && (
-				<>
-					<div className="mobile-tab-bar" role="tablist">
-						<button
-							className={`mobile-tab-btn ${mobileTab === "novels" ? "active" : ""}`}
-							onClick={() => handleMobileTabChange("novels")}
-							role="tab"
-							aria-selected={mobileTab === "novels"}
-							aria-label="小说列表"
-						>
-							<Icons.library size={18} />
-							<span>小说</span>
-						</button>
-						<button
-							className={`mobile-tab-btn ${mobileTab === "chapters" ? "active" : ""}`}
-							onClick={() => handleMobileTabChange("chapters")}
-							role="tab"
-							aria-selected={mobileTab === "chapters"}
-							aria-label="章节导航"
-						>
-							<Icons.list size={18} />
-							<span>章节</span>
-						</button>
-						<button
-							className={`mobile-tab-btn ${mobileTab === "reader" ? "active" : ""}`}
-							onClick={() => handleMobileTabChange("reader")}
-							role="tab"
-							aria-selected={mobileTab === "reader"}
-							aria-label="阅读校对"
-						>
-							<Icons.book size={18} />
-							<span>阅读</span>
-						</button>
-						<button
-							className={`mobile-tab-btn ${mobileTab === "task" ? "active" : ""}`}
-							onClick={() => handleMobileTabChange("task")}
-							role="tab"
-							aria-selected={mobileTab === "task"}
-							aria-label="剧本改编"
-						>
-							<Icons.script size={18} />
-							<span>剧本</span>
-						</button>
-						{currentNovelId && (
-							<button
-								className={`mobile-tab-btn ${showRoleplay ? "active" : ""}`}
-								onClick={() => { setMobileTab("roleplay"); setShowRoleplay(true); }}
-								role="tab"
-								aria-selected={showRoleplay}
-								aria-label="角色扮演"
+							<aside
+								className={`shell-aside${isMobile && mobileTab === "task" ? " is-active" : ""}`}
 							>
-								<Icons.messageSquare size={18} />
-								<span>角色</span>
-							</button>
+								{isMobile && mobileTab === "task" ? (
+									<ScriptPanel />
+								) : (
+									<>
+										<div className="shell-aside-tabs" role="tablist">
+											<button
+												className={`shell-aside-tab${rightTab === "proofread" ? " is-active" : ""}`}
+												onClick={() => setRightTab("proofread")}
+												role="tab"
+												aria-selected={rightTab === "proofread"}
+											>
+												<Icons.search size={15} />
+												校对检测
+											</button>
+											<button
+												className={`shell-aside-tab${rightTab === "task" ? " is-active" : ""}`}
+												onClick={() => setRightTab("task")}
+												role="tab"
+												aria-selected={rightTab === "task"}
+											>
+												<Icons.script size={15} />
+												剧本改编
+											</button>
+										</div>
+										<div className="shell-aside-content">
+											{rightTab === "proofread" ? <ProofreadPanel /> : <ScriptPanel />}
+										</div>
+									</>
+								)}
+							</aside>
+						</div>
+
+						{isMobile && !(readingMode && mobileTab === "reader") && (
+							<nav className="shell-mobile-nav" role="tablist">
+								<button
+									className={`shell-mobile-tab${mobileTab === "novels" ? " is-active" : ""}`}
+									onClick={() => handleMobileTabChange("novels")}
+									role="tab"
+									aria-selected={mobileTab === "novels"}
+									aria-label="小说列表"
+								>
+									<Icons.library size={18} />
+									<span>小说</span>
+								</button>
+								<button
+									className={`shell-mobile-tab${mobileTab === "chapters" ? " is-active" : ""}`}
+									onClick={() => handleMobileTabChange("chapters")}
+									role="tab"
+									aria-selected={mobileTab === "chapters"}
+									aria-label="章节导航"
+								>
+									<Icons.list size={18} />
+									<span>章节</span>
+								</button>
+								<button
+									className={`shell-mobile-tab${mobileTab === "reader" ? " is-active" : ""}`}
+									onClick={() => handleMobileTabChange("reader")}
+									role="tab"
+									aria-selected={mobileTab === "reader"}
+									aria-label="阅读校对"
+								>
+									<Icons.book size={18} />
+									<span>阅读</span>
+								</button>
+								<button
+									className={`shell-mobile-tab${mobileTab === "task" ? " is-active" : ""}`}
+									onClick={() => handleMobileTabChange("task")}
+									role="tab"
+									aria-selected={mobileTab === "task"}
+									aria-label="剧本改编"
+								>
+									<Icons.script size={18} />
+									<span>剧本</span>
+								</button>
+								{currentNovelId && (
+									<button
+										className={`shell-mobile-tab${showAudiobook ? " is-active" : ""}`}
+										onClick={() => {
+											if (REAL_MOBILE_TABS.includes(mobileTabRef.current)) {
+												panelReturnTabRef.current = mobileTabRef.current;
+											}
+											setShowRoleplay(false);
+											setShowAudiobook(true);
+											switchMobileTab("audiobook", false);
+										}}
+										role="tab"
+										aria-selected={showAudiobook}
+										aria-label="有声书配音"
+									>
+										<Icons.headphones size={18} />
+										<span>配音</span>
+									</button>
+								)}
+								{currentNovelId && (
+									<button
+										className={`shell-mobile-tab${showRoleplay ? " is-active" : ""}`}
+										onClick={() => {
+											if (REAL_MOBILE_TABS.includes(mobileTabRef.current)) {
+												panelReturnTabRef.current = mobileTabRef.current;
+											}
+											setShowAudiobook(false);
+											setShowRoleplay(true);
+											switchMobileTab("roleplay", false);
+										}}
+										role="tab"
+										aria-selected={showRoleplay}
+										aria-label="角色扮演"
+									>
+										<Icons.messageSquare size={18} />
+										<span>角色</span>
+									</button>
+								)}
+							</nav>
 						)}
-					</div>
-					
-				</>
-			)}
+					</>
+				)}
 
-			<Suspense fallback={null}>
-				{/* key 随开关变化重挂载，崩溃后重新打开可自愈；fallback=null 避免弹窗崩溃导致整页白屏 */}
-				<ErrorBoundary key={String(configOpen)} fallback={null}>
-					<ConfigModal open={configOpen} initialTab={configTab} onClose={() => setConfigOpen(false)} />
-				</ErrorBoundary>
-			</Suspense>
-			<FirstRunGuideModal
-				open={showLocalGuide}
-				onClose={handleCloseLocalGuide}
-				onOpenConfig={() => openConfig("ai")}
-			/>
-			<CJKVariantsModal
-				open={showCJKVariantModal}
-				onClose={() => setShowCJKVariantModal(false)}
-			/>
-			{showCharacterSettings && (
 				<Suspense fallback={null}>
-					<ErrorBoundary fallback={null}>
-						<CharacterSettings
-							novelId={showCharacterSettings}
-							novelName={novels.find(n => n.id === showCharacterSettings)?.name || ""}
-							onClose={() => setShowCharacterSettings(null)}
-						/>
+					{/* key 随开关变化重挂载，崩溃后重新打开可自愈；fallback=null 避免弹窗崩溃导致整页白屏 */}
+					<ErrorBoundary key={String(configOpen)} fallback={null}>
+						<ConfigModal open={configOpen} initialTab={configTab} onClose={() => setConfigOpen(false)} />
 					</ErrorBoundary>
 				</Suspense>
-			)}
-			{currentNovelId && showRoleplay && (
+				<FirstRunGuideModal
+					open={showLocalGuide}
+					onClose={handleCloseLocalGuide}
+					onOpenConfig={() => openConfig("ai")}
+				/>
+				<CJKVariantsModal
+					open={showCJKVariantModal}
+					onClose={() => setShowCJKVariantModal(false)}
+				/>
+				{showCharacterSettings && (
+					<Suspense fallback={null}>
+						<ErrorBoundary fallback={null}>
+							<CharacterSettings
+								novelId={showCharacterSettings}
+								novelName={novels.find((n) => n.id === showCharacterSettings)?.name || ""}
+								onClose={() => setShowCharacterSettings(null)}
+							/>
+						</ErrorBoundary>
+					</Suspense>
+				)}
+				{currentNovelId && showAudiobook && (
+					<Suspense fallback={null}>
+						<ErrorBoundary fallback={null}>
+							<AudiobookPanel
+								novelId={currentNovelId}
+								novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}
+								onClose={closeAudiobook}
+							/>
+						</ErrorBoundary>
+					</Suspense>
+				)}
+				{currentNovelId && showRoleplay && (
+					<Suspense fallback={null}>
+						<ErrorBoundary fallback={null}>
+							<RoleplayModal
+								novelId={currentNovelId}
+								novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}
+								show={showRoleplay}
+								isMobile={isMobile}
+								onClose={closeRoleplay}
+							/>
+						</ErrorBoundary>
+					</Suspense>
+				)}
 				<Suspense fallback={null}>
-					<ErrorBoundary fallback={null}>
-						<RoleplayModal
-							novelId={currentNovelId}
-							novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}
-							show={showRoleplay}
-							isMobile={isMobile}
-							onClose={() => setShowRoleplay(false)}
-						/>
-					</ErrorBoundary>
+					<ServerFilePickerModal />
 				</Suspense>
-			)}
-			<Suspense fallback={null}>
-				<ServerFilePickerModal />
-			</Suspense>
-			<ToastContainer
-				messages={toastMessages}
-				onClose={hideToast}
-			/>
-			<ConfirmModal
-				show={confirmModal.show}
-				title={confirmModal.title}
-				message={confirmModal.message}
-				danger={confirmModal.danger}
-				confirmText={confirmModal.confirmText}
-				cancelText={confirmModal.cancelText}
-				onConfirm={() => {
-					confirmModal.onConfirm();
-					setConfirmModal(prev => ({ ...prev, show: false }));
-				}}
-				onCancel={() => {
-					if (confirmModal.onCancel) confirmModal.onCancel();
-					else setConfirmModal(prev => ({ ...prev, show: false }));
-				}}
-			/>
-		</>
-	)}
-
-		</div>
+				<ModelLoadPromptModal />
+				<ToastContainer messages={toastMessages} onClose={hideToast} />
+				<ConfirmModal
+					show={confirmModal.show}
+					title={confirmModal.title}
+					message={confirmModal.message}
+					danger={confirmModal.danger}
+					confirmText={confirmModal.confirmText}
+					cancelText={confirmModal.cancelText}
+					onConfirm={() => {
+						confirmModal.onConfirm();
+						setConfirmModal((prev) => ({ ...prev, show: false }));
+					}}
+					onCancel={() => {
+						if (confirmModal.onCancel) confirmModal.onCancel();
+						else setConfirmModal((prev) => ({ ...prev, show: false }));
+					}}
+				/>
+			</div>
+		</TooltipProvider>
 	);
 }

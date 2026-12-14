@@ -10,16 +10,16 @@ import { sendChatCompletion, buildScriptUserPrompt, SCRIPT_SYSTEM_PROMPT, SCRIPT
 import { exportToFile } from "../utils/fileExport";
 import { EmptyState } from "./EmptyState";
 import { Icons } from "./Icons";
-import { Select } from "./Select";
+import { Badge, Button, Select, Spinner, Textarea } from "./ui";
 import { ScriptTTSPlayer, parseScriptContent } from "../utils/ttsService";
-import { buildVoiceDesignInstruction, externalVoiceForGender } from "../utils/ttsVoice";
+import { buildVoiceDesignInstruction, externalVoiceForGender, MIMO_VOICE_OPTIONS } from "../utils/ttsVoice";
 import { scriptToPlainText, parseScriptBlocks, parseScriptJSON, scriptJSONToBlocks, convertNonDialogueToNarrator, repairScriptContent } from "../utils/scriptMarkdown";
 import type { ScriptBlock, DialogueBlock } from "../utils/scriptMarkdown";
 import { ScriptRenderer } from "./ScriptRenderer";
 import { logger } from "../utils/logger";
+import { registerBackHandler } from "../utils/mobileBack";
 import type { ChatMessage } from "../utils/aiClient";
 import type { Chapter, AIConfig, CharacterInfo } from "../types";
-import { AutoResizeTextarea } from "./AutoResizeTextarea";
 
 interface ScriptSegment {
 	chapterTitle: string;
@@ -56,6 +56,15 @@ function ScriptPanelContent({
 	const [ttsPlaying, setTtsPlaying] = useState(false);
 	const [ttsProcessing, setTtsProcessing] = useState(false);
 	const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+
+	// Android 返回键：关闭音色设置浮层
+	useEffect(() => {
+		return registerBackHandler(() => {
+			if (!showVoiceSettings) return false;
+			setShowVoiceSettings(false);
+			return true;
+		});
+	}, [showVoiceSettings]);
 	const [currentDialogueIndex, setCurrentDialogueIndex] = useState(-1);
 	const [currentPlayingCharacter, setCurrentPlayingCharacter] = useState<string | undefined>(undefined);
 	const [reparseKey, setReparseKey] = useState(0);
@@ -571,128 +580,155 @@ function ScriptPanelContent({
 
 	return (
 		<>
-			<div className="task-header">
-				<h3>
+			<div className="script-header">
+				<h3 className="script-header-title">
 					<Icons.script size={16} />
 					剧本改编
 				</h3>
-				<span className="task-chapter">{chapter?.title}</span>
+				<span className="script-chapter">{chapter?.title}</span>
 			</div>
 
-			<div className="task-body">
-				<div className="task-section">
-					<div className="section-label">自定义提示词（可选）</div>
-					<AutoResizeTextarea
+			<div className="script-body">
+				<div className="script-section">
+					<label className="script-section-label" htmlFor="script-prompt">
+						自定义提示词（可选）
+					</label>
+					<Textarea
+						id="script-prompt"
 						value={prompt}
 						onChange={(e) => setPrompt(e.target.value)}
 						placeholder={SCRIPT_SYSTEM_PROMPT}
-						className="prompt-textarea"
+						className="script-prompt-input"
 						rows={4}
-						maxHeight={560}
 					/>
 				</div>
 
-				<div className="task-actions">
-					<button
-						className="btn-generate"
+				<div className="script-actions">
+					<Button
+						variant="primary"
+						size="lg"
+						block
+						className="script-generate-btn"
 						onClick={handleGenerate}
 						disabled={processing}
 					>
 						{processing ? (
 							<>
-								<span className="spinner"></span>
+								<Spinner />
 								<span>转换中...</span>
 							</>
 						) : (
-							<><Icons.play size={16} /> 按章节转换</>
+							<>
+								<Icons.play size={16} /> 按章节转换
+							</>
 						)}
-					</button>
+					</Button>
 				</div>
 
-				{error && <div className="task-error"><Icons.error size={14} /> {error}</div>}
+				{error && (
+					<div className="script-error" role="alert">
+						<Icons.error size={14} /> {error}
+					</div>
+				)}
 
 				{/* 结果区域 */}
-				<div className="task-result-wrapper">
+				<div className="script-result-wrapper">
 					{result.length > 0 ? (
 						<>
-							<div className="result-content">
-								<div className="result-summary">
-									<span className="summary-count">
+							<div className="script-result-content">
+								<div className="script-result-summary">
+									<span className="script-result-status">
 										章节转换完成
 										{currentPlayingCharacter && ttsPlaying && (
-											<span className="current-character-badge">
+											<Badge tone="accent" className="script-playing-badge">
 												正在朗读：{currentPlayingCharacter}
-											</span>
+											</Badge>
 										)}
 									</span>
 									<div className="script-tts-controls">
 										{ttsPlaying ? (
-											<button className="btn-script-tts stop" onClick={handleScriptTTSStop}>
+											<Button variant="danger" size="sm" onClick={handleScriptTTSStop}>
 												<Icons.pause size={14} /> 停止播放
-											</button>
+											</Button>
 										) : (
 											<>
-												<button className="btn-script-tts" onClick={() => handleEmotionTTS()} disabled={ttsProcessing}>
+												<Button
+													variant="secondary"
+													size="sm"
+													onClick={() => handleEmotionTTS()}
+													disabled={ttsProcessing}
+												>
 													{ttsProcessing ? (
 														<>
-															<span className="spinner"></span>
+															<Spinner />
 															<span>准备中...</span>
 														</>
 													) : (
-														<><Icons.bookHeadphones size={14} /> 情感朗读</>
+														<>
+															<Icons.bookHeadphones size={14} /> 情感朗读
+														</>
 													)}
-												</button>
-												<button className="btn-script-tts" onClick={handleScriptTTS} disabled={ttsProcessing} title="AI 增强情感配音">
+												</Button>
+												<Button
+													variant="secondary"
+													size="sm"
+													onClick={handleScriptTTS}
+													disabled={ttsProcessing}
+													title="AI 增强情感配音"
+												>
 													<Icons.sparkles size={14} /> AI增强
-												</button>
+												</Button>
 											</>
 										)}
-										<button
-											className={`btn-voice-settings ${showVoiceSettings ? "active" : ""}`}
+										<Button
+											variant="secondary"
+											size="sm"
+											className={`script-tts-btn${showVoiceSettings ? " is-active" : ""}`}
+											aria-pressed={showVoiceSettings}
 											onClick={() => setShowVoiceSettings(!showVoiceSettings)}
 										>
 											<Icons.volume size={14} /> 角色音色
-										</button>
-										<button className="btn-script-tts" onClick={handleReparse} title="修复 JSON 引号混用等问题后重新渲染">
+										</Button>
+										<Button
+											variant="secondary"
+											size="sm"
+											onClick={handleReparse}
+											title="修复 JSON 引号混用等问题后重新渲染"
+										>
 											<Icons.refresh size={13} /> 重新解析
-										</button>
+										</Button>
 									</div>
 								</div>
 								{showVoiceSettings && detectedCharacters.length > 0 && (
-									<div className="voice-settings-panel">
-										<div className="voice-settings-header">
-											<span>角色音色设置</span>
-											<span className="voice-settings-hint">为每个角色选择配音音色</span>
+									<div className="script-voice-panel">
+										<div className="script-voice-header">
+											<span className="script-voice-title">角色音色设置</span>
+											<span className="script-voice-hint">为每个角色选择配音音色</span>
 										</div>
-										<div className="voice-settings-list">
+										<div className="script-voice-list">
 											{detectedCharacters.map((character) => {
-											const recommendedVoice = getVoiceForCharacter(character);
-											const selectedVoice = ttsConfig.characterVoices[character] || recommendedVoice;
-											return (
-												<div key={character} className="voice-setting-item">
-													<span className="character-name">{character}</span>
-													<Select
-														value={selectedVoice}
-														onChange={(value) => handleCharacterVoiceChange(character, value)}
-														options={[
-															{ value: "冰糖", label: "冰糖（女）" },
-															{ value: "茉莉", label: "茉莉（女）" },
-															{ value: "苏打", label: "苏打（男）" },
-															{ value: "白桦", label: "白桦（男）" },
-															{ value: "Mia", label: "Mia（女英）" },
-															{ value: "Chloe", label: "Chloe（女英）" },
-															{ value: "Milo", label: "Milo（男英）" },
-															{ value: "Dean", label: "Dean（男英）" }
-														]}
-													/>
-												</div>
-											);
-										})}
+												const recommendedVoice = getVoiceForCharacter(character);
+												const selectedVoice =
+													ttsConfig.characterVoices[character] || recommendedVoice;
+												return (
+													<div key={character} className="script-voice-item">
+														<span className="script-voice-name">{character}</span>
+														<Select
+															className="script-voice-select"
+															value={selectedVoice}
+															onChange={(value) =>
+																handleCharacterVoiceChange(character, value)
+															}
+															options={MIMO_VOICE_OPTIONS}
+														/>
+													</div>
+												);
+											})}
 										</div>
 									</div>
 								)}
 								{result.map((seg, i) => (
-										<div  key={i} className="segment-content">
+									<div key={i} className="script-segment">
 										<ScriptRenderer
 											content={seg.content}
 											currentDialogueIndex={ttsPlaying ? currentDialogueIndex : -1}
@@ -704,15 +740,19 @@ function ScriptPanelContent({
 									</div>
 								))}
 							</div>
-							<div className="task-export-bar">
-								<button className="btn" onClick={handleCopyToClipboard} title="复制到剪贴板">
+							<div className="script-export-bar">
+								<Button
+									variant="secondary"
+									onClick={handleCopyToClipboard}
+									title="复制到剪贴板"
+								>
 									<Icons.copy size={16} />
 									<span>复制剧本</span>
-								</button>
-								<button className="btn" onClick={handleExport}>
+								</Button>
+								<Button variant="secondary" onClick={handleExport}>
 									<Icons.download size={16} />
 									<span>导出剧本</span>
-								</button>
+								</Button>
 							</div>
 						</>
 					) : (
@@ -741,7 +781,7 @@ export function ScriptPanel() {
 
 	if (!chapter) {
 		return (
-			<div className="task-panel empty">
+			<div className="script-panel script-panel--empty">
 				<EmptyState icon={<Icons.script size={48} />} message="导入文件后可使用剧本改编功能" />
 			</div>
 		);
@@ -749,7 +789,7 @@ export function ScriptPanel() {
 
 	// 使用章节 ID 作为 key，确保章节切换时重新挂载组件
 	return (
-		<div className="task-panel">
+		<div className="script-panel">
 			<ScriptPanelContent
 				key={chapter.id}
 				chapter={chapter}

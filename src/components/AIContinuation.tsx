@@ -1,3 +1,6 @@
+// ============================================================
+// AI 续写：章节列表末尾的续写入口 + 续写预览弹窗
+// ============================================================
 import { useState, useRef, useCallback } from "react";
 import { useNovelStore } from "../stores/novelStore";
 import { useCharacterStore } from "../stores/characterStore";
@@ -8,6 +11,7 @@ import { generateContinuation, buildRequestConfig } from "../utils/aiClient";
 import type { ContinuationParams } from "../utils/aiClient";
 import { Icons } from "./Icons";
 import { Modal } from "./Modal";
+import { Button } from "./ui/button";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 
 export function AIContinuation() {
@@ -145,58 +149,60 @@ export function AIContinuation() {
 
 	return (
 		<>
-			{/* 续写按钮 — 放在章节列表末尾 */}
-			<div className="chapter-list-continuation">
-				<button
-					className="chapter-list-continuation-btn"
-					onClick={handleGenerate}
-					disabled={isGenerating || chapters.length === 0}
-					title="AI续写"
-				>
-					{isGenerating ? (
-						<>
-							<span className="spinner"></span>
-							<span>AI续写中...</span>
-						</>
-					) : (
-						<>
-							<Icons.penLine size={16} />
-							<span>AI续写</span>
-						</>
-					)}
-				</button>
-			</div>
+			{/* 续写按钮 — 跟在最后一章标题行右侧 */}
+			<Button
+				variant="ghost"
+				size="sm"
+				className="reader-bridge-btn"
+				onClick={handleGenerate}
+				disabled={isGenerating || chapters.length === 0}
+				title="AI 续写最后一章"
+			>
+				{isGenerating ? (
+					<>
+						<Icons.loader2 size={13} className="spin" />
+						<span>续写中</span>
+					</>
+				) : (
+					<>
+						<Icons.penLine size={13} />
+						<span>续写</span>
+					</>
+				)}
+			</Button>
 
 			{/* 续写预览弹窗 — 全局渲染 */}
 			<Modal
 				open={showPreview}
 				onClose={handleCancel}
 				title="AI续写预览"
-				icon={<Icons.penLine size={18} />}
-				portal
+				icon={<Icons.penLine size={16} />}
+				size="lg"
 				footer={
 					<>
-						<button className="btn" onClick={handleCancel}>
+						<Button variant="ghost" onClick={handleCancel}>
 							<Icons.x size={14} />
 							<span>取消</span>
-						</button>
-						<button className="btn" onClick={handleApply}>
+						</Button>
+						<Button variant="primary" onClick={handleApply}>
 							<Icons.saveIcon size={14} />
 							<span>确认追加</span>
-						</button>
+						</Button>
 					</>
 				}
 			>
-				<div className="mb-3 text-xs text-neutral-400">
-					以下内容由AI根据角色设定、世界观和当前章节上下文生成，将追加到最后一章末尾。
+				<div className="ai-cont-preview">
+					<p className="ui-field-hint">
+						以下内容由AI根据角色设定、世界观和当前章节上下文生成，将追加到最后一章末尾。
+					</p>
+					<AutoResizeTextarea
+						className="ui-textarea ai-cont-content"
+						value={continuationContent}
+						readOnly
+						rows={20}
+						maxHeight={720}
+					/>
 				</div>
-				<AutoResizeTextarea
-					className="config-input continuation-content"
-					value={continuationContent}
-					readOnly
-					rows={20}
-					maxHeight={720}
-				/>
 			</Modal>
 		</>
 	);

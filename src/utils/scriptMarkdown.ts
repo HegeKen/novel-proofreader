@@ -4,6 +4,7 @@
 // ============================================================
 import type { ScriptJSON as ScriptJSONType, ScriptScene } from "../types";
 import { repairTruncatedJson } from "./aiClient";
+import { NON_CHARACTER_MARKERS, PERFORMANCE_WORDS } from "./scriptLexicon";
 
 export type ScriptBlock =
 	| { type: "title"; text: string }
@@ -18,9 +19,6 @@ export type ScriptBlock =
 	| { type: "narration"; text: string };
 
 export type DialogueBlock = Extract<ScriptBlock, { type: "dialogue" }>;
-
-// 非角色标记，解析对话时跳过
-const NON_CHARACTER_MARKERS = ["动作", "场景", "转场", "内心独白", "人物", "场景描述", "旁白"];
 
 /** 场景 JSON 结构 — 复用 types/index.ts 中的 ScriptScene，仅重写 blocks 类型以匹配本地 ScriptBlock 联合类型 */
 interface ScriptSceneJSON extends Omit<ScriptScene, "blocks"> {
@@ -40,22 +38,10 @@ function isAiIntro(line: string): boolean {
 }
 
 /**
- * 找到文本中第一个匹配的情绪词
+ * 找到文本中第一个匹配的情绪/语调词
  */
 function findEmotionWord(text: string): string | null {
-	const emotions = [
-		"怅然", "慵懒", "开心", "悲伤", "愤怒", "恐惧", "惊讶", "兴奋",
-		"委屈", "平静", "冷漠", "欣慰", "无奈", "愧疚", "释然", "嫉妒",
-		"厌倦", "忐忑", "动情", "尖锐", "鄙夷", "温柔", "高冷", "活泼",
-		"严肃", "俏皮", "深沉", "干练", "凌厉",
-		// 用于自然语言描述中的情绪/语调关键词
-		"压抑", "喘息", "颤抖", "哽咽", "低沉", "激动", "紧张", "轻松",
-		"疲惫", "虚弱", "坚定", "犹豫", "轻蔑", "嘲讽", "苦笑", "冷笑",
-		"叹息", "绝望", "焦虑", "烦躁", "暴躁", "温和", "亲切", "冷淡",
-		"沙哑", "嘶哑", "轻柔", "尖锐", "低沉", "高亢", "缓慢", "急促",
-		"扭曲", "嘶吼",
-	];
-	return emotions.find((e) => text.includes(e)) || null;
+	return PERFORMANCE_WORDS.find((word) => text.includes(word)) ?? null;
 }
 
 /**

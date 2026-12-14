@@ -6,6 +6,8 @@ pub mod external_tts;
 pub mod llm;
 pub mod local_tts;
 pub mod paths;
+pub mod sfx;
+pub mod sync;
 pub mod voice_design;
 
 #[cfg(feature = "web-server")]
@@ -52,9 +54,23 @@ pub fn run() {
             commands::start_proofread_service,
             commands::stop_proofread_service,
             commands::macos_open_full_disk_access_settings,
+            commands::macos_check_full_disk_access,
             // 全量备份与恢复
             backup::app_backup_export,
             backup::app_backup_import,
+            // 多端同步（局域网直连）
+            sync::sync_stage_begin,
+            sync::sync_stage_clear,
+            sync::sync_stage_reference_audio,
+            sync::sync_stage_manifest,
+            sync::sync_host_start,
+            sync::sync_host_info,
+            sync::sync_host_stop,
+            sync::sync_pull,
+            sync::sync_export_zip,
+            sync::sync_import_zip,
+            sync::sync_install_reference_audio,
+            sync::sync_inbox_clear,
             // 本地 LLM 命令
             commands::llm::llm_get_status,
             commands::llm::llm_load_model,
@@ -92,6 +108,20 @@ pub fn run() {
             emotion::emotion_local_import_dir,
             emotion::emotion_local_analyze,
             emotion::emotion_local_unload,
+            // 有声书音效代理（Rust 侧请求 sounddino，绕过 WebView CORS）
+            sfx::audiobook_fetch_sfx,
+            sfx::audiobook_export_project,
+            // 本地音效库（用户点击后按需抓取并保存到本地数据目录）
+            sfx::sfx_library_status,
+            sfx::sfx_library_read,
+            sfx::sfx_library_sync,
+            sfx::sfx_library_clear,
+            // 多来源音效：Freesound 检索、外部站点搜索页、本地音频导入
+            sfx::sfx_remote_search,
+            sfx::sfx_open_source_page,
+            sfx::sfx_local_import,
+            sfx::sfx_local_list,
+            sfx::sfx_local_remove,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

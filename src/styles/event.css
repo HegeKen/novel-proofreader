@@ -1,0 +1,954 @@
+/* ============================================================
+   小说大事记弹窗与角色关系图谱样式
+   覆盖：NovelEventModal（event-*）与 RelationshipGraph（graph-*）
+   全部颜色/圆角/阴影/间距/字号引用 design-tokens.css
+   ============================================================ */
+
+/* ── 大事记弹窗 ───────────────────────────────────────────── */
+
+.event-dialog {
+	max-width: calc(100vw - var(--sp-8));
+}
+
+.event-dialog-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-6);
+	padding: var(--sp-6) var(--modal-pad-x);
+	overflow-y: auto;
+}
+
+/* 表单 */
+.event-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+}
+
+.event-input-narrow {
+	max-width: 140px;
+}
+
+.event-characters-field {
+	min-width: 0;
+}
+
+.event-characters-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+	max-height: 180px;
+	overflow-y: auto;
+	padding: var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.event-character-item {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-3);
+	padding: var(--sp-2) var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface);
+	color: var(--fg);
+	font-size: var(--fs-sm);
+	cursor: pointer;
+	transition: border-color var(--duration) var(--ease),
+		background var(--duration) var(--ease);
+}
+
+.event-character-item:hover {
+	border-color: var(--line-strong);
+}
+
+.event-character-item:has([data-state="checked"]),
+.event-character-item:has(input:checked) {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+}
+
+.event-character-name {
+	display: inline-flex;
+	align-items: baseline;
+	gap: var(--sp-1);
+	color: var(--fg);
+	line-height: 1.5;
+}
+
+.event-character-role {
+	color: var(--fg-3);
+	font-size: var(--fs-xs);
+}
+
+.event-no-characters {
+	color: var(--fg-3);
+	font-size: var(--fs-sm);
+	line-height: 1.6;
+}
+
+.event-edit-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+	padding-top: var(--sp-5);
+	border-top: 1px solid var(--line);
+}
+
+.event-edit-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-4);
+	padding: var(--sp-6);
+	margin-top: var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--surface);
+}
+
+.event-edit-title {
+	margin: 0;
+	font-size: var(--fs-md);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+/* 补全模式 */
+.event-complete-panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+	padding: var(--sp-6);
+	border: 1px solid var(--accent-line);
+	border-radius: var(--r-lg);
+	background: var(--surface-2);
+}
+
+.event-complete-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+}
+
+.event-complete-title {
+	font-size: var(--fs-md);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.event-complete-info {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+	line-height: 1.6;
+}
+
+.event-complete-info > p {
+	margin: 0;
+}
+
+.event-complete-count {
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	white-space: nowrap;
+}
+
+.event-complete-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+	max-height: 320px;
+	overflow-y: auto;
+	padding-right: var(--sp-2);
+}
+
+.event-complete-item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-4);
+	padding: var(--sp-4) var(--sp-5);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface);
+	color: var(--fg);
+	font-size: var(--fs-sm);
+	line-height: 1.5;
+	cursor: pointer;
+	transition: border-color var(--duration) var(--ease),
+		background var(--duration) var(--ease);
+}
+
+.event-complete-item:hover {
+	border-color: var(--line-strong);
+}
+
+.event-complete-item:has([data-state="checked"]),
+.event-complete-item:has(input:checked) {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+}
+
+.event-complete-chapter {
+	flex: 1;
+	min-width: 0;
+	word-break: break-word;
+}
+
+.event-complete-volume {
+	color: var(--fg-3);
+	font-size: var(--fs-xs);
+}
+
+.event-complete-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--sp-3);
+	padding: var(--sp-10) var(--sp-6);
+	color: var(--fg-3);
+	font-size: var(--fs-sm);
+	text-align: center;
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-md);
+	background: var(--surface);
+}
+
+.event-complete-empty > p {
+	margin: 0;
+}
+
+.event-complete-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+}
+
+/* 列表 */
+.event-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+}
+
+.event-list-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+}
+
+.event-list-count {
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+}
+
+.event-list-complete-btn {
+	flex-shrink: 0;
+}
+
+.event-list-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--sp-3);
+	padding: var(--sp-12) var(--sp-8);
+	text-align: center;
+	color: var(--fg-3);
+	font-size: var(--fs-sm);
+	background: var(--surface-2);
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-md);
+}
+
+.event-list-empty > p {
+	margin: 0;
+}
+
+.event-row {
+	display: flex;
+	flex-direction: column;
+}
+
+.event-item {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-4);
+	padding: var(--sp-5) var(--sp-6);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	transition: border-color var(--duration) var(--ease);
+}
+
+.event-item:hover {
+	border-color: var(--line-strong);
+}
+
+.event-item-header {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+}
+
+.event-item-order {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	min-width: 22px;
+	height: 22px;
+	padding: 0 var(--sp-2);
+	border-radius: var(--r-full);
+	background: var(--surface-3);
+	color: var(--fg-2);
+	font-size: var(--fs-xs);
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+}
+
+.event-item-title {
+	flex: 1;
+	min-width: 0;
+	font-size: var(--fs-base);
+	font-weight: 600;
+	color: var(--fg);
+	line-height: 1.5;
+	word-break: break-word;
+}
+
+.event-item-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-shrink: 0;
+	margin-left: auto;
+}
+
+.event-action-danger {
+	color: var(--red);
+}
+
+.event-action-danger:hover {
+	background: var(--red-soft);
+	color: var(--red);
+}
+
+.event-item-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+	min-width: 0;
+}
+
+.event-item-meta {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.event-item-chapter,
+.event-item-time-info {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	line-height: 1.5;
+}
+
+.event-item-desc {
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+	line-height: 1.7;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.event-item-characters {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex-wrap: wrap;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.event-item-character-tag {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-badge);
+	background: var(--surface-3);
+	color: var(--fg-2);
+	font-size: var(--fs-2xs);
+	line-height: 1.6;
+}
+
+.event-delete-confirm {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+	padding: var(--sp-4) var(--sp-5);
+	border: 1px solid rgba(var(--red-rgb), 0.32);
+	border-radius: var(--r-md);
+	background: var(--red-soft);
+}
+
+.event-delete-confirm-text {
+	flex: 1;
+	min-width: 0;
+	font-size: var(--fs-sm);
+	color: var(--red);
+	line-height: 1.5;
+}
+
+.event-delete-confirm-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex-shrink: 0;
+}
+
+/* ── 关系图谱主视图 ───────────────────────────────────────── */
+
+.graph-container {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-4);
+	flex: 1;
+	min-height: 0;
+	height: 100%;
+}
+
+.graph-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+	padding: var(--sp-4) var(--sp-5);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.graph-toolbar-info {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-5);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	white-space: nowrap;
+}
+
+.graph-toolbar-controls {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex-wrap: wrap;
+	margin-left: auto;
+}
+
+.graph-scale-display {
+	min-width: 44px;
+	text-align: center;
+	font-size: var(--fs-xs);
+	color: var(--fg-2);
+	font-variant-numeric: tabular-nums;
+}
+
+.graph-filter {
+	width: 140px;
+	max-width: 100%;
+}
+
+.graph-filter-reset {
+	flex-shrink: 0;
+}
+
+.graph-viewport {
+	position: relative;
+	flex: 1;
+	min-height: 420px;
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--surface-2);
+	cursor: grab;
+	touch-action: none;
+	user-select: none;
+}
+
+.graph-viewport.is-dragging {
+	cursor: grabbing;
+}
+
+.graph-content {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	transform-origin: 0 0;
+}
+
+.graph-svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+	min-height: 420px;
+}
+
+/* 边 */
+.graph-edge {
+	cursor: pointer;
+}
+
+.graph-edge-line {
+	fill: none;
+	stroke: var(--graph-edge, var(--line-strong));
+	stroke-width: 1.5;
+	transition: stroke var(--duration) var(--ease);
+}
+
+.graph-edge:hover .graph-edge-line {
+	stroke: var(--accent);
+}
+
+.graph-edge-label-group {
+	cursor: pointer;
+}
+
+.graph-edge-label-bg {
+	fill: var(--surface);
+	stroke: var(--line-strong);
+	stroke-width: 1;
+	transition: stroke var(--duration) var(--ease);
+}
+
+.graph-edge-label-text {
+	fill: var(--fg-2);
+	font-family: var(--font-ui);
+	font-size: var(--fs-2xs);
+	pointer-events: none;
+}
+
+.graph-edge-label-group:hover .graph-edge-label-bg {
+	stroke: var(--accent);
+}
+
+.graph-edge-label-group:hover .graph-edge-label-text {
+	fill: var(--fg);
+}
+
+/* 节点 */
+.graph-node {
+	cursor: pointer;
+}
+
+.graph-node.is-dragging {
+	cursor: grabbing;
+}
+
+.graph-node-circle {
+	fill: var(--surface-3);
+	stroke: var(--line-strong);
+	stroke-width: 2;
+	transition: stroke var(--duration) var(--ease),
+		fill var(--duration) var(--ease),
+		stroke-width var(--duration) var(--ease);
+}
+
+.graph-node-circle.male {
+	fill: rgba(var(--role-male-rgb), 0.16);
+	stroke: var(--role-male);
+}
+
+.graph-node-circle.female {
+	fill: rgba(var(--role-female-rgb), 0.16);
+	stroke: var(--role-female);
+}
+
+.graph-node-circle.other {
+	fill: rgba(var(--role-other-rgb), 0.16);
+	stroke: var(--role-other);
+}
+
+.graph-node-circle.protagonist,
+.graph-node-circle.heroine {
+	stroke-width: 3;
+}
+
+.graph-node-circle.antagonist {
+	stroke-dasharray: 4 3;
+}
+
+.graph-node:hover .graph-node-circle {
+	stroke: var(--accent);
+}
+
+.graph-node-circle.is-focused,
+.graph-node.is-focused .graph-node-circle {
+	stroke: var(--accent);
+	stroke-width: 3;
+}
+
+.graph-node-name {
+	fill: var(--fg);
+	font-family: var(--font-ui);
+	font-size: var(--fs-xs);
+	font-weight: 600;
+	pointer-events: none;
+}
+
+.graph-role-indicator {
+	pointer-events: none;
+}
+
+.graph-role-badge {
+	fill: var(--surface);
+	stroke: var(--line-strong);
+	stroke-width: 1;
+}
+
+.graph-role-label {
+	fill: var(--fg-2);
+	font-family: var(--font-ui);
+	font-size: var(--fs-2xs);
+	pointer-events: none;
+}
+
+.graph-connection-indicator {
+	pointer-events: none;
+}
+
+.graph-connection-badge {
+	fill: var(--accent);
+	stroke: var(--surface);
+	stroke-width: 1.5;
+}
+
+.graph-connection-count {
+	fill: var(--on-accent);
+	font-family: var(--font-ui);
+	font-size: var(--fs-2xs);
+	font-weight: 600;
+	pointer-events: none;
+}
+
+/* 空状态 */
+.graph-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--sp-3);
+	flex: 1;
+	min-height: 320px;
+	padding: var(--sp-12);
+	text-align: center;
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-lg);
+	background: var(--surface-2);
+}
+
+.graph-empty-title {
+	margin: 0;
+	font-size: var(--fs-md);
+	font-weight: 600;
+	color: var(--fg-2);
+}
+
+.graph-empty-desc {
+	margin: 0;
+	font-size: var(--fs-sm);
+	color: var(--fg-3);
+	line-height: 1.6;
+}
+
+/* ── 关系编辑 / 关系列表弹窗 ──────────────────────────────── */
+
+.graph-relation-dialog {
+	max-width: calc(100vw - var(--sp-8));
+}
+
+.graph-relation-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-6);
+	padding: var(--sp-6) var(--modal-pad-x);
+	overflow-y: auto;
+}
+
+.graph-relation-section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+}
+
+.graph-relation-delete {
+	margin-right: auto;
+}
+
+.graph-relation-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-shrink: 0;
+}
+
+.graph-relation-action-danger {
+	color: var(--red);
+}
+
+.graph-relation-action-danger:hover {
+	background: var(--red-soft);
+	color: var(--red);
+}
+
+/* 昵称输入 */
+.graph-nickname-row {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+}
+
+.graph-nickname-input {
+	flex: 1;
+	min-width: 0;
+}
+
+.graph-nickname-add {
+	flex-shrink: 0;
+	padding: 0 var(--sp-4);
+}
+
+.graph-nickname-suggestions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-wrap: wrap;
+	margin-top: var(--sp-2);
+}
+
+.graph-nickname-suggestion {
+	height: var(--control-h-sm);
+	padding: 0 var(--sp-4);
+	font-size: var(--fs-xs);
+	flex-shrink: 0;
+}
+
+.graph-nickname-tags {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex-wrap: wrap;
+	margin-top: var(--sp-3);
+}
+
+.graph-nickname-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: 1px var(--sp-2) 1px var(--sp-4);
+	border: 1px solid var(--accent-line);
+	border-radius: var(--r-sm);
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: var(--fs-xs);
+	line-height: 1.6;
+	word-break: break-all;
+}
+
+.graph-nickname-remove {
+	width: 18px;
+	height: 18px;
+	color: inherit;
+}
+
+.graph-nickname-remove:hover {
+	background: rgba(var(--red-rgb), 0.16);
+	color: var(--red);
+}
+
+.graph-nickname-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-badge);
+	background: var(--surface-3);
+	color: var(--fg-2);
+	font-size: var(--fs-2xs);
+	line-height: 1.5;
+}
+
+/* 关系类型选择 */
+.graph-relation-types {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex-wrap: wrap;
+}
+
+.graph-relation-type {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: var(--sp-3) var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	color: var(--fg-2);
+	font-size: var(--fs-sm);
+	line-height: 1.4;
+	cursor: pointer;
+	transition: border-color var(--duration) var(--ease),
+		background var(--duration) var(--ease),
+		color var(--duration) var(--ease);
+}
+
+.graph-relation-type:hover {
+	border-color: var(--line-strong);
+}
+
+.graph-relation-type.is-checked {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.graph-custom-relation-input {
+	width: 100%;
+	min-height: 64px;
+}
+
+/* 关系列表 */
+.graph-relations-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-4);
+}
+
+.graph-relations-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--sp-3);
+	padding: var(--sp-10) var(--sp-6);
+	text-align: center;
+	color: var(--fg-3);
+	font-size: var(--fs-sm);
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.graph-relations-empty > p {
+	margin: 0;
+}
+
+.graph-relation-item {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	padding: var(--sp-5);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	transition: border-color var(--duration) var(--ease);
+}
+
+.graph-relation-item:hover {
+	border-color: var(--line-strong);
+}
+
+.graph-relation-item-info {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-4);
+	flex: 1;
+	min-width: 0;
+}
+
+.graph-relation-avatar {
+	flex-shrink: 0;
+}
+
+.graph-relation-details {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+	flex: 1;
+	min-width: 0;
+}
+
+.graph-relation-name {
+	font-size: var(--fs-base);
+	font-weight: 500;
+	color: var(--fg);
+	line-height: 1.5;
+}
+
+.graph-relation-nicknames {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex-wrap: wrap;
+}
+
+/* ── 响应式 ───────────────────────────────────────────────── */
+
+@media (max-width: 640px) {
+	.event-dialog-body,
+	.graph-relation-body {
+		padding: var(--sp-5) var(--sp-6);
+	}
+
+	.event-item {
+		padding: var(--sp-5);
+	}
+
+	.graph-toolbar {
+		align-items: flex-start;
+		flex-direction: column;
+	}
+
+	.graph-toolbar-controls {
+		margin-left: 0;
+	}
+
+	.graph-viewport,
+	.graph-svg {
+		min-height: 340px;
+	}
+
+	.graph-nickname-row {
+		flex-wrap: wrap;
+	}
+
+	.graph-nickname-input {
+		flex: 1 1 160px;
+	}
+}

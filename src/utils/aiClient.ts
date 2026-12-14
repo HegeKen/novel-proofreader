@@ -8,6 +8,10 @@ import { normalizeCJKVariants } from "./normalizeCJK";
 import { generateId } from "./id";
 import { useAppMetaStore } from "../stores/appMetaStore";
 import { ANOMALY_PROMPT_TEXT } from "./punctuationCheck";
+import { buildTtsLabelReference, DIALECT_LABELS, EMOTION_LABELS, TONE_LABELS } from "./emotionLexicon";
+import { NON_CHARACTER_MARKERS } from "./scriptLexicon";
+import { SFX_CATEGORY_GUIDES } from "./sfxLibrary";
+import { ensureBuiltinModelReadyForTask } from "./modelLoadGate";
 
 export interface ChatMessage {
 	role: "system" | "user" | "assistant";
@@ -760,7 +764,7 @@ export async function sendChatCompletionAuto(
 	}
 
 	if (localConfig.modelSource === "local-builtin") {
-		return callBuiltinChat(messages, signal);
+		return callBuiltinChat(messages, localConfig, signal);
 	}
 
 	// local-external：以本地服务端点和模型覆盖云端配置；API Key 可选（LM Studio 启用鉴权时必填）
@@ -789,8 +793,14 @@ export async function sendChatCompletionAuto(
  */
 async function callBuiltinChat(
 	messages: ChatMessage[],
+	localConfig: LocalModelConfig,
 	signal?: AbortSignal,
 ): Promise<string> {
+	if (signal?.aborted) {
+		throw new DOMException("请求已取消", "AbortError");
+	}
+	// 内置模型已启用但尚未加载时，先弹窗确认并自动加载，再继续推理
+	await ensureBuiltinModelReadyForTask(localConfig, signal);
 	if (signal?.aborted) {
 		throw new DOMException("请求已取消", "AbortError");
 	}
@@ -1299,8 +1309,8 @@ export const SCRIPT_SYSTEM_PROMPT = `你是剧本改编编剧。将小说章节�
 - type: 只能是 "scene-header" | "action" | "dialogue" | "narration" | "transition"
 - title: 场景标题，必须是能概括该场景核心内容的有意义标题（4-12字），如"雨夜重逢"、"密室审讯"，禁止使用"场景 1"、"场景 2"等无意义序号
 - character: 角色名必须与提供的角色列表完全一致
-- emotion: 情绪标签，从以下选择：怅然/慵懒/开心/悲伤/愤怒/恐惧/惊讶/兴奋/委屈/平静/冷漠/欣慰/无奈/愧疚/释然/嫉妒/厌倦/忐忑/动情
-- tone: 语调标签，从以下选择：温柔/高冷/活泼/严肃/俏皮/深沉/干练/凌厉
+- emotion: 情绪标签，从以下选择：怅然/慵懒/开心/悲伤/愤怒/恐惧/惊讶/兴奋/委屈/平静/冷漠/欣慰/无奈/愧疚/释然/嫉妒/厌倦/忐忑/动情/疲惫/困倦/满足/安心/甜蜜/撒娇/傲娇/害羞/尴尬/心虚/抱怨/得意/失落/恍惚/怀念/感慨/感动/泪目/哽咽/心疼/担忧/焦虑/慌乱/疑惑/无语/嫌弃/嘲讽/挑衅/不屑/坚定/决绝/绝望/暧昧/撩拨/娇嗔/妩媚/魅惑/缠绵/亲昵/含情/隐忍/压抑/自嘲/苦笑/娇喘/媚态/情欲/酥软/宠溺
+- tone: 语调标签，从以下选择：温柔/高冷/活泼/严肃/俏皮/深沉/干练/凌厉/慵懒/娇媚/妩媚/甜美/软糯/清冷/疏离/漫不经心/呢喃/耳语/气声/低吟/沙哑/魅惑/含情/缠绵/亲昵/撩人/暧昧/揶揄
 - text: 动作描述或对话内容，对话必须是角色说的话，口语化，加停顿和语气词
 - 引号规范：所有对话、对白、自白内容必须用单引号包裹，如 '你好吗？'，禁止使用双引号或中文引号
 - 转义字符：禁止使用任何转义字符（如 \\、"、\\\\），所有内容直接书写，不需要转义
@@ -1398,13 +1408,7 @@ export const SCRIPT_TTS_ENHANCE_SYSTEM_PROMPT = `你是有声书演播导演。�
 - 旁白/叙述用"我："格式
 - 仅输出标注后文本，无解释
 
-## 可用标签
-情绪：怅然/慵懒/开心/悲伤/愤怒/恐惧/惊讶/兴奋/委屈/平静/冷漠
-复合：欣慰/无奈/愧疚/释然/嫉妒/厌倦/忐忑/动情
-语调：温柔/高冷/活泼/严肃/俏皮/深沉/干练/凌厉
-音色：磁性/醇厚/清亮/空灵/稚嫩/苍老/甜美/沙哑
-方言：东北话/四川话/河南话/粤语/台湾腔/陕西话/吴语/湘语/赣语/客家话/闽语
-特殊：(唱歌)放在歌词前；[叹气][笑][颤抖]等音频标签可放在句中
+${buildTtsLabelReference()}
 
 ## 标签与语速选择指南（贴近生活）
 - 日常寒暄、闲聊：平静/温柔/活泼 + 语速5（不要用动情/凌厉）
@@ -1485,12 +1489,7 @@ export function cleanEnhancedScript(script: string): string {
 		}
 		
 		// 保留符合剧本格式的行
-		if (trimmed.includes('：') || 
-			trimmed.startsWith('场景') || 
-			trimmed.startsWith('动作') || 
-			trimmed.startsWith('转场') ||
-			trimmed.startsWith('内心独白') ||
-			trimmed.startsWith('旁白')) {
+		if (trimmed.includes('：') || NON_CHARACTER_MARKERS.some((marker) => trimmed.startsWith(marker))) {
 			scriptLines.push(line);
 		} else if (trimmed.startsWith('"') || trimmed.startsWith('“')) {
 			// 可能是被引号包裹的，去除引号
@@ -1523,13 +1522,7 @@ export const NOVEL_TTS_ENHANCE_SYSTEM_PROMPT = `你是有声书演播导演。�
 - 保持原文完整不变，仅在最前面加标签和语速
 - 仅输出标注后文本，无任何解释
 
-## 可用标签
-情绪：怅然/慵懒/开心/悲伤/愤怒/恐惧/惊讶/兴奋/委屈/平静/冷漠
-复合：欣慰/无奈/愧疚/释然/嫉妒/厌倦/忐忑/动情
-语调：温柔/高冷/活泼/严肃/俏皮/深沉/干练/凌厉
-音色：磁性/醇厚/清亮/空灵/稚嫩/苍老/甜美/沙哑
-方言：东北话/四川话/河南话/粤语/台湾腔/陕西话/吴语/湘语/赣语/客家话/闽语
-特殊：(唱歌)放在歌词前；[叹气][笑][颤抖]等音频标签可放在句中
+${buildTtsLabelReference()}
 
 ## 标签与语速选择指南（贴近生活）
 - 日常寒暄、闲聊：平静/温柔/活泼 + 语速5（不要用动情/凌厉）
@@ -1577,8 +1570,8 @@ export const READING_MODE_TTS_ENHANCE_SYSTEM_PROMPT = `你是小说有声书演�
 - 禁止把「当前段落」中不含的人名、名词写入 text
 
 ## 输出格式
-情绪/语调(选其一)：开心/悲伤/愤怒/恐惧/惊讶/兴奋/委屈/平静/冷漠/怅然/欣慰/无奈/愧疚/释然/嫉妒/厌倦/忐忑/动情/温柔/高冷/活泼/严肃/慵懒/俏皮/深沉/干练/凌厉。
-方言(如需)：东北话/四川话/河南话/粤语/台湾腔/陕西话/吴语/湘语/赣语/客家话/闽语
+情绪/语调(选其一)：${[...EMOTION_LABELS, ...TONE_LABELS].join("/")}。
+方言(如需)：${DIALECT_LABELS.join("/")}
 特殊标记：(唱歌)放在歌词前；[音频标签]如[叹气][笑][颤抖]插在句中。
 
 ## 语速建议（speed 字段，1-10 整数）
@@ -1683,12 +1676,20 @@ interface TextSegment {
 	tone: string;
 	text: string;
 	speed?: number;
+	/** 情绪判断置信度 0 - 1 */
+	emotionConfidence?: number;
+	/** 音效候选（有声书切分时返回） */
+	sfx?: unknown;
 }
 
 /** 段落情感分析结果类型 */
 export interface ParagraphEmotionResult {
 	characters: string[];
 	segments: TextSegment[];
+	/** 段落所属场景名（AI 场景识别，空字符串表示未识别） */
+	scene?: string;
+	/** 场景备注（环境特征，不超过 20 字） */
+	sceneNote?: string;
 }
 
 // ============================================================
@@ -1713,8 +1714,8 @@ export const READING_MODE_BATCH_TTS_ENHANCE_SYSTEM_PROMPT = `你是小说有声�
 - 段落之间禁止互相串用内容
 
 ## 输出格式
-情绪/语调(选其一)：开心/悲伤/愤怒/恐惧/惊讶/兴奋/委屈/平静/冷漠/怅然/欣慰/无奈/愧疚/释然/嫉妒/厌倦/忐忑/动情/温柔/高冷/活泼/严肃/慵懒/俏皮/深沉/干练/凌厉。
-方言(如需)：东北话/四川话/河南话/粤语/台湾腔/陕西话/吴语/湘语/赣语/客家话/闽语
+情绪/语调(选其一)：${[...EMOTION_LABELS, ...TONE_LABELS].join("/")}。
+方言(如需)：${DIALECT_LABELS.join("/")}
 特殊标记：(唱歌)放在歌词前；[音频标签]如[叹气][笑][颤抖]插在句中。
 
 ## 语速建议（speed 字段，1-10 整数）
@@ -1749,6 +1750,40 @@ export const READING_MODE_BATCH_TTS_ENHANCE_SYSTEM_PROMPT = `你是小说有声�
 - 默认情绪="平静"，语调="温柔"，speed=5
 - 【关键】必须覆盖从起始段落到章节结束的所有段落，index 与输入的段落编号一一对应，按顺序输出，一个都不能漏
 - 必须输出合法JSON`;
+
+/**
+ * 有声书段落智能切分系统提示词：
+ * 在阅读模式情感标注基础上，追加全量情绪对齐与音效素材匹配要求。
+ */
+export const AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT = `${READING_MODE_BATCH_TTS_ENHANCE_SYSTEM_PROMPT}
+
+## 有声书音效匹配扩展（优先级最高，覆盖上方输出格式）
+你现在同时是有声书音效设计师。每个 segment 除情绪 / 语调 / 语速外，还必须完成音效匹配与置信度评估。
+
+### 情绪取值
+情绪必须严格从 user 消息中的「全量情绪分类」里选择，禁止使用列表外的词或自造标签。
+
+### 逐段综合分析
+- 结合文本语义、语境氛围、角色语气、情节起伏、时间地点与动作描写判断
+- 音效只匹配当前 segment 原文中真实出现或明确暗示的声源与氛围，禁止跨场景、跨段落联想
+- 旁白中的环境 / 动作描写优先匹配音效；纯对话且无环境线索时不要强行添加
+- 音效全部来自 sounddino 音效库：你只输出 category（分类 id）与 query（中文检索词），具体音效由程序在全量目录中检索，禁止编造音效 ID
+- query 必须是 2-6 个字的具体名词，例如「雨声」「雷声」「剑斗」「马蹄声」「心跳」「篝火」，不要写句子或形容词堆砌
+- 多候选必须按匹配优先级从高到低排序，最多 3 项
+- 每项包含：category（sounddino 分类 id）、query（中文检索词）、confidence（0-1 置信度）、position（before/during/after）、duration（建议时长秒，1-30）、reason（不超过30字的匹配依据）
+- 当前段落没有合适音效时输出空数组 []
+
+### 场景识别（每个段落必须输出）
+- 为每个段落判断所属故事场景，输出 scene（2-6 字的地点 / 空间名词，如「咖啡厅」「雨夜小巷」「宗门大殿」「病房」）
+- 同一连续场景内所有段落的 scene 名称必须完全一致；只有地点、时间或氛围明显切换时才改用新场景名
+- scene 不得使用情绪词、动作或完整句子；无法判断时输出空字符串 ""
+- 可选 sceneNote：不超过 20 字，描述该场景的环境特征（如「午后，人声低语」「风雪交加的山道」）
+
+### 输出格式（整体仍为 {"paragraphs":[...]} 结构，仅在每个 segment 内追加字段）
+{"paragraphs":[{"index":0,"scene":"咖啡厅","sceneNote":"午后，人声低语","segments":[{"type":"narration","speaker":"旁白","emotion":"平静","emotionConfidence":0.85,"tone":"温柔","speed":5,"sfx":[{"category":"nature","query":"雨声","confidence":0.9,"position":"during","duration":8,"reason":"雨夜独处"}],"text":"(平静,温柔)夜色渐深。"}]}]}
+
+只输出 JSON 对象，不要输出 markdown 代码块或任何解释文字。`;
+
 
 /** 构建阅读模式批量TTS情感增强的user prompt */
 export function buildReadingModeBatchTTSEnhanceUserPrompt(
@@ -1807,12 +1842,197 @@ ${numberedParagraphs}
 8. 【语速建议】每个 segment 必须包含 speed 字段(1-10整数)：平静=5，激动=7-8，抒情=3-4，避免极端值1/10`;
 }
 
+/** 生成 sounddino 分类目录（供提示词注入） */
+function formatSfxCategoryCatalog(
+	categories: Array<{ id: string; name: string; count?: number }>,
+): string {
+	return categories
+		.map((category) => {
+			const count = category.count ? `（${category.count} 条）` : "";
+			const guide = SFX_CATEGORY_GUIDES[category.id] ?? "通用音效";
+			return `- ${category.id}｜${category.name}${count}：${guide}`;
+		})
+		.join("\n");
+}
+
+/** 有声书切分 Prompt 的附加选项 */
+export interface AudiobookSegmentPromptOptions {
+	/** 全量情绪分类 */
+	emotions: string[];
+	/** sounddino 音效分类目录（模型只输出分类与检索词） */
+	sfxCategories: Array<{ id: string; name: string; count?: number }>;
+	/** 分块分析时的衔接说明（上一批结尾、已识别角色等） */
+	contextNote?: string;
+}
+
+/**
+ * 构建有声书段落智能切分的 user prompt：
+ * 在通用情感分析 prompt 基础上注入全量情绪列表与 sounddino 音效分类。
+ */
+export function buildAudiobookSegmentUserPrompt(
+	paragraphs: string[],
+	startIndex: number,
+	configuredCharacters: Array<{ name: string; aliases: string[]; voice?: string; role?: string; relationTerms?: string[]; dialect?: string }>,
+	options: AudiobookSegmentPromptOptions,
+	novelEvents?: Array<{ title: string; description: string; chapter: string; timeInfo: string; volume?: string }>
+): string {
+	const base = buildReadingModeBatchTTSEnhanceUserPrompt(
+		paragraphs,
+		startIndex,
+		configuredCharacters,
+		novelEvents,
+	);
+	const emotions = options.emotions.join("、");
+	const catalog = formatSfxCategoryCatalog(options.sfxCategories);
+
+	return `${base}
+
+【全量情绪分类（emotion 只能从中选择，禁止使用列表外词条）】
+${emotions}
+
+【sounddino 音效分类（sfx.category 只能从中选择，sfx.query 为中文检索词）】
+${catalog}
+
+【有声书音效匹配要求】
+1. 逐段分析，每段最多 3 个音效候选，按匹配置信度从高到低排序
+2. 只匹配当前段落真实出现或明确暗示的声源，禁止跨场景、跨段落借用音效
+3. 纯对话且无环境线索时 sfx 输出 []，不要为了凑数强行匹配
+4. emotionConfidence 与 sfx[].confidence 均为 0-1 小数，保留两位
+5. 情绪必须严格来自上方全量情绪分类；sfx.category 必须严格来自上方分类，sfx.query 用 2-6 字具体名词，不得编造音效 ID
+6. 同一段落内多个 segment 可共享同一环境音，但需各自独立判断并给出置信度
+
+【场景识别要求】
+1. 结合整章上下文，为每个段落输出 scene（2-6 字地点 / 空间名词）与可选 sceneNote（≤20 字环境特征），放在段落对象上
+2. 同一连续场景内所有段落的 scene 必须完全一致；地点、时间或氛围明显切换时才更换场景名
+3. scene 不要使用情绪词、动作或完整句子；确实无法判断时输出空字符串 ""
+4. 每个段落只输出一个 scene，不要输出场景数组${options.contextNote ? `
+
+【前文衔接（仅用于判断角色与场景连续性，不要输出）】
+${options.contextNote}` : ""}`;
+}
+
+/**
+ * 有声书情绪语调补全系统提示词：
+ * 仅针对缺少标注的片段补充 emotion / tone / speed，不改动原文与说话人。
+ */
+export const AUDIOBOOK_EMOTION_FILL_SYSTEM_PROMPT = `你是小说有声书演播指导。用户会给出若干按编号排列的配音片段（含说话人、类型与原文），请为每个片段判断情绪、语调与语速。
+
+## 规则
+- emotion 必须从 user 消息中的「可选情绪」里选择一个，tone 必须从「可选语调」里选择一个，禁止自造标签
+- 贴近生活、自然真实，克制内敛，避免舞台腔和过度戏剧化；日常对话优先用"平静/温柔/无奈"等克制标签
+- 旁白默认 emotion="平静"、tone="自然"；只有大起大落处才换强情绪
+- speed 为 1-10 整数：平静=5，激动=7-8，抒情=3-4，避免极端值 1/10
+
+## 输出格式
+只输出 JSON 对象，不要 markdown 代码块或任何解释文字：
+{"segments":[{"index":0,"emotion":"平静","tone":"自然","speed":5}]}`;
+
+/** 情绪语调补全的输入片段 */
+export interface AudiobookEmotionFillInput {
+	index: number;
+	speaker: string;
+	type: "narration" | "dialogue";
+	text: string;
+}
+
+/** 构建情绪语调补全的 user prompt */
+export function buildAudiobookEmotionFillUserPrompt(
+	items: AudiobookEmotionFillInput[],
+	emotions: string[],
+	tones: string[],
+): string {
+	const list = items
+		.map((item) =>
+			`【片段 ${item.index}】说话人：${item.speaker}｜类型：${item.type === "narration" ? "旁白" : "对话"}\n${item.text}`,
+		)
+		.join("\n\n");
+
+	return `请为以下 ${items.length} 个配音片段补充情绪与语调标注。
+
+【可选情绪】
+${emotions.join("、")}
+
+【可选语调】
+${tones.join("、")}
+
+【待补充片段】
+${list}
+
+要求：
+1. 每个片段必须输出一条，index 与片段编号一一对应，不能遗漏
+2. emotion 只能从「可选情绪」中选择，tone 只能从「可选语调」中选择
+3. 只输出 JSON，不要输出任何解释性文字`;
+}
+
+/** 单个片段的情绪语调补全结果 */
+export interface AudiobookEmotionFillResult {
+	emotion?: string;
+	tone?: string;
+	speed?: number;
+}
+
+/** 解析情绪语调补全的 AI 响应，返回 片段编号 → 标注 的映射 */
+export function parseAudiobookEmotionFillResult(
+	response: string,
+): Map<number, AudiobookEmotionFillResult> {
+	const result = new Map<number, AudiobookEmotionFillResult>();
+
+	const tryParse = (text: string): Array<Record<string, unknown>> | null => {
+		try {
+			const parsed = JSON.parse(text) as { segments?: unknown };
+			if (parsed && Array.isArray(parsed.segments)) {
+				return parsed.segments.filter(
+					(item): item is Record<string, unknown> => !!item && typeof item === "object",
+				);
+			}
+		} catch {
+			// 忽略，尝试其他策略
+		}
+		return null;
+	};
+
+	let items: Array<Record<string, unknown>> | null = null;
+	const jsonMatch = response.match(/\{[\s\S]*\}/);
+	if (jsonMatch) {
+		items = tryParse(jsonMatch[0]);
+		if (!items) {
+			const repaired = repairTruncatedJson(jsonMatch[0]);
+			if (repaired) items = tryParse(repaired);
+		}
+	}
+	// 兜底：从截断的响应中逐个提取已完成的片段
+	if (!items) {
+		const objs = extractArrayObjects(response, "segments");
+		if (objs.length > 0) items = objs as Array<Record<string, unknown>>;
+	}
+	if (!items) return result;
+
+	for (const item of items) {
+		const index = typeof item.index === "number" ? item.index : -1;
+		if (index < 0) continue;
+		const emotion = typeof item.emotion === "string" ? item.emotion.trim() : "";
+		const tone = typeof item.tone === "string" ? item.tone.trim() : "";
+		const speed = typeof item.speed === "number" ? item.speed : undefined;
+		if (!emotion && !tone && speed === undefined) continue;
+		result.set(index, {
+			...(emotion ? { emotion } : {}),
+			...(tone ? { tone } : {}),
+			...(speed !== undefined ? { speed } : {}),
+		});
+	}
+	return result;
+}
+
 /** 批量段落情感分析结果类型（一次请求分析多段） */
 interface BatchParagraphEmotionResult {
 	paragraphs: Array<{
 		index: number;
 		characters: string[];
 		segments: TextSegment[];
+		/** 段落所属场景名 */
+		scene?: string;
+		/** 场景备注 */
+		sceneNote?: string;
 	}>;
 }
 
@@ -1852,6 +2072,8 @@ export function parseBatchParagraphEmotionResult(response: string): Map<number, 
 					index: typeof o.index === "number" ? o.index : -1,
 					characters: Array.isArray(o.characters) ? o.characters.filter((c): c is string => typeof c === "string") : [],
 					segments: Array.isArray(o.segments) ? o.segments.filter((s): s is TextSegment => !!s && typeof s === "object" && typeof (s as TextSegment).text === "string") : [],
+					scene: typeof o.scene === "string" ? o.scene : undefined,
+					sceneNote: typeof o.sceneNote === "string" ? o.sceneNote : undefined,
 				})).filter(p => p.index >= 0),
 			};
 		}
@@ -1861,14 +2083,470 @@ export function parseBatchParagraphEmotionResult(response: string): Map<number, 
 
 	for (const p of batch.paragraphs) {
 		if (typeof p.index === "number" && Array.isArray(p.segments)) {
+			const scene = typeof p.scene === "string" ? p.scene.trim() : "";
+			const sceneNote = typeof p.sceneNote === "string" ? p.sceneNote.trim() : "";
 			result.set(p.index, {
 				characters: Array.isArray(p.characters) ? p.characters.filter((c): c is string => typeof c === "string") : [],
 				segments: p.segments.filter((s): s is TextSegment => !!s && typeof s === "object" && typeof (s as TextSegment).text === "string"),
+				...(scene ? { scene } : {}),
+				...(sceneNote ? { sceneNote } : {}),
 			});
 		}
 	}
 
 	return result.size > 0 ? result : null;
+}
+
+// ============================================================
+// 有声书环境音编排 Prompt（AI 判断段首 / 段中 / 段末插入位置）
+// ============================================================
+
+export type AudiobookAmbiencePosition = "chapter" | "before" | "during" | "after";
+
+/** AI 返回的单条环境音建议（sounddino 分类 + 检索词） */
+export interface AudiobookAmbienceAdvice {
+	/** sounddino 分类 id（非法或未命中时按全库检索处理） */
+	category: string;
+	/** 中文检索词，由本地在全量音效目录中匹配具体音效 */
+	query: string;
+	position: AudiobookAmbiencePosition;
+	/** 锚定段落编号（before / during / after 必填，与输入段落编号一致） */
+	paragraphIndex?: number;
+	/** 覆盖段落数（默认 1） */
+	paragraphSpan?: number;
+	/** 建议音量 0-1 */
+	volume: number;
+	/** 段首 / 段尾独立插入时长（秒） */
+	duration?: number;
+	/** 简短理由，用于界面提示 */
+	reason?: string;
+}
+
+/** 有声书环境音系统提示词：判断哪里需要环境音 / 白噪音，以及插入位置 */
+export const AUDIOBOOK_AMBIENCE_SYSTEM_PROMPT = `你是小说有声书的音效导演。目标是用尽量少的音效建立空间感与氛围，而不是给每段都配背景声。
+
+## 判断流程（先判断，再选音效）
+1. 找具体声源：段落是否明确写到雨、雷、风、火、水、钟、车、枪、兵器、马蹄、脚步、虫鸟等能听出来的声音？有，就选对应具体音效。
+2. 找明确场景：没有具体声源，但场景清晰（山洞、海边、森林、街道、酒馆、列车、战场）时，可以选择一条该场景的底噪。
+3. 两者都没有：不要添加。不要习惯性加雨声、夜晚或白噪音来"凑氛围"。
+4. 只有整章确实需要声学铺底（纯独白、留白、悬念）时，才考虑一条白噪音。
+
+## 音效来源：sounddino 音效库（约 4 万条真实音效）
+你只输出 category（分类 id）与 query（中文检索词），具体音效由程序在全量目录中检索，禁止编造音效 ID。
+- category 必须从 user 消息给出的分类列表中选择，不确定时用最接近的一类
+- query 用 2-6 个字的具体名词，例如「雨声」「雷声」「海浪」「篝火」「剑斗」「马蹄声」「心跳」「白噪音」，不要写句子
+- 拿不准分类时也要给出尽量准确的 query，程序会自动全库检索
+
+## 位置选择
+- chapter：贯穿全章的同一场景（雨夜、森林、战场），每章最多 2 条，同类只留一条
+- before：进入新场景 / 转场 / 情绪铺垫，用一条独立音效开场
+- during：段内确有声音描写时叠加，同一段落最多 1 条
+- after：动作收尾 / 场景结束 / 余韵，用一条独立音效收束
+
+## 克制规则（硬性）
+- 全章建议 0-5 条；没有把握就不加，宁缺毋滥
+- 相邻段落同一场景合并为一条 chapter，不要逐段重复添加
+- 已有雨声、风声等具体环境音时，不要再叠加白噪音
+- 语义重复禁止（雨声 + 暴雨声）；可以互补组合（雷雨 = 雨声 + 雷声，风雪 = 风声 + 雪声），但同时生效不超过 3 条
+- 对白密集或情绪激烈的段落，环境音会盖住人声，除明确声源外不要添加
+- 白噪音每章最多 1 条，只用于没有具体声源、又需要声学铺底的段落，音量要明显低于人声
+
+## 参数
+- during 音量 0.10-0.22（必须低于人声）；chapter 0.15-0.28；before / after 0.2-0.35
+- before / after 的 duration 建议 2-8 秒，要能独立听清
+- reason 必须引用触发它的原文词（不超过 20 字），例如"原文：雨点砸在窗上"
+
+## 输出格式
+只输出 JSON，无 markdown、无解释：
+{"ambiences":[{"category":"nature","query":"雨声","position":"chapter","volume":0.22,"reason":"原文：雨点砸在窗上"},{"category":"nature","query":"雷声","position":"during","paragraph":3,"span":1,"volume":0.18,"reason":"原文：一声惊雷"}]}
+
+## 字段说明
+- category：sounddino 分类 id
+- query：中文检索词（2-6 字具体名词）
+- position：chapter / before / during / after
+- paragraph：段落编号（非 chapter 必填，与输入编号一致）
+- span：覆盖段落数，默认 1
+- volume：0.05-0.8
+- duration：before / after 的插入秒数，默认 4
+- reason：不超过 20 字
+- 若全章没有明确声源或场景，返回 {"ambiences":[]}`;
+
+/** 构建有声书环境音分析的 user prompt */
+export function buildAudiobookAmbienceUserPrompt(
+	paragraphs: string[],
+	categories: Array<{ id: string; name: string; count?: number }>,
+	startIndex = 0,
+): string {
+	const catalog = formatSfxCategoryCatalog(categories);
+	const numbered = paragraphs
+		.map((paragraph, index) => `【段落 ${startIndex + index}】\n${paragraph}`)
+		.join("\n\n");
+
+	return `请阅读以下章节段落，判断环境音 / 白噪音的插入位置。先逐段找"具体声源"，再判断"场景是否明确"，两者都没有就不要添加。
+
+【sounddino 音效分类（category 只能从中选择；query 为 2-6 字中文检索词，具体音效由程序在全量目录中检索）】
+${catalog}
+
+【章节段落】
+${numbered}
+
+要求：
+1. 每条建议只给出 category 与 query，不要输出音效 ID；query 用具体名词，如「雨声」「篝火」「剑斗」
+2. 没有明确声源或场景的段落不要添加；不要习惯性加雨声、夜晚或白噪音
+3. 非 chapter 的 paragraph 必须使用上面给出的段落编号
+4. 相邻段落同一场景合并为一条 chapter，不要重复叠加同类音效；同义检索词只保留一条
+5. 白噪音每章最多 1 条，且已有具体环境音时不再叠加
+6. 全章建议 0-5 条，宁缺毋滥；只输出 JSON：{"ambiences":[...]}，不要任何解释文字`;
+}
+
+/** 解析 AI 环境音建议，收敛分类、检索词、位置与参数 */
+export function parseAudiobookAmbienceResult(
+	response: string,
+	categoryIds: string[],
+	paragraphCount: number,
+): AudiobookAmbienceAdvice[] | null {
+	const allowedCategories = new Set(categoryIds);
+	const allowedPositions = new Set<AudiobookAmbiencePosition>(["chapter", "before", "during", "after"]);
+	/** 数量约束：chapter 最多 2 条，同一段落 during 最多 1 条 */
+	const MAX_CHAPTER = 2;
+	const MAX_TOTAL = 8;
+	let chapterCount = 0;
+	const duringParagraphs = new Set<number>();
+
+	const tryParse = (text: string): { ambiences: unknown[] } | null => {
+		try {
+			const parsed = JSON.parse(text) as { ambiences?: unknown };
+			if (parsed && Array.isArray(parsed.ambiences)) return { ambiences: parsed.ambiences };
+		} catch {
+			// 忽略，尝试其他策略
+		}
+		return null;
+	};
+
+	let data: { ambiences: unknown[] } | null = null;
+	const jsonMatch = response.match(/\{[\s\S]*\}/);
+	if (jsonMatch) {
+		data = tryParse(jsonMatch[0]);
+		if (!data) {
+			const repaired = repairTruncatedJson(jsonMatch[0]);
+			if (repaired) data = tryParse(repaired);
+		}
+	}
+	if (!data) {
+		const objects = extractArrayObjects(response, "ambiences");
+		if (objects.length > 0) data = { ambiences: objects };
+	}
+	if (!data) return null;
+
+	const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+	const advices: AudiobookAmbienceAdvice[] = [];
+	const seen = new Set<string>();
+	for (const raw of data.ambiences) {
+		if (!raw || typeof raw !== "object") continue;
+		if (advices.length >= MAX_TOTAL) break;
+		const item = raw as Record<string, unknown>;
+		// 检索词必填；分类非法时置空，由检索逻辑全库回退
+		const query = typeof item.query === "string" ? item.query.trim() : "";
+		if (!query) continue;
+		const categoryRaw = typeof item.category === "string" ? item.category.trim().toLowerCase() : "";
+		const category = allowedCategories.has(categoryRaw) ? categoryRaw : "";
+		const position = typeof item.position === "string"
+			? item.position.trim().toLowerCase() as AudiobookAmbiencePosition
+			: "chapter";
+		if (!allowedPositions.has(position)) continue;
+
+		let paragraphIndex: number | undefined;
+		if (position !== "chapter") {
+			if (typeof item.paragraph !== "number" || !Number.isFinite(item.paragraph)) continue;
+			paragraphIndex = Math.round(item.paragraph);
+			if (paragraphIndex < 0 || paragraphIndex >= paragraphCount) continue;
+		}
+
+		const key = `${category}:${query}:${position}:${paragraphIndex ?? -1}`;
+		if (seen.has(key)) continue;
+
+		// 数量收敛：避免大模型逐段重复铺同一声场
+		if (position === "chapter") {
+			if (chapterCount >= MAX_CHAPTER) continue;
+			chapterCount += 1;
+		} else if (position === "during" && paragraphIndex !== undefined) {
+			if (duringParagraphs.has(paragraphIndex)) continue;
+			duringParagraphs.add(paragraphIndex);
+		}
+
+		seen.add(key);
+
+		const volume = typeof item.volume === "number" && Number.isFinite(item.volume)
+			? clamp(item.volume, 0.05, 0.8)
+			: 0.22;
+		const span = typeof item.span === "number" && Number.isFinite(item.span)
+			? clamp(Math.round(item.span), 1, 5)
+			: 1;
+		const duration = position === "before" || position === "after"
+			? (typeof item.duration === "number" && Number.isFinite(item.duration)
+				? clamp(item.duration, 1, 30)
+				: 4)
+			: undefined;
+		const reason = typeof item.reason === "string" ? item.reason.trim().slice(0, 40) : undefined;
+
+		advices.push({
+			category,
+			query,
+			position,
+			paragraphIndex,
+			paragraphSpan: paragraphIndex === undefined ? undefined : span,
+			volume,
+			duration,
+			reason: reason || undefined,
+		});
+	}
+
+	return advices.length > 0 ? advices : null;
+}
+
+// ============================================================
+// sounddino 音效情感标注 Prompt（音效名称 → 情感 / 氛围标签）
+// ============================================================
+
+/** 参与情感标注的单条音效 */
+export interface SfxEmotionTagInput {
+	/** 音效 id（必须原样返回，用于回写标签） */
+	id: string;
+	name: string;
+	/** 所属分类名称，用于辅助判断 */
+	category: string;
+}
+
+/** 音效情感标注系统提示词 */
+export const SFX_EMOTION_SYSTEM_PROMPT = `你是影视与有声书的音效标签师。用户会给出 sounddino 音效库中的若干音效（含 id、名称、所属分类），请为每个音效挑选最贴切的情感 / 氛围标签。
+
+## 规则
+- emotion 必须从 user 消息的「可选情感」中选一个，禁止自造标签
+- 依据名称里的声源与听感判断，不要被分类名限制：如「暴雨雷鸣」→ 紧张，「壁炉柴火」→ 温馨，「溪水鸟鸣」→ 宁静
+- 在同一档里选最具体的那个：能判断为「哽咽」就不要笼统标成「悲伤」
+- 名称模糊、实在无法判断时选最接近的一个；每条音效只给一个标签，不要输出理由
+
+## 输出格式
+只输出 JSON 对象，不要 markdown 代码块或解释文字：
+{"tags":[{"id":"音效id","emotion":"紧张"}]}`;
+
+/** 构建音效情感标注的 user prompt */
+export function buildSfxEmotionUserPrompt(
+	sounds: SfxEmotionTagInput[],
+	emotions: string[],
+): string {
+	const list = sounds
+		.map((sound) => `id=${sound.id}｜名称：${sound.name}｜分类：${sound.category}`)
+		.join("\n");
+
+	return `请为以下 ${sounds.length} 条音效标注情感 / 氛围标签。
+
+【可选情感】
+${emotions.join("、")}
+
+【音效列表】
+${list}
+
+要求：
+1. 每条音效输出一项，id 必须与输入的 id 完全一致，不能遗漏、不能改写
+2. emotion 只能从「可选情感」中选择，无法判断时选最接近的一个，禁止自造标签
+3. 只输出 JSON：{"tags":[{"id":"...","emotion":"..."}]}，不要任何解释文字`;
+}
+
+/**
+ * 解析音效情感标注响应，返回 音效 id → 情感 的映射。
+ * 依次尝试：完整 JSON → 修复截断 JSON → 从截断响应中逐个提取对象。
+ */
+export function parseSfxEmotionResult(
+	response: string,
+	emotions: string[],
+): Map<string, string> {
+	const result = new Map<string, string>();
+	const allowed = new Set(emotions);
+
+	const tryParse = (text: string): Array<Record<string, unknown>> | null => {
+		try {
+			const parsed = JSON.parse(text) as { tags?: unknown };
+			if (parsed && Array.isArray(parsed.tags)) {
+				return parsed.tags.filter(
+					(item): item is Record<string, unknown> => !!item && typeof item === "object",
+				);
+			}
+		} catch {
+			// 忽略，尝试其他策略
+		}
+		return null;
+	};
+
+	let items: Array<Record<string, unknown>> | null = null;
+	const jsonMatch = response.match(/\{[\s\S]*\}/);
+	if (jsonMatch) {
+		items = tryParse(jsonMatch[0]);
+		if (!items) {
+			const repaired = repairTruncatedJson(jsonMatch[0]);
+			if (repaired) items = tryParse(repaired);
+		}
+	}
+	if (!items) {
+		const objects = extractArrayObjects(response, "tags");
+		if (objects.length > 0) items = objects as Array<Record<string, unknown>>;
+	}
+	if (!items) return result;
+
+	for (const item of items) {
+		const id = typeof item.id === "string" ? item.id.trim() : "";
+		if (!id) continue;
+		const raw = typeof item.emotion === "string" ? item.emotion.trim() : "";
+		if (!raw) continue;
+		const emotion = allowed.has(raw)
+			? raw
+			// 兜底：AI 输出了近似词（如「紧张不安」）时取包含的合法标签
+			: emotions.find((candidate) => raw.includes(candidate));
+		// 无法对应到词表的音效不写标签，留待下次补标
+		if (!emotion) continue;
+		result.set(id, emotion);
+	}
+	return result;
+}
+
+// ============================================================
+// 有声书环境音候选区域 Prompt（段落 → 情绪 + 检索词）
+// ============================================================
+
+/** 候选区域分析的输入段落 */
+export interface AudiobookAmbienceCandidateInput {
+	/** 段落编号（与 project 中 paragraphIndex 一致） */
+	index: number;
+	emotion?: string;
+	tone?: string;
+	text: string;
+}
+
+/** AI 给出的单条环境音候选 */
+export interface AudiobookAmbienceCandidateAdvice {
+	/** 段落编号 */
+	paragraph: number;
+	/** 情感标签（限定音效检索范围） */
+	emotion: string;
+	/** 中文检索词 */
+	query: string;
+	reason?: string;
+}
+
+/** 环境音候选区域系统提示词 */
+export const AUDIOBOOK_AMBIENCE_CANDIDATE_SYSTEM_PROMPT = `你是小说有声书的环境音编辑。用户会给出按编号排列的段落（含情绪、语调与原文）以及可选情感标签，请判断哪些段落值得插入环境音。
+
+## 判断
+1. 只挑真正需要环境音的段落：场景明确、写到了具体声源，或情绪需要声场烘托
+2. 全章 2-6 条，宁缺毋滥；相邻段落属于同一场景时只保留一条
+3. 纯对白、情绪激烈处不要加（环境音会盖住人声）
+4. 为每个候选段落选一个最贴合的情感标签，用于限定音效检索范围
+
+## 检索词
+query 用 2-6 字中文具体名词，如「雨声」「篝火」「海浪」「脚步」「剑鸣」，不要写句子
+
+## 输出格式
+只输出 JSON，不要 markdown、不要解释：
+{"regions":[{"paragraph":3,"emotion":"紧张","query":"雷声","reason":"原文：一声惊雷"}]}
+
+## 字段说明
+- paragraph：段落编号，必须使用输入给出的编号
+- emotion：必须来自「可选情感」
+- query：中文检索词（2-6 字具体名词）
+- reason：引用触发它的原文词，不超过 20 字
+- 全章都不需要环境音时返回 {"regions":[]}`;
+
+/** 构建环境音候选区域分析的 user prompt */
+export function buildAudiobookAmbienceCandidateUserPrompt(
+	paragraphs: AudiobookAmbienceCandidateInput[],
+	emotions: string[],
+	existing: string[] = [],
+): string {
+	const list = paragraphs
+		.map((item) => {
+			const mood = [item.emotion, item.tone].filter(Boolean).join("·");
+			return `【段落 ${item.index}】${mood ? `情绪：${mood}\n` : ""}${item.text}`;
+		})
+		.join("\n\n");
+	const existingBlock = existing.length > 0
+		? `\n【已有环境音】\n${existing.join("\n")}\n（这些位置已有环境音，不要重复推荐）\n`
+		: "";
+
+	return `请阅读以下章节段落，判断哪些位置需要插入环境音，并给出情感标签与检索词。
+${existingBlock}
+【可选情感】
+${emotions.join("、")}
+
+【章节段落】
+${list}
+
+要求：
+1. 每条候选只给出 paragraph、emotion、query 与 reason，不要输出音效 id
+2. 没有明确场景或声源的段落不要添加；相邻同场景段落只保留一条
+3. paragraph 必须使用上面给出的段落编号
+4. 全章候选 2-6 条，宁缺毋滥；只输出 JSON：{"regions":[...]}，不要任何解释文字`;
+}
+
+/** 解析环境音候选区域响应，收敛情感、检索词与段落编号 */
+export function parseAudiobookAmbienceCandidateResult(
+	response: string,
+	emotions: string[],
+	paragraphCount: number,
+): AudiobookAmbienceCandidateAdvice[] | null {
+	const allowed = new Set(emotions);
+	/** 单章候选上限，避免大模型逐段铺满 */
+	const MAX_REGIONS = 8;
+
+	const tryParse = (text: string): { regions: unknown[] } | null => {
+		try {
+			const parsed = JSON.parse(text) as { regions?: unknown };
+			if (parsed && Array.isArray(parsed.regions)) return { regions: parsed.regions };
+		} catch {
+			// 忽略，尝试其他策略
+		}
+		return null;
+	};
+
+	let data: { regions: unknown[] } | null = null;
+	const jsonMatch = response.match(/\{[\s\S]*\}/);
+	if (jsonMatch) {
+		data = tryParse(jsonMatch[0]);
+		if (!data) {
+			const repaired = repairTruncatedJson(jsonMatch[0]);
+			if (repaired) data = tryParse(repaired);
+		}
+	}
+	if (!data) {
+		const objects = extractArrayObjects(response, "regions");
+		if (objects.length > 0) data = { regions: objects };
+	}
+	if (!data) return null;
+
+	const advices: AudiobookAmbienceCandidateAdvice[] = [];
+	const seen = new Set<string>();
+	for (const raw of data.regions) {
+		if (!raw || typeof raw !== "object") continue;
+		if (advices.length >= MAX_REGIONS) break;
+		const item = raw as Record<string, unknown>;
+		const query = typeof item.query === "string" ? item.query.trim() : "";
+		if (!query) continue;
+		if (typeof item.paragraph !== "number" || !Number.isFinite(item.paragraph)) continue;
+		const paragraph = Math.round(item.paragraph);
+		if (paragraph < 0 || paragraph >= paragraphCount) continue;
+		const rawEmotion = typeof item.emotion === "string" ? item.emotion.trim() : "";
+		const emotion = allowed.has(rawEmotion)
+			? rawEmotion
+			: emotions.find((candidate) => rawEmotion.includes(candidate));
+		// 情感无法对应到词表时丢弃该候选，避免检索范围失效
+		if (!emotion) continue;
+		const key = `${paragraph}:${emotion}:${query}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const reason = typeof item.reason === "string" ? item.reason.trim().slice(0, 40) : undefined;
+		advices.push({ paragraph, emotion, query, reason: reason || undefined });
+	}
+
+	return advices.length > 0 ? advices : null;
 }
 
 /**

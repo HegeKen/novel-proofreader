@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+// ============================================================
+// 角色卡片 — 头部信息 + 展开详情（资料 / 事件 / 备注）+ 内联编辑表单插槽
+// ============================================================
+import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import type { CharacterInfo, NovelEvent } from "../../types";
 import { Icons } from "../Icons";
 import { CharacterAvatar } from "../CharacterAvatar";
+import { VoiceReferenceAudio } from "../VoiceReferenceAudio";
 import { getRoleName, getGenderName } from "../../utils/characterRoles";
-import { isTauriRuntime } from "../../utils/localTts";
-import { logger } from "../../utils/logger";
+import { cn } from "../../utils/cn";
 
 interface CharacterCardProps {
 	character: CharacterInfo;
@@ -22,63 +25,6 @@ interface CharacterCardProps {
 	onPlayNote: () => void;
 	/** 编辑态下渲染在卡片头部的编辑表单 */
 	children?: ReactNode;
-}
-
-interface VoiceReferenceSource {
-	path: string;
-	url: string | null;
-	failed: boolean;
-}
-
-function VoiceReferenceAudio({ path, characterName }: { path: string; characterName: string }) {
-	const [source, setSource] = useState<VoiceReferenceSource | null>(null);
-
-	useEffect(() => {
-		let cancelled = false;
-		let objectUrl: string | null = null;
-		(async () => {
-			try {
-				if (!isTauriRuntime()) throw new Error("当前环境不支持读取本地参考音频");
-				const { readFile } = await import("@tauri-apps/plugin-fs");
-				const bytes = await readFile(path);
-				if (cancelled) return;
-				const buffer = new ArrayBuffer(bytes.byteLength);
-				new Uint8Array(buffer).set(bytes);
-				objectUrl = URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
-				setSource({ path, url: objectUrl, failed: false });
-			} catch (error) {
-				if (cancelled) return;
-				logger.errorGeneric("[CharacterCard] 加载角色参考音频失败", { error });
-				setSource({ path, url: null, failed: true });
-			}
-		})();
-		return () => {
-			cancelled = true;
-			if (objectUrl) URL.revokeObjectURL(objectUrl);
-		};
-	}, [path]);
-
-	const current = source?.path === path ? source : null;
-	if (current?.url) {
-		return (
-			<audio
-				controls
-				preload="metadata"
-				src={current.url}
-				className="voice-reference-audio"
-				aria-label={`${characterName}的 Base 参考音频`}
-			/>
-		);
-	}
-	if (current?.failed) {
-		return <div className="voice-reference-status error">参考音频加载失败，请重新生成并保留</div>;
-	}
-	return (
-		<div className="voice-reference-status">
-			<Icons.loader2 size={14} className="animate-spin" />
-			正在加载参考音频...
-		</div>
-	);
 }
 
 export function CharacterCard({
@@ -99,96 +45,125 @@ export function CharacterCard({
 	const [areEventsExpanded, setAreEventsExpanded] = useState(false);
 	const toggleEvents = useCallback(() => setAreEventsExpanded(expanded => !expanded), []);
 
-	// 卡片头部：编辑态下也保留，避免控制按钮消失
-	const mainSection = (
-		<div className="character-main-section" onClick={isEditing ? undefined : onToggleExpand}>
-			<div className="character-avatar">
-				<CharacterAvatar character={character} className="avatar-circle" textClassName="avatar-text" />
-			</div>
-
-			<div className="character-info">
-				<div className="character-header">
-					<h3 className="character-name">{character.name}</h3>
-					<span className={`gender-badge ${character.gender}`}>
-						{getGenderName(character.gender)}
-					</span>
-					{character.role && (
-						<span className="role-badge">
-							{getRoleName(character.role)}
-						</span>
-					)}
-				</div>
-			</div>
-
-			<div className="character-actions">
-				<button
-					className="action-btn delete"
-					onClick={(e) => { e.stopPropagation(); onDelete(); }}
-					title="删除"
-				>
-					<Icons.trash2 size={16} />
-				</button>
-				{!isEditing && (
-					<button
-						className="action-btn edit"
-						onClick={(e) => { e.stopPropagation(); onEdit(); }}
-						title="编辑"
-					>
-						<Icons.userRoundPen size={18} />
-					</button>
-				)}
-				<button
-					className="action-btn expend"
-					onClick={(e) => { e.stopPropagation(); onToggleExpand(); }}
-					title={isEditing ? "关闭编辑" : "展开/折叠"}
-				>
-					<Icons.chevronDown size={16} className="character-card-chevron" />
-				</button>
-			</div>
-		</div>
-	);
-
-	if (isEditing) {
-		return (
-			<div className="character-card editing expanded">
-				<div className="character-card-content">
-					{mainSection}
-					{children}
-				</div>
-			</div>
-		);
-	}
+	const aliases = character.aliases ?? [];
+	const relationTerms = character.relationTerms ?? [];
+	// 音色展示：优先音色设计描述，其次预设音色名
+	const voiceLabel = character.voiceDesignPrompt
+		|| (character.voice ? voiceOptions.find(o => o.value === character.voice)?.label || character.voice : "");
 
 	return (
-		<div className={`character-card ${isExpanded ? 'expanded' : ''}`}>
-			<div className="character-card-content">
-				{mainSection}
+		<div className={cn("char-card", isEditing && "char-card--editing", isExpanded && "char-card--expanded")}>
+			<div className="char-card-head">
+				<button
+					type="button"
+					className="char-card-main"
+					onClick={isEditing ? undefined : onToggleExpand}
+					aria-expanded={isEditing ? undefined : isExpanded}
+				>
+					<CharacterAvatar character={character} size="lg" textClassName="char-avatar-text" />
 
-				{isExpanded && (<>
+					<span className="char-card-info">
+						<span className="char-card-title">
+							<span className="char-card-name">{character.name}</span>
+							<span className={cn("char-badge", `char-badge--${character.gender}`)}>
+								{getGenderName(character.gender)}
+							</span>
+							{character.role && (
+								<span className="char-badge char-badge--role">{getRoleName(character.role)}</span>
+							)}
+						</span>
+
+						<span className="char-card-meta">
+							{voiceLabel && (
+								<span className="char-chip">
+									<Icons.sparkle size={12} />
+									<span className="truncate">{voiceLabel}</span>
+								</span>
+							)}
+							{character.dialect && (
+								<span className="char-chip">
+									<Icons.globe size={12} />
+									<span>{character.dialect}</span>
+								</span>
+							)}
+							<span className={cn("char-chip", character.localVoiceRefPath && "char-chip--ok")}>
+								<Icons.volume size={12} />
+								<span>{character.localVoiceRefPath ? "参考音频已保存" : "无参考音频"}</span>
+							</span>
+							{aliases.slice(0, 3).map((alias) => (
+								<span key={alias} className="char-chip char-chip--soft">
+									<span className="truncate">{alias}</span>
+								</span>
+							))}
+							{aliases.length > 3 && (
+								<span className="char-chip char-chip--soft">+{aliases.length - 3}</span>
+							)}
+						</span>
+					</span>
+				</button>
+
+				<div className="char-card-actions">
+					<button
+						type="button"
+						className="char-icon-btn char-icon-btn--danger"
+						onClick={(e) => { e.stopPropagation(); onDelete(); }}
+						title="删除"
+						aria-label="删除角色"
+					>
+						<Icons.trash2 size={16} />
+					</button>
+					{!isEditing && (
+						<button
+							type="button"
+							className="char-icon-btn"
+							onClick={(e) => { e.stopPropagation(); onEdit(); }}
+							title="编辑"
+							aria-label="编辑角色"
+						>
+							<Icons.userRoundPen size={16} />
+						</button>
+					)}
+					<button
+						type="button"
+						className="char-icon-btn"
+						onClick={(e) => { e.stopPropagation(); onToggleExpand(); }}
+						title={isEditing ? "关闭编辑" : "展开/折叠"}
+						aria-label={isEditing ? "关闭编辑" : "展开或折叠角色详情"}
+					>
+						<Icons.chevronDown
+							size={16}
+							className={cn("char-card-chevron", (isExpanded || isEditing) && "char-card-chevron--open")}
+						/>
+					</button>
+				</div>
+			</div>
+
+			{isEditing && children}
+
+			{!isEditing && isExpanded && (
+				<div className="char-card-body">
 					{(character.voiceDesignPrompt || character.voice || character.dialect || character.localVoiceRefPath) && (
-						<div className="character-tags-section">
-							{(character.voiceDesignPrompt || character.voice) && (
-								<div className="detail-item voice-design-detail">
-									<Icons.sparkle size={14} />
-									<span className="detail-label">音色设计:</span>
-									<span className="profile-value" title={character.voiceDesignPrompt || character.voice}>
-										{character.voiceDesignPrompt || (character.voice ? voiceOptions.find(o => o.value === character.voice)?.label || character.voice : "")}
-									</span>
+						<div className="char-detail-list">
+							{voiceLabel && (
+								<div className="char-detail-row">
+									<Icons.sparkle size={14} className="char-detail-icon" />
+									<span className="char-detail-label">音色</span>
+									<span className="char-detail-value">{voiceLabel}</span>
 								</div>
 							)}
 							{character.dialect && (
-								<div className="detail-item dialect-detail">
-									<Icons.globe size={14} />
-									<span className="detail-label">方言:</span>
-									<span className="profile-value">{character.dialect}</span>
+								<div className="char-detail-row">
+									<Icons.globe size={14} className="char-detail-icon" />
+									<span className="char-detail-label">方言</span>
+									<span className="char-detail-value">{character.dialect}</span>
 								</div>
 							)}
 							{character.localVoiceRefPath && (
-								<div className="detail-item voice-reference-detail">
-									<div className="voice-reference-heading">
-										<Icons.volume size={14} />
-										<span className="detail-label">Base 参考音频:</span>
-										<span className="profile-value">已保存，将优先用于本地 Base TTS</span>
+								<div className="char-detail-block">
+									<div className="char-detail-row">
+										<Icons.volume size={14} className="char-detail-icon" />
+										<span className="char-detail-label">参考音频</span>
+										<span className="char-detail-value">已保存，本地 Base TTS 优先使用</span>
 									</div>
 									<VoiceReferenceAudio path={character.localVoiceRefPath} characterName={character.name} />
 								</div>
@@ -196,24 +171,24 @@ export function CharacterCard({
 						</div>
 					)}
 
-					{((character.aliases && character.aliases.length > 0) || (character.relationTerms && character.relationTerms.length > 0)) && (
-						<div className="character-tags-section">
-							{(character.aliases && character.aliases.length > 0) && (
-								<div className="detail-item aliases">
-									<span className="detail-label">别称:</span>
-									<div className="tags-list">
-										{character.aliases.map((alias, index) => (
-											<span key={index} className="alias-badge">{alias}</span>
+					{(aliases.length > 0 || relationTerms.length > 0) && (
+						<div className="char-detail-list">
+							{aliases.length > 0 && (
+								<div className="char-detail-row">
+									<span className="char-detail-label">别名</span>
+									<div className="char-tags">
+										{aliases.map((alias, index) => (
+											<span key={`${alias}-${index}`} className="char-tag">{alias}</span>
 										))}
 									</div>
 								</div>
 							)}
-							{(character.relationTerms && character.relationTerms.length > 0) && (
-								<div className="detail-item relations">
-									<span className="detail-label">代称:</span>
-									<div className="tags-list">
-										{character.relationTerms.map((term, index) => (
-											<span key={index} className="relation-badge">{term}</span>
+							{relationTerms.length > 0 && (
+								<div className="char-detail-row">
+									<span className="char-detail-label">关系称谓</span>
+									<div className="char-tags">
+										{relationTerms.map((term, index) => (
+											<span key={`${term}-${index}`} className="char-tag char-tag--relation">{term}</span>
 										))}
 									</div>
 								</div>
@@ -222,51 +197,49 @@ export function CharacterCard({
 					)}
 
 					{(character.age || character.identity || character.socialStatus || character.personality || character.appearance || character.background || character.characterArc) && (
-						<div className="character-profile-section">
-							<div className="profile-grid">
-								{character.age && (
-									<div className="profile-item">
-										<span className="profile-label">年龄</span>
-										<span className="profile-value">{character.age}</span>
-									</div>
-								)}
-								{character.identity && (
-									<div className="profile-item">
-										<span className="profile-label">身份</span>
-										<span className="profile-value">{character.identity}</span>
-									</div>
-								)}
-								{character.socialStatus && (
-									<div className="profile-item">
-										<span className="profile-label">地位</span>
-										<span className="profile-value">{character.socialStatus}</span>
-									</div>
-								)}
-								{character.personality && (
-									<div className="profile-item">
-										<span className="profile-label">性格</span>
-										<span className="profile-value">{character.personality}</span>
-									</div>
-								)}
-								{character.appearance && (
-									<div className="profile-item">
-										<span className="profile-label">外貌</span>
-										<span className="profile-value">{character.appearance}</span>
-									</div>
-								)}
-								{character.background && (
-									<div className="profile-item">
-										<span className="profile-label">出身</span>
-										<span className="profile-value">{character.background}</span>
-									</div>
-								)}
-								{character.characterArc && (
-									<div className="profile-item">
-										<span className="profile-label">弧光</span>
-										<span className="profile-value">{character.characterArc}</span>
-									</div>
-								)}
-							</div>
+						<div className="char-profile-grid">
+							{character.age && (
+								<div className="char-profile-item">
+									<span className="char-detail-label">年龄</span>
+									<span className="char-detail-value">{character.age}</span>
+								</div>
+							)}
+							{character.identity && (
+								<div className="char-profile-item">
+									<span className="char-detail-label">身份</span>
+									<span className="char-detail-value">{character.identity}</span>
+								</div>
+							)}
+							{character.socialStatus && (
+								<div className="char-profile-item">
+									<span className="char-detail-label">地位</span>
+									<span className="char-detail-value">{character.socialStatus}</span>
+								</div>
+							)}
+							{character.personality && (
+								<div className="char-profile-item">
+									<span className="char-detail-label">性格</span>
+									<span className="char-detail-value">{character.personality}</span>
+								</div>
+							)}
+							{character.appearance && (
+								<div className="char-profile-item">
+									<span className="char-detail-label">外貌</span>
+									<span className="char-detail-value">{character.appearance}</span>
+								</div>
+							)}
+							{character.background && (
+								<div className="char-profile-item">
+									<span className="char-detail-label">出身</span>
+									<span className="char-detail-value">{character.background}</span>
+								</div>
+							)}
+							{character.characterArc && (
+								<div className="char-profile-item">
+									<span className="char-detail-label">弧光</span>
+									<span className="char-detail-value">{character.characterArc}</span>
+								</div>
+							)}
 						</div>
 					)}
 
@@ -277,39 +250,36 @@ export function CharacterCard({
 						if (charEvents.length === 0) return null;
 						const eventsId = `character-events-${character.id}`;
 						return (
-							<div className="character-major-events-section">
+							<div className="char-events">
 								<button
 									type="button"
-									className="events-label events-toggle"
+									className="char-events-toggle"
 									onClick={toggleEvents}
 									aria-expanded={areEventsExpanded}
 									aria-controls={eventsId}
 								>
 									<Icons.list size={14} />
 									<span>角色大事件 ({charEvents.length})</span>
-									<Icons.chevronDown size={14} className="events-toggle-chevron" />
+									<Icons.chevronDown
+										size={14}
+										className={cn("char-events-chevron", areEventsExpanded && "char-events-chevron--open")}
+									/>
 								</button>
-								<div id={eventsId} className="events-timeline" hidden={!areEventsExpanded}>
+								<div id={eventsId} className="char-events-timeline" hidden={!areEventsExpanded}>
 									{charEvents.map((evt) => (
-										<div key={evt.id} className="events-timeline-item">
-											<div className="events-timeline-dot" />
-											<div className="events-timeline-body">
-												<div className="events-timeline-title">{evt.title}</div>
+										<div key={evt.id} className="char-event-item">
+											<span className="char-event-dot" />
+											<div className="char-event-body">
+												<div className="char-event-title">{evt.title}</div>
 												{(evt.chapter || evt.timeInfo) && (
-													<div className="events-timeline-meta">
+													<div className="char-event-meta">
 														{evt.chapter && (
-															<span className="events-timeline-chapter">
-																{evt.volume ? `${evt.volume}·${evt.chapter}` : evt.chapter}
-															</span>
+															<span>{evt.volume ? `${evt.volume}·${evt.chapter}` : evt.chapter}</span>
 														)}
-														{evt.timeInfo && (
-															<span className="events-timeline-time">{evt.timeInfo}</span>
-														)}
+														{evt.timeInfo && <span>{evt.timeInfo}</span>}
 													</div>
 												)}
-												{evt.description && (
-													<div className="events-timeline-desc">{evt.description}</div>
-												)}
+												{evt.description && <div className="char-event-desc">{evt.description}</div>}
 											</div>
 										</div>
 									))}
@@ -319,39 +289,43 @@ export function CharacterCard({
 					})()}
 
 					{character.notes && (
-						<div className="character-notes-section">
-							<div className="notes-label">
-								<div className="notes-label-left">
+						<div className="char-notes">
+							<div className="char-notes-head">
+								<span className="char-notes-label">
 									<Icons.punctuation size={14} />
 									备注
-								</div>
-								<div className="notes-label-right">
+								</span>
+								<span className="char-notes-actions">
 									<button
-										className="notes-refresh-btn"
+										type="button"
+										className="char-icon-btn"
 										onClick={(e) => { e.stopPropagation(); onReanalyzeBiography(); }}
 										title="重新分析角色小传"
+										aria-label="重新分析角色小传"
 										disabled={isReanalyzing}
 									>
-										{isReanalyzing ? <Icons.loader2 size={14} className="animate-spin" /> : <Icons.refreshCw size={14} />}
+										{isReanalyzing
+											? <Icons.loader2 size={14} className="animate-spin" />
+											: <Icons.refreshCw size={14} />}
 									</button>
 									<button
-										className={`notes-play-btn ${playingNoteId === character.id ? 'playing' : ''}`}
+										type="button"
+										className={cn("char-icon-btn", playingNoteId === character.id && "char-icon-btn--active")}
 										onClick={(e) => { e.stopPropagation(); onPlayNote(); }}
-										title={playingNoteId === character.id ? '停止播放' : '播放备注'}
+										title={playingNoteId === character.id ? "停止播放" : "播放备注"}
+										aria-label={playingNoteId === character.id ? "停止播放备注" : "播放备注"}
 									>
-										{playingNoteId === character.id ? (
-											<Icons.pause size={14} />
-										) : (
-											<Icons.volume size={14} />
-										)}
+										{playingNoteId === character.id
+											? <Icons.pause size={14} />
+											: <Icons.volume size={14} />}
 									</button>
-								</div>
+								</span>
 							</div>
-							<div className="notes-content">{character.notes}</div>
+							<div className="char-notes-content">{character.notes}</div>
 						</div>
 					)}
-				</>)}
-			</div>
+				</div>
+			)}
 		</div>
 	);
 }

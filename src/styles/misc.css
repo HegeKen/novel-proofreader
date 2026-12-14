@@ -1,0 +1,169 @@
+/* ============================================================
+   零散辅助组件
+   AI 续写入口 / 生成进度 / 高峰时段横幅 / 自动增高输入框
+   ============================================================ */
+
+/* ── AI 续写预览 ────────────────────────────────────────── */
+
+.ai-cont-preview {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+}
+
+.ai-cont-preview .ui-field-hint {
+	margin: 0;
+}
+
+.ai-cont-content {
+	width: 100%;
+	min-height: 280px;
+	font-family: var(--font-reading);
+	line-height: 1.8;
+}
+
+/* ── 生成进度 ───────────────────────────────────────────── */
+.gen-progress {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+	padding: var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.gen-progress-header {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-sm);
+	font-weight: 500;
+	color: var(--fg);
+}
+
+.gen-progress--success .gen-progress-header {
+	color: var(--green);
+}
+
+.gen-progress--error .gen-progress-header {
+	color: var(--red);
+}
+
+.gen-progress-phase {
+	flex: 1;
+	min-width: 0;
+}
+
+.gen-progress-spinner {
+	color: var(--accent);
+}
+
+.gen-progress-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border-radius: var(--r-xs);
+	color: var(--fg-3);
+	transition: background var(--duration) var(--ease), color var(--duration) var(--ease);
+}
+
+.gen-progress-close:hover {
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+.gen-progress-bar {
+	height: 4px;
+	border-radius: var(--r-full);
+	background: var(--surface-3);
+	overflow: hidden;
+}
+
+.gen-progress-fill {
+	height: 100%;
+	border-radius: var(--r-full);
+	background: var(--accent);
+	transition: width var(--duration-slow) var(--ease);
+}
+
+.gen-progress--success .gen-progress-fill {
+	background: var(--green);
+}
+
+.gen-progress--error .gen-progress-fill {
+	background: var(--red);
+}
+
+.gen-progress-footer {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.gen-progress-message {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.gen-progress-counter {
+	flex: none;
+	font-family: var(--font-mono);
+}
+
+/* ── 高峰时段横幅 ───────────────────────────────────────── */
+.peak-banner {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: var(--sp-1) var(--sp-3);
+	border: 1px solid rgba(var(--yellow-rgb), 0.3);
+	border-radius: var(--r-sm);
+	background: var(--yellow-soft);
+	color: var(--yellow);
+	font-size: var(--fs-xs);
+	overflow: hidden;
+}
+
+.peak-banner-icon {
+	display: inline-flex;
+	flex: none;
+}
+
+.peak-banner-marquee {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.peak-banner-text {
+	display: inline-block;
+	padding-left: 100%;
+	animation: peak-marquee 24s linear infinite;
+}
+
+@keyframes peak-marquee {
+	from {
+		transform: translateX(0);
+	}
+	to {
+		transform: translateX(-100%);
+	}
+}
+
+/* ── 自动增高输入框 ─────────────────────────────────────── */
+.auto-resize-textarea {
+	display: block;
+	width: 100%;
+	resize: none;
+	overflow-y: auto;
+	line-height: 1.6;
+}

@@ -11,6 +11,8 @@ import { useChapterTitleSuggestion } from "../hooks/useChapterTitleSuggestion";
 import type { Chapter } from "../types";
 import { logger } from "../utils/logger";
 import { splitChapters, isDefaultChapterTitle } from "../utils/chapterSplit";
+import { Button } from "./Button";
+import { Tooltip } from "./ui/tooltip";
 
 const ChapterItem = forwardRef<HTMLButtonElement, {
 	chapter: Chapter;
@@ -48,54 +50,58 @@ const ChapterItem = forwardRef<HTMLButtonElement, {
 	});
 
 	return (
-		<div className="chapter-item-wrapper">
+		<div className="chapter-row">
 			<button
 				ref={ref}
-				className={`chapter-item ${isActive ? "active" : ""} ${isProofread ? "proofread" : ""}`}
+				className={`chapter-row-btn${isActive ? " is-active" : ""}${isProofread ? " is-proofread" : ""}`}
 				onClick={onSelect}
 				onTouchStart={swipeHandlers.onTouchStart}
 				onTouchMove={swipeHandlers.onTouchMove}
 				onTouchEnd={swipeHandlers.onTouchEnd}
 				title={`${chapter.title}${isProofread ? " (已校对)" : ""}`}
 			>
-				<span className="chapter-number">{index + 1}</span>
-				<span className="chapter-main">
-					<span className="chapter-title">{chapter.title}</span>
-					<span className="chapter-wordcount">{chapter.content.replace(/\s/g, '').length} 字</span>
+				<span className="chapter-row-index">{index + 1}</span>
+				<span className="chapter-row-body">
+					<span className="chapter-row-title">{chapter.title}</span>
+					<span className="chapter-row-meta">
+						{chapter.content.replace(/\s/g, "").length} 字
+					</span>
 				</span>
-				{isProofread && (
-					<Icons.circleCheckBig size={16} className="proofread-icon" />
-				)}
+				{isProofread && <Icons.circleCheckBig size={14} className="chapter-row-check" />}
 				{hasNoTitle && (
 					<span
-						className={`suggest-title-btn${isSuggesting ? " suggesting" : ""}`}
+						className={`chapter-row-ai${isSuggesting ? " is-loading" : ""}`}
 						onClick={(e) => {
 							e.stopPropagation();
 							onSuggestTitle?.();
 						}}
+						role="button"
+						tabIndex={0}
+						aria-label="AI 推荐章节名"
 					>
-						<Icons.sparkle size={14} />
+						<Icons.sparkle size={13} />
 					</span>
 				)}
 			</button>
 			{showSuggestions && (
-				<div className="chapter-title-suggestions">
-					<div className="suggestions-header">
-						<span>AI推荐章节名</span>
+				<div className="chapter-suggest">
+					<div className="chapter-suggest-head">
+						<span>AI 推荐章节名</span>
 						<button
-							className="close-suggestions"
+							className="chapter-suggest-close"
 							onClick={(e) => {
 								e.stopPropagation();
 								onCloseSuggestions?.();
 							}}
+							aria-label="关闭推荐"
 						>
-							<Icons.x size={14} />
+							<Icons.x size={13} />
 						</button>
 					</div>
 					{chapterTitleSuggestions.map((title, idx) => (
 						<button
 							key={idx}
-							className="suggestion-item"
+							className="chapter-suggest-item"
 							onClick={(e) => {
 								e.stopPropagation();
 								onApplyTitle?.(title);
@@ -140,32 +146,32 @@ const VolumeItem = ({
 	const setCurrentChapterIndex = useNovelStore((s) => s.setCurrentChapterIndex);
 	const proofreadStatus = useNovelStore((s) => s.proofreadStatus);
 
-	const volumeChapters = directChapters ?? chapters.filter(ch => ch.parentId === volume.id && !ch.isVolume);
-	const allProofread = volumeChapters.length > 0 && volumeChapters.every(ch => proofreadStatus[ch.id]);
+	const volumeChapters = directChapters ?? chapters.filter((ch) => ch.parentId === volume.id && !ch.isVolume);
+	const allProofread = volumeChapters.length > 0 && volumeChapters.every((ch) => proofreadStatus[ch.id]);
 
 	return (
-		<div className="volume-group">
+		<div className="chapter-volume">
 			<button
-				className={`volume-item ${allProofread ? "proofread" : ""}`}
+				className={`chapter-volume-btn${allProofread ? " is-proofread" : ""}`}
 				onClick={onToggleExpand}
 				title={`${volume.title}${allProofread ? " (全部已校对)" : ""}`}
+				aria-expanded={isExpanded}
 			>
 				<Icons.chevronRight
-					size={16}
-					className={`volume-chevron ${isExpanded ? "expanded" : ""}`}
+					size={14}
+					className={`chapter-volume-chevron${isExpanded ? " is-expanded" : ""}`}
 				/>
-				<span className="volume-title">{volume.title}</span>
-				{allProofread && (
-					<Icons.circleCheckBig size={16} className="proofread-icon" />
-				)}
+				<span className="chapter-volume-title">{volume.title}</span>
+				{allProofread && <Icons.circleCheckBig size={14} className="chapter-row-check" />}
 			</button>
-			{!isExpanded && (
-				<div className="volume-chapters">
+			{isExpanded && (
+				<div className="chapter-volume-items">
 					{volumeChapters.map((ch, volIdx) => {
 						const isActive = ch.id === currentChapterIndex;
 						const hasNoTitle = isDefaultChapterTitle(ch.title);
 						const isSuggesting = suggestingChapterId === ch.id;
-						const showSuggestions = suggestingChapterId === ch.id && (chapterTitleSuggestions?.[ch.id]?.length ?? 0) > 0;
+						const showSuggestions =
+							suggestingChapterId === ch.id && (chapterTitleSuggestions?.[ch.id]?.length ?? 0) > 0;
 						return (
 							<ChapterItem
 								key={ch.id}
@@ -212,30 +218,33 @@ export function ChapterNav({
 	const proofreadCount = Object.values(proofreadStatus).filter(Boolean).length;
 
 	// 计算每个卷是否应该展开（用户未折叠的卷默认展开）
-	const getVolumeExpandedState = useCallback((volumeId: number): boolean => {
-		// 如果用户手动折叠过，保持折叠状态
-		if (userCollapsedVolumes.has(volumeId)) {
-			return false;
-		}
-		return true;
-	}, [userCollapsedVolumes]);
+	const getVolumeExpandedState = useCallback(
+		(volumeId: number): boolean => {
+			if (userCollapsedVolumes.has(volumeId)) {
+				return false;
+			}
+			return true;
+		},
+		[userCollapsedVolumes],
+	);
 
 	// 切换卷展开状态
-	const toggleVolumeExpand = useCallback((volumeId: number) => {
-		logger.proofread(`[ChapterNav] toggleVolumeExpand: volumeId=${volumeId}, userCollapsedVolumes before:`, Array.from(userCollapsedVolumes));
-		setUserCollapsedVolumes(prev => {
-			const newSet = new Set(prev);
-			if (newSet.has(volumeId)) {
-				newSet.delete(volumeId);
-				logger.proofread(`[ChapterNav] toggleVolumeExpand: 展开卷 ${volumeId}`);
-			} else {
-				newSet.add(volumeId);
-				logger.proofread(`[ChapterNav] toggleVolumeExpand: 折叠卷 ${volumeId}`);
-			}
-			logger.proofread(`[ChapterNav] toggleVolumeExpand: userCollapsedVolumes after:`, Array.from(newSet));
-			return newSet;
-		});
-	}, [userCollapsedVolumes]);
+	const toggleVolumeExpand = useCallback(
+		(volumeId: number) => {
+			setUserCollapsedVolumes((prev) => {
+				const newSet = new Set(prev);
+				if (newSet.has(volumeId)) {
+					newSet.delete(volumeId);
+					logger.proofread(`[ChapterNav] 展开卷 ${volumeId}`);
+				} else {
+					newSet.add(volumeId);
+					logger.proofread(`[ChapterNav] 折叠卷 ${volumeId}`);
+				}
+				return newSet;
+			});
+		},
+		[],
+	);
 
 	// AI 章节名推荐（复用共享 hook）
 	const {
@@ -247,9 +256,12 @@ export function ChapterNav({
 	} = useChapterTitleSuggestion();
 
 	// 兼容 VolumeItem 的三参数签名（chapterIndex 仅用于定位，hook 内部按 chapterId 查找）
-	const applyChapterTitle = useCallback((chapterId: number, _chapterIndex: number, title: string) => {
-		handleApplyChapterTitle(chapterId, title);
-	}, [handleApplyChapterTitle]);
+	const applyChapterTitle = useCallback(
+		(chapterId: number, _chapterIndex: number, title: string) => {
+			handleApplyChapterTitle(chapterId, title);
+		},
+		[handleApplyChapterTitle],
+	);
 
 	// 重新断章相关状态
 	const [isResplitting, setIsResplitting] = useState(false);
@@ -259,7 +271,7 @@ export function ChapterNav({
 
 	// 重新断章处理函数
 	const handleResplitChapters = useCallback(async () => {
-		const currentNovel = novels.find(n => n.id === currentNovelId);
+		const currentNovel = novels.find((n) => n.id === currentNovelId);
 		if (!currentNovel?.fullText) {
 			useUIStore.getState().showToast("无法获取小说内容", "error");
 			return;
@@ -267,13 +279,13 @@ export function ChapterNav({
 
 		setIsResplitting(true);
 		try {
-			logger.info('[ChapterNav] 重新断章开始');
+			logger.info("[ChapterNav] 重新断章开始");
 			const newChapters = splitChapters(currentNovel.fullText);
 			setChapters(newChapters);
 			useUIStore.getState().showToast(`重新断章完成，共 ${newChapters.length} 章`, "success");
-			logger.info('[ChapterNav] 重新断章完成', newChapters.length);
+			logger.info("[ChapterNav] 重新断章完成", newChapters.length);
 		} catch (error) {
-			logger.errorGeneric('[ChapterNav] 重新断章失败:', error);
+			logger.errorGeneric("[ChapterNav] 重新断章失败:", error);
 			useUIStore.getState().showToast("重新断章失败", "error");
 		} finally {
 			setIsResplitting(false);
@@ -290,106 +302,113 @@ export function ChapterNav({
 			const itemRect = activeItem.getBoundingClientRect();
 
 			const relativeTop = itemRect.top - containerRect.top;
-			const targetScrollTop = container.scrollTop + relativeTop - container.offsetHeight / 2 + itemRect.height / 2;
+			const targetScrollTop =
+				container.scrollTop + relativeTop - container.offsetHeight / 2 + itemRect.height / 2;
 
 			container.scrollTo({
 				top: Math.max(0, targetScrollTop),
-				behavior: 'smooth'
+				behavior: "smooth",
 			});
 		}
 	}, [currentChapterIndex]);
 
 	if (chapters.length === 0) {
 		return (
-			<div className="chapter-nav empty">
-				<div className="nav-header">
-					<h3>
-						<Icons.list size={16} />
+			<div className="chapter-nav">
+				<header className="chapter-nav-header">
+					<span className="chapter-nav-title">
+						<Icons.list size={14} />
 						章节
-					</h3>
-				</div>
-				<EmptyState icon={<Icons.list size={48} />} message="导入 TXT 文件后" hint="章节将在此列出" />
+					</span>
+				</header>
+				<EmptyState icon={<Icons.list size={32} />} message="导入 TXT 文件后" hint="章节将在此列出" />
 			</div>
 		);
 	}
 
 	// 获取所有卷名
-	const volumes = chapters.filter(ch => ch.isVolume);
+	const volumes = chapters.filter((ch) => ch.isVolume);
 	// 获取没有父卷的章节（前言或独立章节）
-	const standaloneChapters = chapters.filter(ch => !ch.isVolume && ch.parentId === undefined);
+	const standaloneChapters = chapters.filter((ch) => !ch.isVolume && ch.parentId === undefined);
 
 	// 是否存在分卷
 	const hasVolumes = volumes.length > 0;
 
 	// 根据 hideProofread 过滤
 	const filteredVolumes = hideProofread
-		? volumes.filter(vol => {
-			const volumeChapters = chapters.filter(ch => ch.parentId === vol.id && !ch.isVolume);
-			return !volumeChapters.every(ch => proofreadStatus[ch.id]);
-		})
+		? volumes.filter((vol) => {
+				const volumeChapters = chapters.filter((ch) => ch.parentId === vol.id && !ch.isVolume);
+				return !volumeChapters.every((ch) => proofreadStatus[ch.id]);
+			})
 		: volumes;
 
 	const filteredStandalone = hideProofread
-		? standaloneChapters.filter(ch => !proofreadStatus[ch.id])
+		? standaloneChapters.filter((ch) => !proofreadStatus[ch.id])
 		: standaloneChapters;
 
 	// 所有章节（用于无分卷时的直接显示）
-	const allNonVolumeChapters = chapters.filter(ch => !ch.isVolume);
+	const allNonVolumeChapters = chapters.filter((ch) => !ch.isVolume);
 	const filteredAllChapters = hideProofread
-		? allNonVolumeChapters.filter(ch => !proofreadStatus[ch.id])
+		? allNonVolumeChapters.filter((ch) => !proofreadStatus[ch.id])
 		: allNonVolumeChapters;
 
 	// 计算显示的章节总数
 	const totalDisplayed = hasVolumes
-		? filteredStandalone.length + filteredVolumes.reduce((acc, vol) => {
-			return acc + chapters.filter(ch => ch.parentId === vol.id && !ch.isVolume).length;
-		}, 0)
+		? filteredStandalone.length +
+			filteredVolumes.reduce((acc, vol) => {
+				return acc + chapters.filter((ch) => ch.parentId === vol.id && !ch.isVolume).length;
+			}, 0)
 		: filteredAllChapters.length;
 
 	return (
 		<div className="chapter-nav">
-			<div className="nav-header">
-				<h3>
-					<Icons.list size={16} />
+			<header className="chapter-nav-header">
+				<span className="chapter-nav-title">
+					<Icons.list size={14} />
 					章节
-				</h3>
-				<div className="nav-header-actions">
-					<span className="chapter-count">{totalDisplayed}/{chapters.length} 章</span>
+				</span>
+				<div className="chapter-nav-meta">
+					<span className="chapter-nav-count">
+						{totalDisplayed}/{chapters.length}
+					</span>
 					{proofreadCount > 0 && (
-						<button
-							className={`btn-hide-proofread ${hideProofread ? "active" : ""}`}
-							onClick={() => setHideProofread(!hideProofread)}
-							title={hideProofread ? "显示已校对章节" : "隐藏已校对章节"}
-						>
-							<Icons.circleCheckBig size={14} />
-							{hideProofread ? "显示" : "隐藏"}已校对
-						</button>
+						<Tooltip content={hideProofread ? "显示已校对章节" : "隐藏已校对章节"}>
+							<button
+								className={`chapter-nav-filter${hideProofread ? " is-on" : ""}`}
+								onClick={() => setHideProofread(!hideProofread)}
+								aria-label={hideProofread ? "显示已校对章节" : "隐藏已校对章节"}
+							>
+								<Icons.circleCheckBig size={13} />
+								{hideProofread ? "显示" : "隐藏"}
+							</button>
+						</Tooltip>
 					)}
 				</div>
-			</div>
-			<div className="nav-actions-bar">
-				<button
-					className="btn"
+			</header>
+			<div className="chapter-nav-actions">
+				<Button
+					variant="ghost"
+					size="sm"
 					onClick={onOpenCJKVariantScan}
 					title="检查变体字、半角全角字符及繁体字"
+					icon={<Icons.search size={14} />}
 				>
-					<Icons.search size={14} />
 					变体字
-				</button>
-				<button
-					className="btn"
+				</Button>
+				<Button
+					variant="ghost"
+					size="sm"
 					onClick={handleResplitChapters}
 					disabled={isResplitting}
 					title="重新识别章节标题并分割"
+					icon={<Icons.refreshCw size={14} className={isResplitting ? "spin" : ""} />}
 				>
-					<Icons.refreshCw size={14} className={isResplitting ? "spin" : ""} />
-					{isResplitting ? "断章中..." : "重新断章"}
-				</button>
+					{isResplitting ? "断章中" : "重新断章"}
+				</Button>
 			</div>
-			<div className="chapter-list" ref={chapterListRef}>
+			<div className="chapter-nav-list" ref={chapterListRef}>
 				{hasVolumes ? (
 					<>
-						{/* 独立章节放入虚拟卷（前言等） */}
 						{filteredStandalone.length > 0 && (
 							<VolumeItem
 								key={0}
@@ -407,34 +426,35 @@ export function ChapterNav({
 								onCloseSuggestions={handleCloseSuggestions}
 							/>
 						)}
-						{/* 分卷章节 */}
 						{filteredVolumes.map((vol) => {
-							const chaptersToPass = hideProofread ? chapters.filter(ch => !proofreadStatus[ch.id]) : chapters;
+							const chaptersToPass = hideProofread
+								? chapters.filter((ch) => !proofreadStatus[ch.id])
+								: chapters;
 							return (
-							<VolumeItem
-								key={vol.id}
-								volume={vol}
-								chapters={chaptersToPass}
-								currentChapterIndex={currentChapterIndex}
-								isExpanded={getVolumeExpandedState(vol.id)}
-								onToggleExpand={() => toggleVolumeExpand(vol.id)}
-								onChapterSelect={onChapterSelect}
-								suggestingChapterId={suggestingChapterId}
-								chapterTitleSuggestions={chapterTitleSuggestions}
-								onSuggestChapterTitle={handleSuggestChapterTitle}
-								onApplyChapterTitle={applyChapterTitle}
-								onCloseSuggestions={handleCloseSuggestions}
-							/>
+								<VolumeItem
+									key={vol.id}
+									volume={vol}
+									chapters={chaptersToPass}
+									currentChapterIndex={currentChapterIndex}
+									isExpanded={getVolumeExpandedState(vol.id)}
+									onToggleExpand={() => toggleVolumeExpand(vol.id)}
+									onChapterSelect={onChapterSelect}
+									suggestingChapterId={suggestingChapterId}
+									chapterTitleSuggestions={chapterTitleSuggestions}
+									onSuggestChapterTitle={handleSuggestChapterTitle}
+									onApplyChapterTitle={applyChapterTitle}
+									onCloseSuggestions={handleCloseSuggestions}
+								/>
 							);
 						})}
 					</>
 				) : (
-					/* 无分卷时直接显示章节列表 */
 					filteredAllChapters.map((ch, index) => {
 						const isActive = ch.id === currentChapterIndex;
 						const hasNoTitle = isDefaultChapterTitle(ch.title);
 						const isSuggesting = suggestingChapterId === ch.id;
-						const showSuggestions = suggestingChapterId === ch.id && (chapterTitleSuggestions?.[ch.id]?.length ?? 0) > 0;
+						const showSuggestions =
+							suggestingChapterId === ch.id && (chapterTitleSuggestions?.[ch.id]?.length ?? 0) > 0;
 						return (
 							<ChapterItem
 								key={ch.id}

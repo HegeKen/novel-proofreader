@@ -4,8 +4,7 @@ import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useUIStore } from "../stores/uiStore";
 import type { CharacterInfo, CharacterRelationship, RelationType } from "../types";
 import { Icons } from "./Icons";
-import { Select } from "./Select";
-import { Modal } from "./Modal";
+import { Dialog, Select, Button, IconButton, Input, Field, Checkbox } from "./ui";
 import { CharacterAvatar } from "./CharacterAvatar";
 import { ConfirmModal } from "./config/ConfirmModal";
 import { sendChatCompletion, extractJSON, buildRequestConfig, RELATIONSHIP_GRAPH_LAYOUT_SYSTEM_PROMPT } from "../utils/aiClient";
@@ -1241,63 +1240,64 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 
 	if (characters.length === 0) {
 		return (
-			<div className="relationship-graph-empty">
+			<div className="graph-empty">
 				<Icons.user size={24} />
-				<p>暂无角色</p>
-				<p>请先添加角色，再建立人物关系</p>
+				<p className="graph-empty-title">暂无角色</p>
+				<p className="graph-empty-desc">请先添加角色，再建立人物关系</p>
 			</div>
 		);
 	}
 
 	return (
-		<div className="relationship-graph-container">
-			<div className="relationship-graph-toolbar">
+		<div className="graph-container">
+			<div className="graph-toolbar">
 				<div className="graph-toolbar-info">
 					<span>{filteredGraphNodes.length} 个角色</span>
 					<span>{filteredGraphEdges.length} 条关系</span>
 				</div>
 				<div className="graph-toolbar-controls">
-										<button
-						className="btn"
+					<IconButton
+						size="sm"
+						label="放大"
 						onClick={() => setScaleWithCallback(scale + 0.2)}
-						title="放大"
 					>
-						<Icons.plus size={18} />
-					</button>
+						<Icons.plus size={16} />
+					</IconButton>
 					<span className="graph-scale-display">{Math.round(scale * 100)}%</span>
-					<button
-						className="btn"
+					<IconButton
+						size="sm"
+						label="缩小"
 						onClick={() => setScaleWithCallback(scale - 0.2)}
-						title="缩小"
 					>
-						<Icons.minus size={18} />
-					</button>
+						<Icons.minus size={16} />
+					</IconButton>
 					{externalFocusedId ? (
-						<button
-							className="btn graph-filter"
+						<Button
+							size="sm"
+							variant="secondary"
+							className="graph-filter-reset"
 							onClick={() => onFocusedChange(null)}
 							title="取消聚焦"
 						>
-							<Icons.close size={18} />
+							<Icons.close size={14} />
 							<span>取消聚焦</span>
-						</button>
+						</Button>
 					) : (
 						<Select
-							className="graph-filter graph-filter--sized"
+							className="graph-filter"
 							value={externalFocusedId || ""}
 							onChange={(value) => onFocusedChange(value || null)}
 							options={[
 								{ value: "", label: "全部角色" },
 								...characters.map((c) => ({ value: c.id, label: c.name })),
 							]}
-							/>
+						/>
 					)}
-
 				</div>
 			</div>
 
 			<div
-				className={`relationship-graph-viewport ${isDragging ? "dragging" : ""}`}
+				className={`graph-viewport ${isDragging ? "is-dragging" : ""}`}
 				ref={graphRef}
 				onMouseDown={handleMouseDown}
 				onMouseMove={handleMouseMove}
@@ -1308,12 +1308,12 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 				onTouchEnd={handleTouchEnd}
 			>
 				<div
-					className="relationship-graph-content"
+					className="graph-content"
 					style={{
 						transform: `translate(${viewportOffset.x}px, ${viewportOffset.y}px) scale(${scale})`,
 					}}
 				>
-					<svg className="relationship-graph-svg" viewBox={viewBox}>
+					<svg className="graph-svg" viewBox={viewBox}>
 						<defs>
 							<marker
 								id="arrowhead-end"
@@ -1423,14 +1423,14 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 										y1={startY}
 										x2={endX}
 										y2={endY}
-										className="edge-line"
+										className="graph-edge-line"
 										markerStart="url(#arrowhead-start)"
 										markerEnd="url(#arrowhead-end)"
 									/>
 									{label && (
 										<g
 											transform={`translate(${midX}, ${midY})${isVerticalEdge ? "" : ` rotate(${adjustedAngle})`}`}
-											className="edge-label-group"
+											className="graph-edge-label-group"
 											onClick={() => handleOpenEditModal(edge.relationship)}
 										>
 											<rect
@@ -1439,10 +1439,10 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 												width={isVerticalEdge ? verticalRectWidth : labelWidth}
 												height={isVerticalEdge ? verticalRectHeight : 20}
 												rx="3"
-												className="edge-label-bg"
+												className="graph-edge-label-bg"
 											/>
 											{isVerticalEdge ? (
-												<text className="edge-label-text" textAnchor="middle" dominantBaseline="central">
+												<text className="graph-edge-label-text" textAnchor="middle" dominantBaseline="central">
 													{label.split('').map((char, i) => {
 														// 以矩形中心为原点，按行高均匀上下排布，避免链式 dy 与 dominantBaseline 冲突导致字符重叠/缩紧
 														const offset = (i - (label.length - 1) / 2) * lineHeight;
@@ -1450,7 +1450,7 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 													})}
 												</text>
 											) : (
-												<text className="edge-label-text" textAnchor="middle" dominantBaseline="middle">
+												<text className="graph-edge-label-text" textAnchor="middle" dominantBaseline="middle">
 													{label}
 												</text>
 											)}
@@ -1467,7 +1467,7 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 							return (
 							<g
 								key={node.character.id}
-								className={`graph-node ${isNodeDragging && draggingNodeId === node.character.id ? 'dragging' : ''} ${node.character.id === externalFocusedId ? 'focused' : ''}`}
+								className={`graph-node ${isNodeDragging && draggingNodeId === node.character.id ? 'is-dragging' : ''} ${node.character.id === externalFocusedId ? 'is-focused' : ''}`}
 								transform={`translate(${displayX}, ${displayY})`}
 								onClick={() => {
 									if (!nodeDraggedRef.current) {
@@ -1477,16 +1477,16 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 								onMouseDown={(e) => handleNodeMouseDown(e, node.character.id, node.x, node.y)}
 								onTouchStart={(e) => handleNodeTouchStart(e, node.character.id, node.x, node.y)}
 							>
-								<circle r={`${node.radius}`} className={`node-circle ${node.character.gender} ${node.character.role || ''} ${node.character.id === externalFocusedId ? 'focused' : ''}`} />
-								<text className="node-name" textAnchor="middle" dominantBaseline="middle">
+								<circle r={`${node.radius}`} className={`graph-node-circle ${node.character.gender} ${node.character.role || ''} ${node.character.id === externalFocusedId ? 'is-focused' : ''}`} />
+								<text className="graph-node-name" textAnchor="middle" dominantBaseline="middle">
 									{node.character.name.length > Math.floor(node.radius / 7)
 										? node.character.name.slice(0, Math.floor(node.radius / 7)) + "..."
 										: node.character.name}
 								</text>
 								{node.character.role && (
-									<g className="node-role-indicator" transform={`translate(0, ${node.radius * 0.63})`}>
-										<rect x="-18" y="-8" width="36" height="16" rx="8" className="role-badge-circle" />
-										<text className="role-label" textAnchor="middle" dominantBaseline="middle">
+									<g className="graph-role-indicator" transform={`translate(0, ${node.radius * 0.63})`}>
+										<rect x="-18" y="-8" width="36" height="16" rx="4" className="graph-role-badge" />
+										<text className="graph-role-label" textAnchor="middle" dominantBaseline="middle">
 											{node.character.role === "protagonist" ? "男主" :
 											 node.character.role === "heroine" ? "女主" :
 											 node.character.role === "antagonist" ? "反派" :
@@ -1501,9 +1501,9 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 									</g>
 								)}
 								{node.connectionCount > 0 && (
-									<g className="node-connection-indicator" transform={`translate(${node.radius * 0.7}, ${-node.radius * 0.7})`}>
-										<circle r="10" className="connection-badge" />
-										<text className="connection-count" textAnchor="middle" dominantBaseline="middle">
+									<g className="graph-connection-indicator" transform={`translate(${node.radius * 0.7}, ${-node.radius * 0.7})`}>
+										<circle r="10" className="graph-connection-badge" />
+										<text className="graph-connection-count" textAnchor="middle" dominantBaseline="middle">
 											{node.connectionCount}
 										</text>
 									</g>
@@ -1515,17 +1515,20 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 				</div>
 			</div>
 
-			<Modal
+			<Dialog
 				open={showAddModal}
 				onClose={() => setShowAddModal(false)}
 				title={editingRelation ? "编辑关系" : "添加关系"}
 				icon={<Icons.network size={16} />}
-				className="config-modal relation-edit-modal"
+				size="md"
+				className="graph-relation-dialog"
+				bodyClassName="graph-relation-body"
 				footer={
 					<>
 						{editingRelation && (
-							<button
-								className="btn btn-danger relation-modal-delete"
+							<Button
+								variant="danger"
+								className="graph-relation-delete"
 								onClick={() => {
 									handleDeleteRelation(editingRelation.id);
 									setShowAddModal(false);
@@ -1533,13 +1536,13 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 							>
 								<Icons.trash2 size={14} />
 								删除
-							</button>
+							</Button>
 						)}
-						<button className="btn" onClick={() => setShowAddModal(false)}>
+						<Button variant="secondary" onClick={() => setShowAddModal(false)}>
 							取消
-						</button>
-						<button
-							className="btn"
+						</Button>
+						<Button
+							variant="primary"
 							onClick={handleSaveRelation}
 							disabled={
 								!relationForm.sourceId ||
@@ -1550,202 +1553,228 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 							}
 						>
 							{editingRelation ? "保存" : "添加"}
-						</button>
+						</Button>
 					</>
 				}
 			>
-						<div className="relation-form-section">
-								<div className="form-field">
-									<label>源角色</label>
-									<Select
-										value={relationForm.sourceId}
-										onChange={(value) =>
-											setRelationForm((prev) => ({ ...prev, sourceId: value }))
-										}
-										options={characters.map((c) => ({ value: c.id, label: c.name }))}
-										disabled={!!editingRelation}
-									/>
-								</div>
+				<div className="graph-relation-section">
+					<Field label="源角色">
+						<Select
+							value={relationForm.sourceId}
+							onChange={(value) =>
+								setRelationForm((prev) => ({ ...prev, sourceId: value }))
+							}
+							options={characters.map((c) => ({ value: c.id, label: c.name }))}
+							disabled={!!editingRelation}
+						/>
+					</Field>
 
-								<div className="form-field">
-									<label>
-										{getCharacterById(relationForm.sourceId)?.name || "源角色"} 对{" "}
-										{getCharacterById(relationForm.targetId)?.name || "目标角色"} 的称呼
-									</label>
-									<div className="nickname-input-row">
-										<input
-											type="text"
-											className="config-input flex-1"
-											value={relationForm.newSourceNickname}
-											onChange={(e) =>
-												setRelationForm((prev) => ({
-													...prev,
-													newSourceNickname: e.target.value,
-												}))
-											}
-											onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAddSourceNickname())}
-											placeholder="输入称呼后按回车"
-										/>
-										<button className="nickname-add-btn" onClick={handleAddSourceNickname}>
-											<Icons.plus size={14} />
-										</button>
-									</div>
-									<div className="nickname-suggestions">
-										{getSourceSuggestions(relationForm.newSourceNickname).map((s, i) => (
-											<button
-												key={i}
-												className="nickname-suggestion"
-												onClick={() => {
-													setRelationForm((prev) => ({
-														...prev,
-														sourceNickname: [...prev.sourceNickname, s],
-														newSourceNickname: "",
-													}));
-												}}
-											>
-												{s}
-											</button>
-										))}
-									</div>
-									{relationForm.sourceNickname.length > 0 && (
-										<div className="nickname-tags">
-											{relationForm.sourceNickname.map((nick, i) => (
-												<span key={i} className="nickname-tag">
-													{nick}
-													<button
-														type="button"
-														className="remove-btn"
-														onClick={() => handleRemoveSourceNickname(i)}
-													>
-														×
-													</button>
-												</span>
-											))}
-										</div>
-									)}
-								</div>
+					<Field
+						label={
+							<>
+								{getCharacterById(relationForm.sourceId)?.name || "源角色"} 对{" "}
+								{getCharacterById(relationForm.targetId)?.name || "目标角色"} 的称呼
+							</>
+						}
+					>
+						<div className="graph-nickname-row">
+							<Input
+								type="text"
+								className="graph-nickname-input"
+								value={relationForm.newSourceNickname}
+								onChange={(e) =>
+									setRelationForm((prev) => ({
+										...prev,
+										newSourceNickname: e.target.value,
+									}))
+								}
+								onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAddSourceNickname())}
+								placeholder="输入称呼后按回车"
+							/>
+							<Button
+								variant="primary"
+								className="graph-nickname-add"
+								onClick={handleAddSourceNickname}
+								aria-label="添加源角色称呼"
+							>
+								<Icons.plus size={14} />
+							</Button>
+						</div>
+						<div className="graph-nickname-suggestions">
+							{getSourceSuggestions(relationForm.newSourceNickname).map((s, i) => (
+								<Button
+									key={i}
+									size="sm"
+									variant="secondary"
+									className="graph-nickname-suggestion"
+									onClick={() => {
+										setRelationForm((prev) => ({
+											...prev,
+											sourceNickname: [...prev.sourceNickname, s],
+											newSourceNickname: "",
+										}));
+									}}
+								>
+									{s}
+								</Button>
+							))}
+						</div>
+						{relationForm.sourceNickname.length > 0 && (
+							<div className="graph-nickname-tags">
+								{relationForm.sourceNickname.map((nick, i) => (
+									<span key={i} className="graph-nickname-tag">
+										{nick}
+										<IconButton
+											size="sm"
+											label={`移除称呼 ${nick}`}
+											className="graph-nickname-remove"
+											onClick={() => handleRemoveSourceNickname(i)}
+										>
+											<Icons.x size={12} />
+										</IconButton>
+									</span>
+								))}
 							</div>
+						)}
+					</Field>
+				</div>
 
-							<div className="relation-form-section">
-								<div className="form-field">
-									<label>目标角色</label>
-									<Select
-										value={relationForm.targetId}
-										onChange={(value) =>
-											setRelationForm((prev) => ({ ...prev, targetId: value }))
-										}
-										options={characters.map((c) => ({ value: c.id, label: c.name }))}
-										disabled={!!editingRelation}
-									/>
-								</div>
+				<div className="graph-relation-section">
+					<Field label="目标角色">
+						<Select
+							value={relationForm.targetId}
+							onChange={(value) =>
+								setRelationForm((prev) => ({ ...prev, targetId: value }))
+							}
+							options={characters.map((c) => ({ value: c.id, label: c.name }))}
+							disabled={!!editingRelation}
+						/>
+					</Field>
 
-								<div className="form-field">
-									<label>双人关系类型（可多选）</label>
-									<div className="relation-type-checkboxes">
-										{RELATION_TYPE_OPTIONS.map((opt) => (
-											<label key={opt.value} className="relation-type-checkbox">
-												<input
-													type="checkbox"
-													checked={relationForm.relationType.includes(opt.value)}
-													onChange={() => {
-														setRelationForm((prev) => {
-															const current = prev.relationType;
-															if (current.includes(opt.value)) {
-																return { ...prev, relationType: current.filter((t) => t !== opt.value) };
-															} else {
-																return { ...prev, relationType: [...current, opt.value] };
-															}
-														});
-													}}
-												/>
-												<span>{opt.label}</span>
-											</label>
-										))}
-									</div>
-									{relationForm.relationType.includes("other") && (
-										<AutoResizeTextarea
-											className="config-textarea"
-											placeholder="请输入自定义关系类型..."
-											value={relationForm.customRelationType}
-											onChange={(e) =>
-												setRelationForm((prev) => ({ ...prev, customRelationType: e.target.value }))
-											}
-											rows={2}
-											maxHeight={200}
+					<Field label="双人关系类型（可多选）">
+						<div className="graph-relation-types">
+							{RELATION_TYPE_OPTIONS.map((opt) => {
+								const checked = relationForm.relationType.includes(opt.value);
+								return (
+									<label
+										key={opt.value}
+										className={`graph-relation-type${checked ? " is-checked" : ""}`}
+									>
+										<Checkbox
+											checked={checked}
+											onCheckedChange={() => {
+												setRelationForm((prev) => {
+													const current = prev.relationType;
+													if (current.includes(opt.value)) {
+														return { ...prev, relationType: current.filter((t) => t !== opt.value) };
+													} else {
+														return { ...prev, relationType: [...current, opt.value] };
+													}
+												});
+											}}
 										/>
-									)}
-								</div>
-
-								<div className="form-field">
-									<label>
-										{getCharacterById(relationForm.targetId)?.name || "目标角色"} 对{" "}
-										{getCharacterById(relationForm.sourceId)?.name || "源角色"} 的称呼
+										<span>{opt.label}</span>
 									</label>
-									<div className="nickname-input-row">
-										<input
-											type="text"
-											className="config-input flex-1"
-											value={relationForm.newTargetNickname}
-											onChange={(e) =>
-												setRelationForm((prev) => ({
-													...prev,
-													newTargetNickname: e.target.value,
-												}))
-											}
-											onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAddTargetNickname())}
-											placeholder="输入称呼后按回车"
-										/>
-										<button className="nickname-add-btn" onClick={handleAddTargetNickname}>
-											<Icons.plus size={14} />
-										</button>
-									</div>
-									<div className="nickname-suggestions">
-										{getTargetSuggestions(relationForm.newTargetNickname).map((s, i) => (
-											<button
-												key={i}
-												className="nickname-suggestion"
-												onClick={() => {
-													setRelationForm((prev) => ({
-														...prev,
-														targetNickname: [...prev.targetNickname, s],
-														newTargetNickname: "",
-													}));
-												}}
-											>
-												{s}
-											</button>
-										))}
-									</div>
-									{relationForm.targetNickname.length > 0 && (
-										<div className="nickname-tags">
-											{relationForm.targetNickname.map((nick, i) => (
-												<span key={i} className="nickname-tag">
-													{nick}
-													<button
-														type="button"
-														className="remove-btn"
-														onClick={() => handleRemoveTargetNickname(i)}
-													>
-														×
-													</button>
-												</span>
-											))}
-										</div>
-									)}
-								</div>
-								</div>
-					</Modal>
+								);
+							})}
+						</div>
+						{relationForm.relationType.includes("other") && (
+							<AutoResizeTextarea
+								className="ui-textarea graph-custom-relation-input"
+								placeholder="请输入自定义关系类型..."
+								value={relationForm.customRelationType}
+								onChange={(e) =>
+									setRelationForm((prev) => ({ ...prev, customRelationType: e.target.value }))
+								}
+								rows={2}
+								maxHeight={200}
+							/>
+						)}
+					</Field>
+
+					<Field
+						label={
+							<>
+								{getCharacterById(relationForm.targetId)?.name || "目标角色"} 对{" "}
+								{getCharacterById(relationForm.sourceId)?.name || "源角色"} 的称呼
+							</>
+						}
+					>
+						<div className="graph-nickname-row">
+							<Input
+								type="text"
+								className="graph-nickname-input"
+								value={relationForm.newTargetNickname}
+								onChange={(e) =>
+									setRelationForm((prev) => ({
+										...prev,
+										newTargetNickname: e.target.value,
+									}))
+								}
+								onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAddTargetNickname())}
+								placeholder="输入称呼后按回车"
+							/>
+							<Button
+								variant="primary"
+								className="graph-nickname-add"
+								onClick={handleAddTargetNickname}
+								aria-label="添加目标角色称呼"
+							>
+								<Icons.plus size={14} />
+							</Button>
+						</div>
+						<div className="graph-nickname-suggestions">
+							{getTargetSuggestions(relationForm.newTargetNickname).map((s, i) => (
+								<Button
+									key={i}
+									size="sm"
+									variant="secondary"
+									className="graph-nickname-suggestion"
+									onClick={() => {
+										setRelationForm((prev) => ({
+											...prev,
+											targetNickname: [...prev.targetNickname, s],
+											newTargetNickname: "",
+										}));
+									}}
+								>
+									{s}
+								</Button>
+							))}
+						</div>
+						{relationForm.targetNickname.length > 0 && (
+							<div className="graph-nickname-tags">
+								{relationForm.targetNickname.map((nick, i) => (
+									<span key={i} className="graph-nickname-tag">
+										{nick}
+										<IconButton
+											size="sm"
+											label={`移除称呼 ${nick}`}
+											className="graph-nickname-remove"
+											onClick={() => handleRemoveTargetNickname(i)}
+										>
+											<Icons.x size={12} />
+										</IconButton>
+									</span>
+								))}
+							</div>
+						)}
+					</Field>
+				</div>
+			</Dialog>
 
 					{showCharacterModal && selectedCharacterId && (
-				<Modal
+				<Dialog
 					open
 					onClose={() => setShowCharacterModal(false)}
 					title={<>{getCharacterById(selectedCharacterId)?.name} 的关系</>}
 					icon={<Icons.network size={16} />}
-					className="config-modal relation-edit-modal"
+					size="md"
+					className="graph-relation-dialog"
+					bodyClassName="graph-relation-body"
 					footer={
-						<button
-							className="btn"
+						<Button
+							variant="secondary"
 							onClick={() => {
 								setShowCharacterModal(false);
 								handleOpenAddModal(selectedCharacterId);
@@ -1753,62 +1782,61 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 						>
 							<Icons.plus size={14} />
 							添加新关系
-						</button>
+						</Button>
 					}
 				>
-							<div className="character-relations-list">
-								{getCharacterRelations(selectedCharacterId).length === 0 ? (
-									<div className="empty-relations">
-										<p>暂无关系</p>
-									</div>
-								) : (
-									getCharacterRelations(selectedCharacterId).map((rel) => {
-										const isSource = rel.sourceId === selectedCharacterId;
-										const otherCharId = isSource ? rel.targetId : rel.sourceId;
-										const otherChar = getCharacterById(otherCharId);
-										const nicknames = isSource ? rel.sourceNickname : rel.targetNickname;
-										return (
-											<div key={rel.id} className="relation-item">
-												<div className="relation-item-info">
-													<div className="relation-item-avatar">
-													<CharacterAvatar character={otherChar} className="avatar-circle-sm" />
-												</div>
-													<div className="relation-item-details">
-														<div className="relation-item-name">{otherChar?.name || "未知"}</div>
-														<div className="relation-item-nicknames">
-															{nicknames.map((nick, i) => (
-																<span key={i} className="nickname-badge">{nick}</span>
-															))}
-														</div>
-													</div>
-												</div>
-												<div className="relation-item-actions">
-													<button
-														className="relation-action-btn"
-														onClick={() => {
-															setShowCharacterModal(false);
-															handleOpenEditModal(rel);
-														}}
-														title="编辑"
-													>
-														<Icons.edit size={14} />
-													</button>
-													<button
-														className="relation-action-btn danger"
-														onClick={() => {
-															handleDeleteRelation(rel.id);
-														}}
-														title="删除"
-													>
-														<Icons.trash2 size={14} />
-													</button>
+					<div className="graph-relations-list">
+						{getCharacterRelations(selectedCharacterId).length === 0 ? (
+							<div className="graph-relations-empty">
+								<p>暂无关系</p>
+							</div>
+						) : (
+							getCharacterRelations(selectedCharacterId).map((rel) => {
+								const isSource = rel.sourceId === selectedCharacterId;
+								const otherCharId = isSource ? rel.targetId : rel.sourceId;
+								const otherChar = getCharacterById(otherCharId);
+								const nicknames = isSource ? rel.sourceNickname : rel.targetNickname;
+								return (
+									<div key={rel.id} className="graph-relation-item">
+										<div className="graph-relation-item-info">
+											<CharacterAvatar character={otherChar} className="graph-relation-avatar" />
+											<div className="graph-relation-details">
+												<div className="graph-relation-name">{otherChar?.name || "未知"}</div>
+												<div className="graph-relation-nicknames">
+													{nicknames.map((nick, i) => (
+														<span key={i} className="graph-nickname-badge">{nick}</span>
+													))}
 												</div>
 											</div>
-										);
-									})
-								)}
-							</div>
-					</Modal>
+										</div>
+										<div className="graph-relation-actions">
+											<IconButton
+												size="sm"
+												label="编辑关系"
+												onClick={() => {
+													setShowCharacterModal(false);
+													handleOpenEditModal(rel);
+												}}
+											>
+												<Icons.edit size={14} />
+											</IconButton>
+											<IconButton
+												size="sm"
+												label="删除关系"
+												className="graph-relation-action-danger"
+												onClick={() => {
+													handleDeleteRelation(rel.id);
+												}}
+											>
+												<Icons.trash2 size={14} />
+											</IconButton>
+										</div>
+									</div>
+								);
+							})
+						)}
+					</div>
+				</Dialog>
 				)}
 
 				{/* 按钮区域由父组件渲染 */}

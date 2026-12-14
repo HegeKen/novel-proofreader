@@ -10,6 +10,9 @@ export interface WordReplacement {
 
 interface WordReplacementState {
 	replacements: WordReplacement[];
+	/** 敏感词替换总开关，关闭时朗读文本保持原样 */
+	enabled: boolean;
+	setEnabled: (enabled: boolean) => void;
 	addReplacement: (original: string, replacement: string) => void;
 	removeReplacement: (id: string) => void;
 	updateReplacement: (id: string, original: string, replacement: string) => void;
@@ -20,6 +23,11 @@ export const useWordReplacementStore = create<WordReplacementState>()(
 	persist(
 		(set) => ({
 			replacements: [],
+			enabled: true,
+
+			setEnabled: (enabled) => {
+				set({ enabled });
+			},
 
 			addReplacement: (original, replacement) => {
 				const from = original.trim();

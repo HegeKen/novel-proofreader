@@ -15,18 +15,14 @@ import { parseEpub } from "../utils/epub";
 import { logger } from "../utils/logger";
 import { formatTextSize, formatDateTime } from "../utils/formatters";
 import { EmptyState } from "./EmptyState";
-import { Icons } from "./Icons";
-import { useMobile } from "../hooks/useMobile";
-import { ConfirmModal } from "./config/ConfirmModal";
+import { Icons } from "./Icons";import { ConfirmModal } from "./config/ConfirmModal";
 import { requestServerSelection } from "../stores/filePickerStore";
 import { readServerFile } from "../lib/backend/serverFiles";
+import { IconButton } from "./ui/button";
+import { Tooltip } from "./ui/tooltip";
 import type { Novel } from "../types";
 
-export function NovelList({
-	onNovelSelect,
-}: { onNovelSelect?: () => void } = {}) {
-	const { isMobile } = useMobile();
-	
+export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}) {
 	const novels = useNovelStore((s) => s.novels);
 	const currentNovelId = useNovelStore((s) => s.currentNovelId);
 	const addNovel = useNovelStore((s) => s.addNovel);
@@ -58,7 +54,7 @@ export function NovelList({
 				text = parsed.text;
 				novelName = parsed.title || fileName.replace(/\.epub$/i, "");
 			} catch (err) {
-				logger.errorGeneric('[NovelList]', 'EPUB 解析失败:', err);
+				logger.errorGeneric("[NovelList]", "EPUB 解析失败:", err);
 				useUIStore.getState().showToast("EPUB 解析失败，请确认文件有效", "error");
 				return;
 			}
@@ -147,9 +143,7 @@ export function NovelList({
 				fullText = content;
 				// 更新 store 中的 fullText
 				useNovelStore.setState((state) => ({
-					novels: state.novels.map((n) =>
-						n.id === novel.id ? { ...n, fullText: content } : n
-					),
+					novels: state.novels.map((n) => (n.id === novel.id ? { ...n, fullText: content } : n)),
 				}));
 			}
 		}
@@ -170,7 +164,7 @@ export function NovelList({
 
 	const handleRemove = async (e: React.MouseEvent, id: string) => {
 		e.stopPropagation();
-		const novel = novels.find(n => n.id === id);
+		const novel = novels.find((n) => n.id === id);
 		setConfirmModal({
 			show: true,
 			message: "删除小说前请确认：校对后的小说是否已导出保存？\n\n点击「确定」删除，点击「取消」保留。",
@@ -180,7 +174,7 @@ export function NovelList({
 					await deleteNovelText(getNovelStorageKey(novel.name));
 				}
 				removeNovel(id);
-				setConfirmModal(prev => ({ ...prev, show: false }));
+				setConfirmModal((prev) => ({ ...prev, show: false }));
 			},
 		});
 	};
@@ -195,88 +189,89 @@ export function NovelList({
 			return () => document.removeEventListener("click", handleCloseContextMenu);
 		}
 	}, [contextMenu, handleCloseContextMenu]);
+
 	return (
-		<div className="novel-list">
-			<div className="novel-list-header">
-				<span className="novel-list-title">
+		<div className="novel-panel">
+			<header className="novel-panel-header">
+				<span className="novel-panel-title">
 					<Icons.library size={14} />
 					小说库
 				</span>
-				<div className="novel-list-actions">
-					<button
-						className={isMobile ? "btn-mobile" : "btn-import-novel"}
-						onClick={handleImport}
-						title="导入新小说"
-					>
-						<Icons.import size={18} />
-					</button>
+				<div className="novel-panel-actions">
+					<Tooltip content="导入新小说">
+						<IconButton size="sm" label="导入新小说" onClick={handleImport}>
+							<Icons.import size={15} />
+						</IconButton>
+					</Tooltip>
 					{__PROOFREADER_WEB__ && (
-						<button
-							className={isMobile ? "btn-mobile" : "btn-import-novel"}
-							onClick={handleServerImport}
-							title="从服务器目录导入小说"
-						>
-							<Icons.server size={18} />
-						</button>
+						<Tooltip content="从服务器目录导入">
+							<IconButton size="sm" label="从服务器目录导入" onClick={handleServerImport}>
+								<Icons.server size={15} />
+							</IconButton>
+						</Tooltip>
 					)}
-					<button
-						className={isMobile ? "btn-mobile" : "btn-refresh-novel"}
-						onClick={refreshNovels}
-						title="刷新小说列表"
-					>
-						<Icons.refresh size={18} />
-					</button>
+					<Tooltip content="刷新列表">
+						<IconButton size="sm" label="刷新小说列表" onClick={refreshNovels}>
+							<Icons.refresh size={15} />
+						</IconButton>
+					</Tooltip>
 				</div>
-			</div>
-			<div className="novel-list-items">
+			</header>
+
+			<div className="novel-panel-list">
 				{novels.length === 0 ? (
 					<EmptyState
-						icon={<Icons.library size={48} />}
+						icon={<Icons.library size={28} />}
 						message="暂无小说"
-						hint="点击 + 导入 TXT 文件"
+						hint="点击 + 导入 TXT / EPUB"
 					/>
 				) : (
 					novels.map((novel) => (
 						<div
 							key={novel.id}
-							className={`novel-item ${currentNovelId === novel.id ? "active" : ""}`}
+							className={`novel-card${currentNovelId === novel.id ? " is-active" : ""}`}
 							onClick={() => handleSelect(novel)}
 						>
-							<div className="novel-item-content">
-								<div className="novel-item-name">{novel.name}</div>
-								<div className="novel-item-meta">
-									<span className="meta-item">
-										<Icons.file size={12} /> {formatTextSize(novel.fullText)}
+							<div className="novel-card-main">
+								<div className="novel-card-name" title={novel.name}>
+									{novel.name}
+								</div>
+								<div className="novel-card-meta">
+									<span className="novel-card-meta-item">
+										<Icons.file size={11} />
+										{formatTextSize(novel.fullText)}
 									</span>
-									<span className="meta-item">
-										<Icons.calendar size={12} /> {formatDateTime(novel.importedAt)}
+									<span className="novel-card-meta-item">
+										<Icons.calendar size={11} />
+										{formatDateTime(novel.importedAt)}
 									</span>
 									{novel.lastCacheSaveTime && (
-										<span className="cache-indicator" title="已保存缓存">
-											<Icons.cache size={12} /> {formatDateTime(novel.lastCacheSaveTime)}
+										<span className="novel-card-meta-item" title="已保存缓存">
+											<Icons.cache size={11} />
+											{formatDateTime(novel.lastCacheSaveTime)}
 										</span>
 									)}
 								</div>
 							</div>
-							<div className="novel-item-actions">
-								<button
-									className={isMobile ? "btn-mobile" : "novel-item-btn novel-item-btn-characters"}
+							<div className="novel-card-actions">
+								<IconButton
+									size="sm"
+									label="小说设置"
 									onClick={(e) => {
 										e.stopPropagation();
 										e.preventDefault();
 										setShowCharacterSettings(novel.id);
 									}}
-									title="小说设置"
 								>
-									<Icons.settings size={16} />
-								</button>
-								<button
-									className={isMobile ? "btn-mobile" : "novel-item-btn novel-item-btn-remove"}
+									<Icons.settings size={14} />
+								</IconButton>
+								<IconButton
+									size="sm"
+									label="删除"
 									onClick={(e) => handleRemove(e, novel.id)}
-									title="删除"
 								>
-									<Icons.close size={16} />
-								</button>
+									<Icons.close size={14} />
+								</IconButton>
 							</div>
 						</div>
 					))
@@ -291,7 +286,7 @@ export function NovelList({
 				confirmText="确定"
 				cancelText="取消"
 				onConfirm={confirmModal.onConfirm}
-				onCancel={() => setConfirmModal(prev => ({ ...prev, show: false }))}
+				onCancel={() => setConfirmModal((prev) => ({ ...prev, show: false }))}
 			/>
 		</div>
 	);

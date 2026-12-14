@@ -19,7 +19,7 @@ import {
 } from "../utils/aiClient";
 import { logger } from "../utils/logger";
 import { startTtsService, stopTtsService, updateTtsNotification } from "../utils/androidService";
-import { ensureLocalTtsServer, ensureVoiceDesignServer, isTauriRuntime } from "../utils/localTts";
+import { ensureLocalTtsReady, ensureVoiceDesignReady, isTauriRuntime } from "../utils/localTts";
 import { analyzeParagraphLocally } from "../utils/localEmotionAnalysis";
 import { LocalSpeakerTracker } from "../utils/emotionAnalysis";
 import { isLocalEmotionReady } from "../utils/localEmotion";
@@ -102,7 +102,6 @@ export function useTTS() {
 	const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 	const totalDurationRef = useRef(0);
 	const isStreamActiveRef = useRef(false); // 同步标记：情感朗读是否仍在运行，用于阻断异步循环
-	const localWarmToastRef = useRef(false); // 本地模型加载提示只弹一次
 	const streamElapsedRef = useRef(0); // 流式/整段朗读已播放时长（秒），暂停期间不累计
 
 	// 计算文本的预计朗读时长（秒）
@@ -417,13 +416,9 @@ export function useTTS() {
 	/** 本地朗读：提前拉起常驻服务，避免第一句静默等待模型加载 */
 	const warmUpLocalTts = useCallback(() => {
 		if (ttsConfig.provider !== "local" || !isTauriRuntime()) return;
-		if (!localWarmToastRef.current) {
-			localWarmToastRef.current = true;
-			useUIStore.getState().showToast("正在加载本地朗读模型并准备音色（首次约 20–40 秒）…", "info", 6000);
-		}
 		const ensureServer = ttsConfig.localEngine === "qwen3-voicedesign"
-			? ensureVoiceDesignServer
-			: ensureLocalTtsServer;
+			? ensureVoiceDesignReady
+			: ensureLocalTtsReady;
 		ensureServer(ttsConfig)
 			.then((info) => {
 				logger.tts("[LocalTTS] 本地朗读服务已就绪", { port: info.port });
@@ -432,6 +427,8 @@ export function useTTS() {
 				}
 			})
 			.catch((err) => {
+				// 用户在加载确认弹窗中选择取消，静默跳过预热
+				if (err instanceof DOMException && err.name === "AbortError") return;
 				const msg = err instanceof Error ? err.message : String(err);
 				logger.warn("[LocalTTS] 本地朗读服务启动失败", msg);
 				useUIStore.getState().showToast(`本地朗读模型加载失败：${msg}`, "error", 8000);

@@ -2,7 +2,7 @@
 // 文件导出与小说存储 — 导出对话框、小说 txt 读写、全量备份
 // ============================================================
 import { save } from '@tauri-apps/plugin-dialog';
-import { writeTextFile, exists, readTextFile, mkdir, readDir, remove, BaseDirectory } from '@tauri-apps/plugin-fs';
+import { writeTextFile, writeFile, exists, readTextFile, mkdir, readDir, remove, BaseDirectory } from '@tauri-apps/plugin-fs';
 import { logger } from './logger';
 
 function isTauri(): boolean {
@@ -107,7 +107,6 @@ export async function exportToFile(content: string, fileName: string): Promise<"
 				logger.file('writeTextFile success');
 			} catch (writeErr) {
 				logger.errorGeneric('[fileExport]', 'writeTextFile failed:', writeErr);
-				const { writeFile } = await import('@tauri-apps/plugin-fs');
 				await writeFile(filePath, new TextEncoder().encode(content));
 				logger.file('writeFile fallback success');
 			}
@@ -146,7 +145,6 @@ export async function exportBinaryToFile(
 			filters: [{ name: filterName, extensions: [extension] }],
 		});
 		if (filePath) {
-			const { writeFile } = await import('@tauri-apps/plugin-fs');
 			await writeFile(filePath, data);
 			logger.file('Exported binary file to:', filePath);
 			return "success";
