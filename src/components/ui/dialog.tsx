@@ -1,0 +1,121 @@
+// ============================================================
+// 基础弹窗 — Radix Dialog 封装
+// 提供焦点陷阱 / Esc 关闭 / 滚动锁 / ARIA 语义；视觉为 .ui-dialog
+// ============================================================
+import type { ReactNode } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Icons } from "../Icons";
+import { cn } from "../../utils/cn";
+
+/** 统一关闭按钮 */
+export function CloseButton({
+	onClick,
+	size = 16,
+	className,
+}: {
+	onClick: () => void;
+	size?: number;
+	className?: string;
+}) {
+	return (
+		<DialogPrimitive.Close asChild>
+			<button type="button" className={cn("ui-dialog-close", className)} onClick={onClick} aria-label="关闭">
+				<Icons.close size={size} />
+			</button>
+		</DialogPrimitive.Close>
+	);
+}
+
+export type DialogSize = "sm" | "md" | "lg" | "xl" | "full";
+
+export interface DialogProps {
+	open: boolean;
+	onClose: () => void;
+	title: ReactNode;
+	icon?: ReactNode;
+	/** 内容区额外 className */
+	className?: string;
+	/** 内容区域 className（默认 ui-dialog-body） */
+	bodyClassName?: string;
+	children: ReactNode;
+	/** 底部操作栏 */
+	footer?: ReactNode;
+	/** 底部操作栏布局：默认右对齐 */
+	footerAlign?: "end" | "between";
+	/** 是否 Portal 到 body */
+	portal?: boolean;
+	/** 遮罩层额外 className */
+	overlayClassName?: string;
+	size?: DialogSize;
+	/** 隐藏标题栏（自带头部的自定义布局） */
+	hideHeader?: boolean;
+	/** 点击遮罩是否关闭 */
+	closeOnOverlayClick?: boolean;
+	/** 标题右侧、关闭按钮之前的额外内容 */
+	headerExtra?: ReactNode;
+}
+
+export function Dialog({
+	open,
+	onClose,
+	title,
+	icon,
+	className,
+	bodyClassName,
+	children,
+	footer,
+	footerAlign = "end",
+	overlayClassName,
+	size = "lg",
+	hideHeader,
+	closeOnOverlayClick = true,
+	headerExtra,
+}: DialogProps) {
+	const content = (
+		<DialogPrimitive.Portal>
+			<DialogPrimitive.Overlay className={cn("ui-overlay", overlayClassName)}>
+				<DialogPrimitive.Content
+					className={cn("ui-dialog", `ui-dialog--${size}`, className)}
+					aria-describedby={undefined}
+					onPointerDownOutside={(event) => {
+						if (!closeOnOverlayClick) event.preventDefault();
+					}}
+				>
+					{hideHeader ? (
+						<DialogPrimitive.Title className="sr-only">
+							{typeof title === "string" ? title : "对话框"}
+						</DialogPrimitive.Title>
+					) : (
+						<div className="ui-dialog-header">
+							<DialogPrimitive.Title asChild>
+								<div className="ui-dialog-title">
+									{icon && <span className="ui-dialog-title-icon">{icon}</span>}
+									<span className="truncate">{title}</span>
+								</div>
+							</DialogPrimitive.Title>
+							{headerExtra}
+							<CloseButton onClick={onClose} />
+						</div>
+					)}
+					<div className={cn("ui-dialog-body", bodyClassName)}>{children}</div>
+					{footer && (
+						<div className={cn("ui-dialog-footer", footerAlign === "between" && "ui-dialog-footer--split")}>
+							{footer}
+						</div>
+					)}
+				</DialogPrimitive.Content>
+			</DialogPrimitive.Overlay>
+		</DialogPrimitive.Portal>
+	);
+
+	return (
+		<DialogPrimitive.Root
+			open={open}
+			onOpenChange={(next) => {
+				if (!next) onClose();
+			}}
+		>
+			{content}
+		</DialogPrimitive.Root>
+	);
+}

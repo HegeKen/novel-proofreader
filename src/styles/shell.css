@@ -1,0 +1,361 @@
+/* ============================================================
+   应用外壳 — 顶栏 / 三栏工作区 / 移动端底部导航
+   ============================================================ */
+
+.shell {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	width: 100%;
+	background: var(--bg);
+	overflow: hidden;
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────── */
+.shell-header {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex: none;
+	height: calc(var(--header-h) + var(--safe-top));
+	padding: var(--safe-top) var(--sp-3) 0;
+	border-bottom: 1px solid var(--line);
+	background: var(--surface);
+	z-index: var(--z-header);
+}
+
+.shell-brand {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex: none;
+	min-width: 0;
+	font-size: var(--fs-base);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.shell-brand img {
+	width: 22px;
+	height: 22px;
+	border-radius: var(--r-sm);
+}
+
+.shell-brand:hover {
+	color: var(--fg);
+}
+
+.shell-brand-name {
+	white-space: nowrap;
+}
+
+.shell-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	min-width: 0;
+	overflow: hidden;
+}
+
+.shell-actions-divider {
+	width: 1px;
+	height: 18px;
+	margin: 0 var(--sp-1);
+	background: var(--line);
+	flex: none;
+}
+
+.shell-spacer {
+	flex: 1;
+	min-width: 0;
+}
+
+.shell-tools {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	flex: none;
+}
+
+.shell-cache-time {
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ── 工作区 ─────────────────────────────────────────────── */
+.shell-body {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+}
+
+.shell-side {
+	display: flex;
+	flex-direction: column;
+	flex: none;
+	min-height: 0;
+	background: var(--surface);
+	overflow: hidden;
+}
+
+.shell-side--novels {
+	width: var(--sidebar-novel-w);
+	border-right: 1px solid var(--line);
+}
+
+.shell-side--chapters {
+	width: var(--sidebar-chapter-w);
+	border-right: 1px solid var(--line);
+}
+
+.shell-main {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	background: var(--bg);
+	overflow: hidden;
+}
+
+.shell-aside {
+	display: flex;
+	flex-direction: column;
+	flex: none;
+	width: var(--aside-w);
+	min-height: 0;
+	border-left: 1px solid var(--line);
+	background: var(--surface);
+	overflow: hidden;
+}
+
+.shell-aside-tabs {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-4);
+	flex: none;
+	height: 44px;
+	padding: 0 var(--sp-3);
+	border-bottom: 1px solid var(--line);
+}
+
+.shell-aside-tab {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	height: 44px;
+	font-size: var(--fs-base);
+	color: var(--fg-3);
+	transition: color var(--duration) var(--ease);
+}
+
+.shell-aside-tab:hover {
+	color: var(--fg-2);
+}
+
+.shell-aside-tab.is-active {
+	color: var(--fg);
+}
+
+.shell-aside-tab.is-active::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: -1px;
+	height: 2px;
+	background: var(--accent);
+	border-radius: var(--r-full);
+}
+
+.shell-aside-content {
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+
+/* ── 移动端阅读区（阅读 + 校对上下布局）──────────────────── */
+.mobile-workspace {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.mobile-workspace-reader {
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.mobile-workspace-proof {
+	flex: none;
+	max-height: 46vh;
+	border-top: 1px solid var(--line);
+	background: var(--surface);
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+
+/* ── 移动端底部导航 ─────────────────────────────────────── */
+.shell-mobile-nav {
+	display: flex;
+	flex: none;
+	height: var(--mobile-nav-h);
+	border-top: 1px solid var(--line);
+	background: var(--surface);
+	padding-bottom: env(safe-area-inset-bottom);
+	z-index: var(--z-mobile-nav);
+}
+
+.shell-mobile-tab {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	min-width: 0;
+	font-size: var(--fs-xs);
+	font-weight: 500;
+	color: var(--fg-2);
+	transition: color var(--duration) var(--ease);
+}
+
+.shell-mobile-tab span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	max-width: 100%;
+}
+
+.shell-mobile-tab.is-active {
+	color: var(--fg);
+	font-weight: 600;
+}
+
+.shell-mobile-tab.is-active svg {
+	color: var(--accent);
+}
+
+/* ── 平板：收窄侧栏，操作按钮只留图标 ───────────────────── */
+@media (max-width: 1280px) {
+	:root {
+		--aside-w: 340px;
+		--sidebar-novel-w: 220px;
+		--sidebar-chapter-w: 204px;
+	}
+}
+
+/* ── 移动端：单栏 + 底部导航 ────────────────────────────── */
+@media (max-width: 960px) {
+	.shell-header {
+		height: calc(48px + var(--safe-top));
+		padding: var(--safe-top) var(--sp-2) 0;
+	}
+
+	.shell-brand-name {
+		display: none;
+	}
+
+	.shell-body {
+		position: relative;
+	}
+
+	.shell-side,
+	.shell-main,
+	.shell-aside {
+		display: none;
+		width: 100%;
+		border: none;
+	}
+
+	.shell-side.is-active,
+	.shell-main.is-active,
+	.shell-aside.is-active {
+		display: flex;
+		flex: 1;
+	}
+
+	.shell-side.is-active {
+		background: var(--surface);
+	}
+
+	.shell-mobile-nav {
+		height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom));
+	}
+
+	.mobile-workspace-proof {
+		max-height: 48vh;
+	}
+}
+
+/* 阅读模式下隐藏两侧栏与右侧面板 */
+.shell-body.is-reading .shell-side,
+.shell-body.is-reading .shell-aside {
+	display: none;
+}
+
+/* ── 错误边界页 ─────────────────────────────────────────── */
+.err-page {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 100%;
+	width: 100%;
+	padding: var(--sp-8);
+	background: var(--bg);
+}
+
+.err-card {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--sp-3);
+	width: min(460px, 100%);
+	padding: var(--sp-8);
+	border-radius: var(--r-xl);
+	border: 1px solid var(--line);
+	background: var(--surface);
+	text-align: center;
+}
+
+.err-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 40px;
+	height: 40px;
+	border-radius: var(--r-lg);
+	background: var(--red-soft);
+	color: var(--red);
+}
+
+.err-title {
+	font-size: var(--fs-lg);
+	color: var(--fg);
+}
+
+.err-message {
+	font-size: var(--fs-sm);
+	line-height: 1.6;
+	color: var(--fg-2);
+	word-break: break-word;
+	max-height: 160px;
+	overflow: auto;
+}
+
+.err-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-wrap: wrap;
+	justify-content: center;
+}

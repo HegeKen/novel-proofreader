@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { repairTruncatedJson, extractJSON, normalizeErrors, parseMultiRoleplayResponse, hasSubstantiveContent, isBracketOnlyContent, parseBatchParagraphEmotionResult } from '../aiClient'
+import { repairTruncatedJson, extractJSON, normalizeErrors, parseMultiRoleplayResponse, hasSubstantiveContent, isBracketOnlyContent, parseBatchParagraphEmotionResult, parseAudiobookAmbienceResult, buildAudiobookAmbienceUserPrompt, buildAudiobookSegmentUserPrompt, AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT, buildAudiobookEmotionFillUserPrompt, parseAudiobookEmotionFillResult, buildSfxEmotionUserPrompt, parseSfxEmotionResult, buildAudiobookAmbienceCandidateUserPrompt, parseAudiobookAmbienceCandidateResult } from '../aiClient'
 import { isLocalModel, getEffectiveBaseURL, sendChatCompletionAuto, normalizeLocalEndpoint, analyzeCharactersFromKnowledge, buildCharacterKnowledgeSystemPrompt } from '../aiClient'
 import type { AIConfig, LocalModelConfig } from '../../types'
 
@@ -278,6 +278,29 @@ describe('parseBatchParagraphEmotionResult - 整段朗读批量情感分析', ()
 		expect(result!.get(1)?.segments[0].text).toBe('(平静,温柔)第二段。')
 	})
 
+	it('保留段落音效候选与情绪置信度', () => {
+		const reply = JSON.stringify({
+			paragraphs: [{
+				index: 0,
+				segments: [{
+					type: 'narration',
+					speaker: '旁白',
+					emotion: '平静',
+					emotionConfidence: 0.83,
+					tone: '温柔',
+					speed: 5,
+					sfx: [{ presetId: 'rain', confidence: 0.9, position: 'during', duration: 8 }],
+					text: '(平静,温柔)雨夜。',
+				}],
+			}],
+		})
+		const result = parseBatchParagraphEmotionResult(reply)
+		expect(result?.get(0)?.segments[0].emotionConfidence).toBe(0.83)
+		expect(result?.get(0)?.segments[0].sfx).toEqual([
+			{ presetId: 'rain', confidence: 0.9, position: 'during', duration: 8 },
+		])
+	})
+
 	it('returns null for invalid input', () => {
 		expect(parseBatchParagraphEmotionResult('完全不是JSON')).toBeNull()
 		expect(parseBatchParagraphEmotionResult('')).toBeNull()
@@ -538,5 +561,243 @@ describe('analyzeCharactersFromKnowledge - 按书名识别', () => {
 		} finally {
 			vi.unstubAllGlobals()
 		}
+	})
+})
+
+describe('parseAudiobookAmbienceResult - AI 环境音插入位置', () => {
+	const categories = ['nature', 'human', 'cold-weapon']
+	const paragraphCount = 5
+
+	it('解析合法建议并收敛参数', () => {
+		const reply = '```json\n{"ambiences":[{"category":"nature","query":"雨声","position":"chapter","volume":0.3,"reason":"全章雨夜"},{"category":"nature","query":"雷声","position":"during","paragraph":2,"span":2,"volume":0.9,"reason":"惊雷"}]}\n```'
+		const result = parseAudiobookAmbienceResult(reply, categories, paragraphCount)
+		expect(result).toEqual([
+			{ category: 'nature', query: '雨声', position: 'chapter', paragraphIndex: undefined, paragraphSpan: undefined, volume: 0.3, duration: undefined, reason: '全章雨夜' },
+			{ category: 'nature', query: '雷声', position: 'during', paragraphIndex: 2, paragraphSpan: 2, volume: 0.8, duration: undefined, reason: '惊雷' },
+		])
+	})
+
+	it('段首 / 段尾建议带默认插入时长', () => {
+		const reply = '{"ambiences":[{"category":"nature","query":"风声","position":"before","paragraph":1},{"category":"nature","query":"雨声","position":"after","paragraph":3,"duration":12.5}]}'
+		const result = parseAudiobookAmbienceResult(reply, categories, paragraphCount)
+		expect(result?.[0]).toMatchObject({ position: 'before', paragraphIndex: 1, duration: 4 })
+		expect(result?.[1]).toMatchObject({ position: 'after', paragraphIndex: 3, duration: 12.5 })
+	})
+
+	it('过滤缺检索词、非法位置与越界段落，未知分类按全库检索处理', () => {
+		const reply = JSON.stringify({
+			ambiences: [
+				{ category: 'nature', position: 'during', paragraph: 1 },
+				{ category: 'nature', query: '雨声', position: 'middle', paragraph: 1 },
+				{ category: 'nature', query: '雨声', position: 'during', paragraph: 99 },
+				{ category: 'unknown-cat', query: '雨声', position: 'during', paragraph: 1 },
+				{ category: 'unknown-cat', query: '雨声', position: 'during', paragraph: 1 },
+			],
+		})
+		const result = parseAudiobookAmbienceResult(reply, categories, paragraphCount)
+		expect(result).toHaveLength(1)
+		expect(result?.[0]).toMatchObject({ category: '', query: '雨声', position: 'during', paragraphIndex: 1 })
+	})
+
+	it('无有效建议时返回 null', () => {
+		expect(parseAudiobookAmbienceResult('{"ambiences":[]}', categories, paragraphCount)).toBeNull()
+		expect(parseAudiobookAmbienceResult('不是 JSON', categories, paragraphCount)).toBeNull()
+	})
+
+	it('构建 user prompt 时包含 sounddino 分类与段落编号', () => {
+		const prompt = buildAudiobookAmbienceUserPrompt(
+			['雨夜，他推门而入。', '雷声滚过屋檐。'],
+			[{ id: 'nature', name: '自然', count: 1644 }],
+		)
+		expect(prompt).toContain('nature｜自然')
+		expect(prompt).toContain('1644')
+		expect(prompt).toContain('段落 0')
+		expect(prompt).toContain('段落 1')
+		expect(prompt).toContain('雷声滚过屋檐')
+	})
+
+	it('限制 chapter 数量并忽略同段落重复 during', () => {
+		const reply = JSON.stringify({
+			ambiences: [
+				{ category: 'nature', query: '雨声', position: 'chapter', volume: 0.2 },
+				{ category: 'nature', query: '风声', position: 'chapter', volume: 0.2 },
+				{ category: 'nature', query: '雷声', position: 'chapter', volume: 0.2 },
+				{ category: 'nature', query: '雨声', position: 'during', paragraph: 0, volume: 0.2 },
+				{ category: 'nature', query: '风声', position: 'during', paragraph: 0, volume: 0.2 },
+			],
+		})
+		const result = parseAudiobookAmbienceResult(reply, categories, paragraphCount)
+		expect(result?.filter((item) => item.position === 'chapter')).toHaveLength(2)
+		expect(result?.filter((item) => item.position === 'during')).toHaveLength(1)
+	})
+})
+
+describe('buildAudiobookSegmentUserPrompt - 有声书全量情绪与音效目录', () => {
+	it('注入全量情绪列表与 sounddino 音效分类', () => {
+		const prompt = buildAudiobookSegmentUserPrompt(
+			['雨夜，张三推门而入。'],
+			0,
+			[{ name: '张三', aliases: ['三哥'] }],
+			{
+				emotions: ['平静', '紧张', '温柔'],
+				sfxCategories: [{ id: 'nature', name: '自然', count: 1644 }],
+			},
+		)
+		expect(prompt).toContain('全量情绪分类')
+		expect(prompt).toContain('平静、紧张、温柔')
+		expect(prompt).toContain('nature｜自然')
+		expect(prompt).toContain('sfx.category')
+	})
+
+	it('系统提示词要求输出检索词、情绪置信度并限制候选数量', () => {
+		expect(AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT).toContain('emotionConfidence')
+		expect(AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT).toContain('query')
+		expect(AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT).toContain('最多 3 项')
+	})
+})
+
+describe('parseAudiobookEmotionFillResult - 情绪语调补全', () => {
+	it('解析标准 JSON 输出', () => {
+		const reply = JSON.stringify({
+			segments: [
+				{ index: 0, emotion: '平静', tone: '自然', speed: 5 },
+				{ index: 1, emotion: '愤怒', tone: '急促', speed: 7 },
+			],
+		})
+		const result = parseAudiobookEmotionFillResult(reply)
+		expect(result.size).toBe(2)
+		expect(result.get(0)).toEqual({ emotion: '平静', tone: '自然', speed: 5 })
+	})
+
+	it('忽略非法编号与空条目', () => {
+		const reply = '{"segments":[{"index":-1,"emotion":"平静"},{"index":2,"emotion":"","tone":""},{"index":3,"tone":"温柔"}]}'
+		const result = parseAudiobookEmotionFillResult(reply)
+		expect(result.size).toBe(1)
+		expect(result.get(3)).toEqual({ tone: '温柔' })
+	})
+
+	it('响应被截断时尽量提取已完成片段', () => {
+		const reply = '{"segments":[{"index":0,"emotion":"平静","tone":"自然","speed":5},{"index":1,"emotion":"温'
+		const result = parseAudiobookEmotionFillResult(reply)
+		expect(result.get(0)?.emotion).toBe('平静')
+	})
+
+	it('无有效 JSON 时返回空 Map', () => {
+		expect(parseAudiobookEmotionFillResult('无法解析').size).toBe(0)
+	})
+})
+
+describe('buildAudiobookEmotionFillUserPrompt - 情绪语调补全提示词', () => {
+	it('注入情绪/语调候选与待补充片段', () => {
+		const prompt = buildAudiobookEmotionFillUserPrompt(
+			[{ index: 0, speaker: '旁白', type: 'narration', text: '夜色渐深。' }],
+			['平静', '温柔'],
+			['自然', '低沉'],
+		)
+		expect(prompt).toContain('平静、温柔')
+		expect(prompt).toContain('自然、低沉')
+		expect(prompt).toContain('【片段 0】')
+		expect(prompt).toContain('夜色渐深。')
+	})
+})
+
+describe('parseSfxEmotionResult - 音效情感标注', () => {
+	const emotions = ['平静', '紧张', '温馨', '悲伤']
+
+	it('解析标准 JSON 输出', () => {
+		const reply = JSON.stringify({
+			tags: [
+				{ id: 'a', emotion: '紧张' },
+				{ id: 'b', emotion: '温馨' },
+			],
+		})
+		const result = parseSfxEmotionResult(reply, emotions)
+		expect(result.size).toBe(2)
+		expect(result.get('a')).toBe('紧张')
+		expect(result.get('b')).toBe('温馨')
+	})
+
+	it('超出词表的近似词按包含关系收敛，无法识别的音效不写标签', () => {
+		const reply = '{"tags":[{"id":"a","emotion":"紧张不安"},{"id":"b","emotion":"史诗感"}]}'
+		const result = parseSfxEmotionResult(reply, emotions)
+		expect(result.get('a')).toBe('紧张')
+		expect(result.has('b')).toBe(false)
+	})
+
+	it('响应被截断时尽量提取已完成条目', () => {
+		const reply = '{"tags":[{"id":"a","emotion":"紧张"},{"id":"b","emo'
+		const result = parseSfxEmotionResult(reply, emotions)
+		expect(result.get('a')).toBe('紧张')
+	})
+
+	it('无有效 JSON 时返回空 Map', () => {
+		expect(parseSfxEmotionResult('无法解析', emotions).size).toBe(0)
+	})
+})
+
+describe('buildSfxEmotionUserPrompt - 音效情感标注提示词', () => {
+	it('注入可选情感与音效列表', () => {
+		const prompt = buildSfxEmotionUserPrompt(
+			[{ id: 'a', name: '暴雨雷鸣', category: '自然' }],
+			['紧张', '宁静'],
+		)
+		expect(prompt).toContain('紧张、宁静')
+		expect(prompt).toContain('id=a｜名称：暴雨雷鸣｜分类：自然')
+	})
+})
+
+describe('parseAudiobookAmbienceCandidateResult - 环境音候选区域', () => {
+	const emotions = ['紧张', '温馨', '悲伤']
+
+	it('解析标准 JSON 并丢弃越界段落', () => {
+		const reply = JSON.stringify({
+			regions: [
+				{ paragraph: 1, emotion: '紧张', query: '雷声', reason: '一声惊雷' },
+				{ paragraph: 9, emotion: '温馨', query: '篝火' },
+				{ paragraph: 2, emotion: '', query: '' },
+			],
+		})
+		const result = parseAudiobookAmbienceCandidateResult(reply, emotions, 5)
+		expect(result).toHaveLength(1)
+		expect(result?.[0]).toEqual({
+			paragraph: 1,
+			emotion: '紧张',
+			query: '雷声',
+			reason: '一声惊雷',
+		})
+	})
+
+	it('非法情绪丢弃，重复候选自动去重', () => {
+		const reply = '{"regions":[{"paragraph":0,"emotion":"史诗","query":"风声"},{"paragraph":0,"emotion":"悲伤","query":"风声"}]}'
+		const result = parseAudiobookAmbienceCandidateResult(reply, emotions, 3)
+		expect(result).toHaveLength(1)
+		expect(result?.[0].emotion).toBe('悲伤')
+	})
+
+	it('没有候选段落时返回 null', () => {
+		expect(parseAudiobookAmbienceCandidateResult('{"regions":[]}', emotions, 3)).toBeNull()
+		expect(parseAudiobookAmbienceCandidateResult('无法解析', emotions, 3)).toBeNull()
+	})
+})
+
+describe('buildAudiobookAmbienceCandidateUserPrompt - 环境音候选提示词', () => {
+	it('注入情绪候选与段落正文', () => {
+		const prompt = buildAudiobookAmbienceCandidateUserPrompt(
+			[{ index: 0, emotion: '紧张', tone: '急促', text: '雨点砸在窗上。' }],
+			['紧张', '宁静'],
+		)
+		expect(prompt).toContain('紧张、宁静')
+		expect(prompt).toContain('【段落 0】情绪：紧张·急促')
+		expect(prompt).toContain('雨点砸在窗上。')
+	})
+
+	it('注入已有环境音，避免重复推荐', () => {
+		const prompt = buildAudiobookAmbienceCandidateUserPrompt(
+			[],
+			['紧张'],
+			['- 段落 2：雨声'],
+		)
+		expect(prompt).toContain('【已有环境音】')
+		expect(prompt).toContain('- 段落 2：雨声')
 	})
 })

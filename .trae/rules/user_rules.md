@@ -123,6 +123,12 @@ alwaysApply: true
 - 大列表渲染注意虚拟化或分页
 - Zustand persist 的数据注意控制体积，超大内容（如小说全文）单独存储
 
+## 版本号更新
+
+- 更新版本号时必须同步 4 处：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`signing.config.json` 的 `app.version`（`Cargo.lock` 由 `cargo check` 自动同步，Android versionName 由 tauri.conf.json 生成，无需手改）
+- 版本号更新后一律验证签名配置：运行 `node scripts/signing-check.mjs --strict`，确认「全部关键项通过」；`configKey` 随配置内容变化，失效时先跑 `npm run signing:apply`，若仍不一致则按自检输出「按内容应为 sha256:...」的值回填 `signing.config.json` 的 `configKey` 后复检
+- 不要为修版本一致性运行 `npm run setup:signing`（交互式向导，会重新生成密钥）；`updater.publicKey` 为空属既有告警，不阻塞校验
+
 # 提交规范
 
 详见 `git-commit-message.md`，要点：

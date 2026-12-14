@@ -1,3 +1,6 @@
+// ============================================================
+// 高峰时段提示横幅：DeepSeek 峰谷定价提醒
+// ============================================================
 import { useEffect, useState } from "react";
 import { Icons } from "./Icons";
 
@@ -54,19 +57,19 @@ export function PeakHourBanner({ baseURL, model }: PeakHourBannerProps) {
 			setInPeak(hasPeakPricing(baseURL, model) && isInPeakPeriod());
 		};
 		check();
-		const interval = setInterval(check, 60000);
+		const interval = setInterval(check, 90000);
 		return () => clearInterval(interval);
 	}, [baseURL, model]);
 
 	if (!inPeak) return null;
 
 	return (
-		<div className="peak-hour-banner">
-			<div className="peak-hour-banner-icon">
+		<div className="peak-banner" role="status">
+			<span className="peak-banner-icon">
 				<Icons.alertTriangle size={14} />
-			</div>
-			<div className="peak-hour-banner-marquee">
-				<span className="peak-hour-banner-text">
+			</span>
+			<div className="peak-banner-marquee">
+				<span className="peak-banner-text">
 					当前处于 DeepSeek 高峰时段（北京时间周一至周五 9:00-12:00 / 14:00-18:00），高峰时段价格为空闲时段的 2 倍，请注意用量控制
 					&emsp;&emsp;&emsp;&emsp;
 					当前处于 DeepSeek 高峰时段（北京时间周一至周五 9:00-12:00 / 14:00-18:00），高峰时段价格为空闲时段的 2 倍，请注意用量控制

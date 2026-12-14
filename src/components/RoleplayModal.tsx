@@ -2,7 +2,6 @@
 // 角色扮演（AI Roleplay）弹窗 — 与小说角色沉浸式对话
 // ============================================================
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
-import { createPortal } from "react-dom";
 import { useNovelStore } from "../stores/novelStore";
 import { useCharacterStore } from "../stores/characterStore";
 import { useRoleplayStore } from "../stores/roleplayStore";
@@ -14,17 +13,16 @@ import type { ChatMessage, MultiRoleplaySegment } from "../utils/aiClient";
 import { matchCharacterByName, detectPresenceIntent } from "../utils/roleplayPresence";
 import { generateId } from "../utils/id";
 import { synthesizeSpeechWithVoice, playAudio } from "../utils/ttsService";
-import { buildVoiceDesignInstruction, externalVoiceForGender } from "../utils/ttsVoice";
+import { buildVoiceDesignInstruction, externalVoiceForGender, MIMO_VALID_VOICES } from "../utils/ttsVoice";
 import { Icons } from "./Icons";
-import { Modal } from "./Modal";
 import { CharacterAvatar } from "./CharacterAvatar";
-import { Select } from "./Select";
+import { AutoResizeTextarea } from "./AutoResizeTextarea";
+import { Button, Dialog, IconButton, Select, Textarea } from "./ui";
 import { RoleplayProfileModal } from "./RoleplayProfileModal";
 import { logger } from "../utils/logger";
 import { formatDateTime } from "../utils/formatters";
 import { getRoleName } from "../utils/characterRoles";
 import type { CharacterInfo, CharacterRelationship, RoleplayMessage, RoleplaySession } from "../types";
-import { AutoResizeTextarea } from "./AutoResizeTextarea";
 
 interface RoleplayModalProps {
 	novelId: string;
@@ -71,8 +69,8 @@ function extractRoleplayStateHints(text: string): string | undefined {
 	return hints.length > 0 ? hints.join("；") : undefined;
 }
 
-/** MiMo 有效音色列表（与 ttsService 保持一致，用于音色校验与性别兜底） */
-const VALID_TTS_VOICES = new Set(["mimo_default", "冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"]);
+/** MiMo 有效音色列表（用于音色校验与性别兜底） */
+const VALID_TTS_VOICES = new Set(MIMO_VALID_VOICES);
 
 /** 推荐音色：角色指定了有效音色则优先使用；否则按性别推荐；局外人/性别未知用兜底 */
 function recommendVoice(
@@ -867,13 +865,13 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 	// 移动端聊天头部：顶部居中显示对话对象名称
 	const mobileChatHeader = activeSession && activeCharacter && (
 		<div className="roleplay-mobile-header">
-			<button
+			<IconButton
+				label="返回会话列表"
 				className="roleplay-mobile-icon-btn"
 				onClick={() => setMobileView("sessions")}
-				aria-label="返回会话列表"
 			>
 				<Icons.arrowLeft size={20} />
-			</button>
+			</IconButton>
 			<div
 				className="roleplay-mobile-chat-title"
 				onClick={() => setProfileCharacter(activeCharacter)}
@@ -884,13 +882,13 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 					<span className="roleplay-mobile-chat-sub">{getRoleName(activeCharacter.role)}</span>
 				)}
 			</div>
-			<button
+			<IconButton
+				label="删除会话"
 				className="roleplay-mobile-icon-btn"
 				onClick={handleDeleteActiveSession}
-				aria-label="删除会话"
 			>
 				<Icons.trash2 size={18} />
-			</button>
+			</IconButton>
 		</div>
 	);
 
@@ -1158,19 +1156,20 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 										autoFocus
 									/>
 									<div className="roleplay-edit-actions">
-										<button
-											className="btn"
+										<Button
+											size="sm"
 											onClick={handleCancelEdit}
 										>
 											取消
-										</button>
-										<button
-											className="btn"
+										</Button>
+										<Button
+											variant="primary"
+											size="sm"
 											onClick={() => void handleSaveEdit()}
 											disabled={!editText.trim()}
 										>
 											保存并重新生成
-										</button>
+										</Button>
 									</div>
 								</div>
 							) : (
@@ -1219,7 +1218,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 				)}
 			</div>
 			<div className="roleplay-input-bar">
-				<textarea
+				<Textarea
 					className="roleplay-input"
 					placeholder={`对「${activeCharacter?.name ?? "角色"}」说点什么...（可输入"叫上某角色一起"引入他人）`}
 					value={input}
@@ -1234,104 +1233,100 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 				/>
 				<div className="roleplay-input-actions">
 					{isSending ? (
-						<button className="btn" onClick={handleStop}>
+						<Button variant="danger" onClick={handleStop}>
 							<Icons.x size={16} />
 							<span>停止</span>
-						</button>
+						</Button>
 					) : (
-						<button
-							className="btn"
+						<Button
+							variant="primary"
 							onClick={handleSend}
 							disabled={!input.trim()}
 						>
 							<Icons.send size={16} />
 							<span>发送</span>
-						</button>
+						</Button>
 					)}
 				</div>
 		</div>
 		</>
 	) : null;
 
-	// 分支预览弹窗（通过 portal 渲染到 body，桌面/移动端通用）
+	// 分支预览弹窗（桌面/移动端通用）
 	const branchPreviewModal = showBranchPreview && activeSession && (
-		<div className={`modal-overlay roleplay-branch-overlay${isMobile ? " mobile" : ""}`} onClick={() => setShowBranchPreview(false)}>
-			<div className="config-modal roleplay-branch-modal" onClick={(e) => e.stopPropagation()}>
-				<div className="config-header">
-					<span className="config-title">
-						<Icons.gitFork size={16} />
-						分支预览
-					</span>
-					<button className="close-btn" onClick={() => setShowBranchPreview(false)}>
-						<Icons.x size={16} />
-					</button>
+		<Dialog
+			open
+			onClose={() => setShowBranchPreview(false)}
+			title="分支预览"
+			icon={<Icons.gitFork size={16} />}
+			size="md"
+			className="roleplay-branch-modal"
+			overlayClassName="roleplay-branch-overlay"
+			bodyClassName="roleplay-branch-body"
+		>
+			{/* 统计卡片 */}
+			<div className="roleplay-branch-stats">
+				<div className="roleplay-branch-stat">
+					<span className="roleplay-branch-stat-value">{activeSession.messages.length}</span>
+					<span className="roleplay-branch-stat-label">总消息</span>
 				</div>
-				<div className="config-body">
-					{/* 统计卡片 */}
-					<div className="roleplay-branch-stats">
-						<div className="roleplay-branch-stat">
-							<span className="roleplay-branch-stat-value">{activeSession.messages.length}</span>
-							<span className="roleplay-branch-stat-label">总消息</span>
-						</div>
-						<div className="roleplay-branch-stat">
-							<span className="roleplay-branch-stat-value">{activeSession.messages.filter((m) => m.role === "user").length}</span>
-							<span className="roleplay-branch-stat-label">我的发言</span>
-						</div>
-						<div className="roleplay-branch-stat">
-							<span className="roleplay-branch-stat-value">{totalBranchCount}</span>
-							<span className="roleplay-branch-stat-label">分支数</span>
-						</div>
-					</div>
-					{/* 分支点列表 */}
-					{branchPoints.length === 0 ? (
-						<div className="roleplay-branch-empty">
-							<Icons.gitFork size={24} />
-							<p>暂无分支</p>
-							<p className="roleplay-branch-empty-hint">编辑或重新生成消息后，将在此处看到分支</p>
-						</div>
-					) : (
-						branchPoints.map((msg) => (
-							<div key={msg.id} className="roleplay-branch-point">
-								<div className="roleplay-branch-point-header">
-									<span className="roleplay-branch-point-title">
-										分支点 · {formatDateTime(msg.timestamp)}
-									</span>
-									<span className="roleplay-branch-point-badge">
-										{msg.branches?.length ?? 0} 个分支
-									</span>
-								</div>
-								<div className="roleplay-branch-point-branches">
-									{(msg.branches ?? []).map((branch, idx) => {
-										const isActive = (msg.activeBranch ?? 0) === idx;
-										return (
-											<button
-												key={idx}
-												className={`roleplay-branch-item${isActive ? " active" : ""}`}
-												onClick={() => {
-													handleSwitchBranch(msg, idx);
-													setShowBranchPreview(false);
-												}}
-											>
-												<span className="roleplay-branch-item-index">{idx + 1}</span>
-												<span className="roleplay-branch-item-content">
-													{branch.content || "（空）"}
-												</span>
-												<span className="roleplay-branch-item-meta">
-													{branch.replies.length} 条回复
-												</span>
-												{isActive && (
-													<span className="roleplay-branch-item-current">当前</span>
-												)}
-											</button>
-										);
-									})}
-								</div>
-							</div>
-						))
-					)}
+				<div className="roleplay-branch-stat">
+					<span className="roleplay-branch-stat-value">{activeSession.messages.filter((m) => m.role === "user").length}</span>
+					<span className="roleplay-branch-stat-label">我的发言</span>
+				</div>
+				<div className="roleplay-branch-stat">
+					<span className="roleplay-branch-stat-value">{totalBranchCount}</span>
+					<span className="roleplay-branch-stat-label">分支数</span>
 				</div>
 			</div>
-		</div>
+			{/* 分支点列表 */}
+			{branchPoints.length === 0 ? (
+				<div className="roleplay-branch-empty">
+					<Icons.gitFork size={24} />
+					<p>暂无分支</p>
+					<p className="roleplay-branch-empty-hint">编辑或重新生成消息后，将在此处看到分支</p>
+				</div>
+			) : (
+				branchPoints.map((msg) => (
+					<div key={msg.id} className="roleplay-branch-point">
+						<div className="roleplay-branch-point-header">
+							<span className="roleplay-branch-point-title">
+								分支点 · {formatDateTime(msg.timestamp)}
+							</span>
+							<span className="roleplay-branch-point-badge">
+								{msg.branches?.length ?? 0} 个分支
+							</span>
+						</div>
+						<div className="roleplay-branch-point-branches">
+							{(msg.branches ?? []).map((branch, idx) => {
+								const isActive = (msg.activeBranch ?? 0) === idx;
+								return (
+									<button
+										key={idx}
+										className={`roleplay-branch-item${isActive ? " active" : ""}`}
+										onClick={() => {
+											handleSwitchBranch(msg, idx);
+											setShowBranchPreview(false);
+										}}
+									>
+										<span className="roleplay-branch-item-index">{idx + 1}</span>
+										<span className="roleplay-branch-item-content">
+											{branch.content || "（空）"}
+										</span>
+										<span className="roleplay-branch-item-meta">
+											{branch.replies.length} 条回复
+										</span>
+										{isActive && (
+											<span className="roleplay-branch-item-current">当前</span>
+										)}
+									</button>
+								);
+							})}
+						</div>
+					</div>
+				))
+			)}
+		</Dialog>
 	);
 
 	// 角色个人主页弹窗（通过 portal 渲染到 body，桌面/移动端通用）
@@ -1347,29 +1342,37 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 	if (isMobile) {
 		return (
 			<>
-				{createPortal(
-					show && (
-						<div className="modal-overlay roleplay-mobile-overlay" onClick={onClose}>
-							<div className="roleplay-mobile" onClick={(e) => e.stopPropagation()}>
+				{show && (
+					<Dialog
+						open
+						onClose={onClose}
+						title="角色扮演"
+						hideHeader
+						size="full"
+						className="roleplay-mobile-modal"
+						overlayClassName="roleplay-mobile-overlay"
+						bodyClassName="roleplay-mobile-body"
+					>
+						<div className="roleplay-mobile">
 								{mobileView === "sessions" && (
 									<>
 										<div className="roleplay-mobile-header">
-											<button
+											<IconButton
+												label="关闭"
 												className="roleplay-mobile-icon-btn"
 												onClick={onClose}
-												aria-label="关闭"
 											>
 												<Icons.x size={20} />
-											</button>
+											</IconButton>
 											<span className="roleplay-mobile-title">角色扮演</span>
-											<button
+											<IconButton
+												label="新建会话"
 												className="roleplay-mobile-icon-btn"
 												onClick={() => setMobileView("picker")}
 												disabled={characters.length === 0}
-												aria-label="新建会话"
 											>
 												<Icons.plus size={20} />
-											</button>
+											</IconButton>
 										</div>
 										<div className="roleplay-mobile-sessions">
 											{sortedSessions.length === 0 ? (
@@ -1379,14 +1382,14 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 													<p className="roleplay-empty-hint">
 														选择一个角色，开始沉浸式对话
 													</p>
-													<button
-														className="btn"
+													<Button
+														variant="primary"
 														onClick={() => setMobileView("picker")}
 														disabled={characters.length === 0}
 													>
 														<Icons.plus size={16} />
 														<span>新建会话</span>
-													</button>
+													</Button>
 												</div>
 											) : (
 												sortedSessions.map((s) => {
@@ -1436,13 +1439,13 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 								{mobileView === "picker" && (
 									<>
 										<div className="roleplay-mobile-header">
-											<button
+											<IconButton
+												label="返回"
 												className="roleplay-mobile-icon-btn"
 												onClick={() => setMobileView("sessions")}
-												aria-label="返回"
 											>
 												<Icons.arrowLeft size={20} />
-											</button>
+											</IconButton>
 											<span className="roleplay-mobile-title">选择角色</span>
 											<span className="roleplay-mobile-header-spacer" />
 										</div>
@@ -1514,10 +1517,8 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 									</>
 								)}
 								{mobileView === "chat" && activeSession && chatContent}
-							</div>
 						</div>
-					),
-					document.body,
+					</Dialog>
 				)}
 			{profileModal}
 			{branchPreviewModal}
@@ -1527,9 +1528,16 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 
 	return (
 		<>
-			{createPortal(
-				show && (
-					<Modal open onClose={onClose} title={<>角色扮演{novelName && <span className="title-novel-name">《{novelName}》</span>}</>} icon={<Icons.messageSquare size={16} />} className="roleplay-modal" portal={false}>
+			{show && (
+				<Dialog
+					open
+					onClose={onClose}
+					title={<>角色扮演{novelName && <span className="title-novel-name">《{novelName}》</span>}</>}
+					icon={<Icons.messageSquare size={16} />}
+					size="xl"
+					className="roleplay-modal"
+					bodyClassName="roleplay-dialog-body"
+				>
 						<div className="roleplay-body">
 								{/* 左侧：会话列表 */}
 								<div className="roleplay-sidebar">
@@ -1647,17 +1655,15 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 										<div className="roleplay-empty">
 											<Icons.messageSquare size={40} />
 											<p>选择或创建一个会话，与角色对话</p>
-											<button className="btn" onClick={() => setShowCharacterPicker(true)}>
+											<Button variant="primary" onClick={() => setShowCharacterPicker(true)}>
 												<Icons.plus size={16} />
 												<span>新建会话</span>
-											</button>
+											</Button>
 										</div>
 									)}
 								</div>
 							</div>
-						</Modal>
-					),
-					document.body,
+					</Dialog>
 				)}
 			{profileModal}
 			{branchPreviewModal}

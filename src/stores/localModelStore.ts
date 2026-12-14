@@ -9,9 +9,11 @@ import { normalizeLocalEndpoint } from "../utils/aiClient";
 import { logger } from "../utils/logger";
 
 /** 内置模型信息（与 Rust 侧 ModelInfo 对应） */
-interface BuiltinModelInfo {
+export interface BuiltinModelInfo {
 	id: string;
 	name: string;
+	/** 所属模型家族（qwen / gemma / glm / deepseek / minicpm / yi / llama / correction / imported） */
+	family: string;
 	filename: string;
 	url: string;
 	size_mb: number;

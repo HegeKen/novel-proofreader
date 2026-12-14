@@ -50,3 +50,6 @@ src-tauri/gen/android/buildSrc/.kotlin/sessions/kotlin-compiler-7218005615267854
 .pnpm-store/*
 release-manifest-darwin.json
 graphify-out
+
+# sounddino 音效目录（改为应用内按需抓取，不随仓库分发）
+public/sfx/

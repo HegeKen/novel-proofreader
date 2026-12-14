@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConfigStore } from "../../stores/configStore";
 import { useUIStore } from "../../stores/uiStore";
-import type { TTSConfig } from "../../types";
+import type { LocalTTSEngine, TTSConfig } from "../../types";
 import {
 	downloadLocalMmproj,
 	downloadLocalModel,
@@ -21,12 +21,67 @@ import {
 	type LocalTtsStatus,
 } from "../../utils/localTts";
 import { playAudio } from "../../utils/ttsService";
+import { Button, Field, Input, Progress, Select } from "../ui";
 import { Icons } from "../Icons";
-import { Select } from "../Select";
 import { TTS_LANGUAGE_OPTIONS } from "./ttsLanguageOptions";
 import { VoiceDesignTTSConfigSection } from "./VoiceDesignTTSConfigSection";
 
 type BusyAction = "status" | "start" | "stop" | "model" | "mmproj" | "runtime" | "test" | null;
+
+/** 单个 TTS 推荐模型 */
+interface TTSModelRecommendation {
+	name: string;
+	desc: string;
+	href: string;
+	/** 内置引擎标识；无此字段表示需在应用外部署 */
+	engine?: LocalTTSEngine;
+}
+
+/** 同类 TTS 模型推荐（内置引擎仅支持 Qwen3-TTS，其余需外部 OpenAI 兼容服务） */
+const TTS_MODEL_RECOMMENDATIONS: readonly TTSModelRecommendation[] = [
+	{
+		name: "Qwen3-TTS Base",
+		desc: "参考音频克隆音色，应用内置直接可用",
+		href: "https://huggingface.co/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+		engine: "qwen3-base",
+	},
+	{
+		name: "Qwen3-TTS VoiceDesign",
+		desc: "文字描述音色，应用内置直接可用",
+		href: "https://huggingface.co/cstr/qwen3-tts-1.7b-voicedesign-GGUF",
+		engine: "qwen3-voicedesign",
+	},
+	{
+		name: "CosyVoice 2",
+		desc: "中文多音色与方言，需自行部署为 OpenAI 兼容服务",
+		href: "https://github.com/FunAudioLLM/CosyVoice",
+	},
+	{
+		name: "IndexTTS-2",
+		desc: "中文情感与韵律表现强，需自行部署",
+		href: "https://github.com/index-tts/index-tts",
+	},
+	{
+		name: "GPT-SoVITS",
+		desc: "少量样本即可克隆音色，需自行部署",
+		href: "https://github.com/RVC-Boss/GPT-SoVITS",
+	},
+	{
+		name: "Fish Speech",
+		desc: "多语言零样本克隆，需自行部署",
+		href: "https://github.com/fishaudio/fish-speech",
+	},
+	{
+		name: "Kokoro 82M",
+		desc: "极小多语 TTS，适合低配设备，需自行部署",
+		href: "https://huggingface.co/hexgrad/Kokoro-82M",
+	},
+	{
+		name: "ChatTTS",
+		desc: "对话式 TTS，语气自然，需自行部署",
+		href: "https://github.com/2noise/ChatTTS",
+	},
+];
 
 function errText(err: unknown): string {
 	if (err instanceof Error) return err.message;
@@ -51,21 +106,20 @@ function PathRow({
 	pickLabel?: string;
 }) {
 	return (
-		<div className="local-tts-path-row">
-			<input
-				type="text"
-				className="config-input"
+		<div className="cfg-inline-row">
+			<Input
 				value={value}
 				onChange={(e) => onChange(e.target.value)}
 				onBlur={onBlur}
 				placeholder={placeholder}
 				title={value}
+				spellCheck={false}
 			/>
 			{onPick && (
-				<button type="button" className="btn local-tts-pick-btn" onClick={onPick}>
+				<Button variant="secondary" onClick={onPick}>
 					<Icons.import size={14} />
 					{pickLabel}
-				</button>
+				</Button>
 			)}
 		</div>
 	);
@@ -81,10 +135,10 @@ function StatusItem({
 	detail: string;
 }) {
 	return (
-		<div className="local-tts-status-row">
-			<span className={`local-tts-status-dot ${ok ? "ok" : "missing"}`} />
-			<span className="local-tts-status-label">{label}</span>
-			<span className="local-tts-status-detail" title={detail}>
+		<div className="cfg-status-row">
+			<span className={ok ? "cfg-status-dot is-ok" : "cfg-status-dot is-missing"} />
+			<span className="cfg-status-label">{label}</span>
+			<span className="cfg-status-detail" title={detail}>
 				{detail || (ok ? "已就绪" : "未检测到")}
 			</span>
 		</div>
@@ -98,25 +152,33 @@ export function LocalTTSConfigSection() {
 	const isVoiceDesign = ttsConfig.localEngine === "qwen3-voicedesign";
 
 	return (
-		<div>
-			<div className="form-field">
-				<label>本地引擎</label>
-				<Select
-					value={ttsConfig.localEngine}
-					onChange={(value) => updateTTSConfig({ localEngine: value as "qwen3-base" | "qwen3-voicedesign" })}
-					options={[
-						{ value: "qwen3-base", label: "Qwen3-TTS Base（llama.cpp，参考音频克隆）" },
-						{ value: "qwen3-voicedesign", label: "Qwen3-TTS VoiceDesign（CrispASR，文字描述音色）" },
-					]}
-				/>
-				<span className="local-tts-hint">
-					{isVoiceDesign
-						? "无需参考音频，直接输入音色描述；需要 talker + tokenizer/codec 两个 GGUF。"
-						: "用参考音频克隆音色；只需主模型 + mmproj，运行时为 llama-server。"}
-				</span>
+		<>
+			<div className="cfg-group">
+				<div className="cfg-group-head">
+					<div className="cfg-group-heading">
+						<div className="cfg-group-title"><Icons.brain size={14} />本地引擎</div>
+						<p className="cfg-group-desc">
+							{isVoiceDesign
+								? "无需参考音频，直接输入音色描述；需要 talker + tokenizer/codec 两个 GGUF。"
+								: "用参考音频克隆音色；只需主模型 + mmproj，运行时为 llama-server。"}
+						</p>
+					</div>
+				</div>
+				<div className="cfg-group-body">
+					<Field label="引擎">
+						<Select
+							value={ttsConfig.localEngine}
+							onChange={(value) => updateTTSConfig({ localEngine: value as "qwen3-base" | "qwen3-voicedesign" })}
+							options={[
+								{ value: "qwen3-base", label: "Qwen3-TTS Base（llama.cpp，参考音频克隆）" },
+								{ value: "qwen3-voicedesign", label: "Qwen3-TTS VoiceDesign（CrispASR，文字描述音色）" },
+							]}
+						/>
+					</Field>
+				</div>
 			</div>
 			{isVoiceDesign ? <VoiceDesignTTSConfigSection /> : <BaseLocalTTSConfigSection />}
-		</div>
+		</>
 	);
 }
 
@@ -151,8 +213,8 @@ export function BaseLocalTTSConfigSection() {
 			if (!cfg.localModelPath && latest.model_path) patch.localModelPath = latest.model_path;
 			if (!cfg.localMmprojPath && latest.mmproj_path) patch.localMmprojPath = latest.mmproj_path;
 			if (!latest.platform.startsWith("android") && !cfg.localBinaryPath && latest.binary_path) {
-					patch.localBinaryPath = latest.binary_path;
-				}
+				patch.localBinaryPath = latest.binary_path;
+			}
 			if (Object.keys(patch).length > 0) {
 				updateTTSConfig(patch);
 				setStatus(await getLocalTtsStatus(useConfigStore.getState().ttsConfig));
@@ -335,173 +397,242 @@ export function BaseLocalTTSConfigSection() {
 		? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
 		: 0;
 
+	// 推荐列表中的快捷下载：仅列出当前缺失的组件
+	const missingActions: { label: string; onClick: () => void }[] = [];
+	if (!modelReady) {
+		missingActions.push({ label: busy === "model" ? "下载中…" : "下载主模型", onClick: handleDownloadModel });
+	}
+	if (!mmprojReady) {
+		missingActions.push({ label: busy === "mmproj" ? "下载中…" : "下载 mmproj", onClick: handleDownloadMmproj });
+	}
+	if (!isAndroid && !binaryReady) {
+		missingActions.push({ label: busy === "runtime" ? "安装中…" : "安装运行时", onClick: handleInstallRuntime });
+	}
+
 	return (
-		<div className="local-tts-section">
-			<p className="section-hint">
-				使用本地 Qwen3-TTS GGUF 模型朗读，无需联网与 API Key。首次启动需加载约 2.3GB 模型，之后逐句合成。
-				本地 Base 模型不支持「音色设计」文本描述，角色音色请通过参考音频控制。
-				{isAndroid && " Android 使用 APK 内置 llama-server，GPU 层数固定为 0，上下文最多 2048。"}
-			</p>
-
-			<div className="local-tts-status">
-				<StatusItem label="主模型" ok={modelReady} detail={status?.model_path || ""} />
-				<StatusItem label="mmproj" ok={mmprojReady} detail={status?.mmproj_path || "缺少（必需）"} />
-				<StatusItem label="运行时" ok={binaryReady} detail={isAndroid ? binaryReady ? "内置 llama-server（APK 原生库目录）" : "当前 APK 未内置 llama-server" : status?.binary_path || "未找到 llama-server"} />
-				<StatusItem
-					label="服务"
-					ok={serverRunning}
-					detail={serverRunning ? `运行中 · 端口 ${status?.server_port}` : "未启动（朗读时自动启动）"}
-				/>
-			</div>
-
-			{(actionError || status?.error) && (
-				<div className="local-tts-error">
-					<Icons.alertCircle size={14} />
-					<span>{actionError || status?.error}</span>
+		<div className="cfg-group">
+			<div className="cfg-group-head">
+				<div className="cfg-group-heading">
+					<div className="cfg-group-title"><Icons.bookAudio size={14} />Qwen3-TTS Base</div>
+					<p className="cfg-group-desc">
+						使用本地 Qwen3-TTS GGUF 模型朗读，无需联网与 API Key。首次启动需加载约 2.3GB 模型，之后逐句合成。
+						本地 Base 模型不支持「音色设计」文本描述，角色音色请通过参考音频控制。
+						{isAndroid && " Android 使用 APK 内置 llama-server，GPU 层数固定为 0，上下文最多 2048。"}
+					</p>
 				</div>
-			)}
-
-			{progress && (
-				<div className="local-tts-progress-block">
-					<div className="local-tts-progress-label">
-						<span>
-							{progress.kind === "model"
-								? "正在下载 Qwen3-TTS 主模型"
-								: progress.kind === "mmproj"
-									? "正在下载 mmproj"
-									: "正在下载 llama-server"}
-						</span>
-						<span>{percent}% · {formatBytes(progress.downloaded)} / {formatBytes(progress.total)}</span>
-					</div>
-					<div className="local-tts-progress">
-						<div className="local-tts-progress-bar" style={{ width: `${percent}%` }} />
-					</div>
+			</div>
+			<div className="cfg-group-body">
+				<div className="cfg-status-list">
+					<StatusItem label="主模型" ok={modelReady} detail={status?.model_path || ""} />
+					<StatusItem label="mmproj" ok={mmprojReady} detail={status?.mmproj_path || "缺少（必需）"} />
+					<StatusItem label="运行时" ok={binaryReady} detail={isAndroid ? binaryReady ? "内置 llama-server（APK 原生库目录）" : "当前 APK 未内置 llama-server" : status?.binary_path || "未找到 llama-server"} />
+					<StatusItem
+						label="服务"
+						ok={serverRunning}
+						detail={serverRunning ? `运行中 · 端口 ${status?.server_port}` : "未启动（朗读时自动启动）"}
+					/>
 				</div>
-			)}
 
-			<div className="form-field">
-				<label>主模型（Qwen3-TTS GGUF）</label>
-				<PathRow
-					value={ttsConfig.localModelPath}
-					placeholder="选择 Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
-					onChange={(v) => updateTTSConfig({ localModelPath: v })}
-					onPick={handlePickModel}
-					onBlur={() => void refresh()}
-				/>
-				{!modelReady && (
-					<button
-						type="button"
-						className="btn local-tts-download-btn"
-						disabled={!!busy}
-						onClick={handleDownloadModel}
-					>
-						<Icons.download size={14} />
-						{busy === "model" ? "下载中…" : "下载 Q8_0 主模型（约 1.7 GB）"}
-					</button>
+				{(actionError || status?.error) && (
+					<div className="cfg-note cfg-note--danger">
+						<Icons.alertCircle size={14} />
+						<span>{actionError || status?.error}</span>
+					</div>
 				)}
-			</div>
 
-			<div className="form-field">
-				<label>配套 mmproj（必需）</label>
-				<PathRow
-					value={ttsConfig.localMmprojPath}
-					placeholder="mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
-					onChange={(v) => updateTTSConfig({ localMmprojPath: v })}
-					onPick={handlePickMmproj}
-					onBlur={() => void refresh()}
-				/>
-				{!mmprojReady && (
-					<button
-						type="button"
-						className="btn local-tts-download-btn"
-						disabled={!!busy}
-						onClick={handleDownloadMmproj}
-					>
-						<Icons.download size={14} />
-						{busy === "mmproj" ? "下载中…" : "下载配套 mmproj（约 440 MB）"}
-					</button>
+				{progress && (
+					<div className="cfg-progress">
+						<div className="cfg-progress-head">
+							<span>
+								{progress.kind === "model"
+									? "正在下载 Qwen3-TTS 主模型"
+									: progress.kind === "mmproj"
+										? "正在下载 mmproj"
+										: "正在下载 llama-server"}
+							</span>
+							<span>{percent}% · {formatBytes(progress.downloaded)} / {formatBytes(progress.total)}</span>
+						</div>
+						<Progress value={percent} />
+					</div>
 				)}
-			</div>
 
-			<div className="form-field">
-				<label>参考音频（可选，用于克隆音色）</label>
-				<PathRow
-					value={ttsConfig.localSpeakerRefPath}
-					placeholder="留空则使用模型默认音色"
-					onChange={(v) => updateTTSConfig({ localSpeakerRefPath: v })}
-					onPick={handlePickSpeaker}
-					onBlur={() => void refresh()}
-				/>
-				<span className="local-tts-hint">
-					建议 3–10 秒清晰、无背景音乐的单一说话人音频。参考音频会显著提升音色稳定性。
-				</span>
-			</div>
-
-			<div className="form-field">
-				<label>合成语言</label>
-				<Select
-					value={ttsConfig.localLanguage}
-					onChange={(value) => updateTTSConfig({ localLanguage: value })}
-					options={TTS_LANGUAGE_OPTIONS}
-				/>
-			</div>
-
-			{!isAndroid && (
-				<div className="form-field">
-					<label>llama-server 运行时</label>
+				<Field label="主模型（Qwen3-TTS GGUF）">
 					<PathRow
-						value={ttsConfig.localBinaryPath}
-						placeholder="留空自动检测（Homebrew / PATH / 自动安装）"
-						onChange={(v) => updateTTSConfig({ localBinaryPath: v })}
-						onPick={handlePickBinary}
+						value={ttsConfig.localModelPath}
+						placeholder="选择 Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
+						onChange={(v) => updateTTSConfig({ localModelPath: v })}
+						onPick={handlePickModel}
 						onBlur={() => void refresh()}
 					/>
-					{!binaryReady && (
-						<button
-							type="button"
-							className="btn local-tts-download-btn"
-							disabled={!!busy}
-							onClick={handleInstallRuntime}
-						>
-							<Icons.downloadCloud size={14} />
-							{busy === "runtime" ? "下载中…" : "自动安装 llama-server（约 17 MB）"}
-						</button>
+					{!modelReady && (
+						<Button variant="secondary" block disabled={!!busy} onClick={handleDownloadModel}>
+							<Icons.download size={14} />
+							{busy === "model" ? "下载中…" : "下载 Q8_0 主模型（约 1.7 GB）"}
+						</Button>
 					)}
+				</Field>
+
+				<Field label="配套 mmproj（必需）">
+					<PathRow
+						value={ttsConfig.localMmprojPath}
+						placeholder="mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
+						onChange={(v) => updateTTSConfig({ localMmprojPath: v })}
+						onPick={handlePickMmproj}
+						onBlur={() => void refresh()}
+					/>
+					{!mmprojReady && (
+						<Button variant="secondary" block disabled={!!busy} onClick={handleDownloadMmproj}>
+							<Icons.download size={14} />
+							{busy === "mmproj" ? "下载中…" : "下载配套 mmproj（约 440 MB）"}
+						</Button>
+					)}
+				</Field>
+
+				<div className="cfg-grid-2">
+					<Field
+						label="参考音频（可选）"
+						hint="建议 3–10 秒清晰、无背景音乐的单一说话人音频，可显著提升音色稳定性。"
+					>
+						<PathRow
+							value={ttsConfig.localSpeakerRefPath}
+							placeholder="留空则使用模型默认音色"
+							onChange={(v) => updateTTSConfig({ localSpeakerRefPath: v })}
+							onPick={handlePickSpeaker}
+							onBlur={() => void refresh()}
+						/>
+					</Field>
+					<Field label="合成语言">
+						<Select
+							value={ttsConfig.localLanguage}
+							onChange={(value) => updateTTSConfig({ localLanguage: value })}
+							options={TTS_LANGUAGE_OPTIONS}
+						/>
+					</Field>
 				</div>
-			)}
 
-			<div className="local-tts-actions">
-				<button type="button" className="btn" onClick={() => void refresh()} disabled={!!busy}>
-					<Icons.refresh size={14} />
-					{busy === "status" ? "检测中…" : "检测"}
-				</button>
-				{serverRunning ? (
-					<button type="button" className="btn" onClick={handleStop} disabled={!!busy}>
-						<Icons.xCircle size={14} />
-						{busy === "stop" ? "停止中…" : "停止服务"}
-					</button>
-				) : (
-					<button type="button" className="btn" onClick={handleStart} disabled={!!busy}>
-						<Icons.play size={14} />
-						{busy === "start" ? "加载模型中…" : "启动服务"}
-					</button>
+				{!isAndroid && (
+					<Field label="llama-server 运行时">
+						<PathRow
+							value={ttsConfig.localBinaryPath}
+							placeholder="留空自动检测（Homebrew / PATH / 自动安装）"
+							onChange={(v) => updateTTSConfig({ localBinaryPath: v })}
+							onPick={handlePickBinary}
+							onBlur={() => void refresh()}
+						/>
+						{!binaryReady && (
+							<Button variant="secondary" block disabled={!!busy} onClick={handleInstallRuntime}>
+								<Icons.downloadCloud size={14} />
+								{busy === "runtime" ? "下载中…" : "自动安装 llama-server（约 17 MB）"}
+							</Button>
+						)}
+					</Field>
 				)}
-				<button
-					type="button"
-					className="btn btn-primary"
-					onClick={handleTest}
-					disabled={!!busy || !modelReady}
-				>
-					<Icons.volume size={14} />
-					{busy === "test" ? "合成中…" : "试听"}
-				</button>
-			</div>
 
-			<div className="local-tts-hint local-tts-advanced">
-				模型目录：{status?.models_dir || "—"}
-				<br />
-				服务日志：{status?.log_path || "—"}
-				{isAndroid ? <> · GPU 层数：0（固定） · 上下文 ≤ 2048</> : ttsConfig.localGpuLayers >= 0 && <> · GPU 层数：{ttsConfig.localGpuLayers}</>}
+				<div className="cfg-subsection">
+					<div className="cfg-subsection-head">同类 TTS 模型推荐</div>
+					<div className="cfg-list">
+						{TTS_MODEL_RECOMMENDATIONS.map((m) => {
+							const engine = m.engine;
+							const isCurrent = engine === ttsConfig.localEngine;
+							return (
+								<div key={m.name} className="cfg-list-row">
+									<div className="cfg-list-main">
+										<span className="cfg-list-title">
+											<a href={m.href} target="_blank" rel="noreferrer">{m.name}</a>
+											{engine && <span className="cfg-tag">内置</span>}
+										</span>
+										<span className="cfg-list-meta">{m.desc}</span>
+									</div>
+									<div className="cfg-list-actions">
+										{engine ? (
+											isCurrent ? (
+												missingActions.length > 0 ? (
+													missingActions.map((action) => (
+														<Button
+															key={action.label}
+															size="sm"
+															variant="secondary"
+															disabled={!!busy}
+															onClick={action.onClick}
+														>
+															<Icons.download size={12} />
+															{action.label}
+														</Button>
+													))
+												) : (
+													<span className="cfg-tag cfg-tag--ok">已就绪</span>
+												)
+											) : (
+												<Button
+													size="sm"
+													variant="secondary"
+													disabled={!!busy}
+													onClick={() => updateTTSConfig({ localEngine: engine })}
+												>
+													切换使用
+												</Button>
+											)
+										) : (
+											<>
+												<a href={m.href} target="_blank" rel="noreferrer" className="ui-btn ui-btn--sm">
+													<Icons.externalLink size={12} />
+													获取模型
+												</a>
+												<Button
+													size="sm"
+													variant="secondary"
+													onClick={() => {
+														updateTTSConfig({ provider: "external" });
+														showToast("已切换到外部 TTS 服务，请填写本地服务地址", "info");
+													}}
+												>
+													切换使用
+												</Button>
+											</>
+										)}
+									</div>
+								</div>
+							);
+						})}
+					</div>
+					<p className="cfg-hint">
+						内置引擎仅支持 Qwen3-TTS；其余模型需自行部署为 OpenAI 兼容的 /v1/audio/speech 服务。
+						点击「获取模型」前往项目页，「切换使用」会切到「外部本地 TTS 服务」并填写服务地址。
+					</p>
+				</div>
+
+				<div className="cfg-actions">
+					<Button variant="secondary" onClick={() => void refresh()} disabled={!!busy}>
+						<Icons.refresh size={14} />
+						{busy === "status" ? "检测中…" : "检测"}
+					</Button>
+					{serverRunning ? (
+						<Button variant="secondary" onClick={handleStop} disabled={!!busy}>
+							<Icons.xCircle size={14} />
+							{busy === "stop" ? "停止中…" : "停止服务"}
+						</Button>
+					) : (
+						<Button variant="secondary" onClick={handleStart} disabled={!!busy}>
+							<Icons.play size={14} />
+							{busy === "start" ? "加载模型中…" : "启动服务"}
+						</Button>
+					)}
+					<Button
+						variant="primary"
+						onClick={handleTest}
+						disabled={!!busy || !modelReady}
+					>
+						<Icons.volume size={14} />
+						{busy === "test" ? "合成中…" : "试听"}
+					</Button>
+				</div>
+
+				<p className="cfg-hint cfg-hint--mono">
+					模型目录：{status?.models_dir || "—"}
+					<br />
+					服务日志：{status?.log_path || "—"}
+					{isAndroid ? <> · GPU 层数：0（固定） · 上下文 ≤ 2048</> : ttsConfig.localGpuLayers >= 0 && <> · GPU 层数：{ttsConfig.localGpuLayers}</>}
+				</p>
 			</div>
 		</div>
 	);

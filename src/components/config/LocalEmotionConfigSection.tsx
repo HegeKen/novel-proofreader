@@ -28,6 +28,7 @@ import {
 } from "../../utils/localEmotion";
 import { isTauriRuntime } from "../../utils/localTts";
 import { Icons } from "../Icons";
+import { Button, Field, Switch, Textarea } from "../ui";
 
 type BusyAction = "status" | "download" | "import" | "test" | "unload" | null;
 
@@ -52,10 +53,10 @@ function errText(err: unknown): string {
 
 function StatusRow({ label, ok, detail }: { label: string; ok: boolean; detail: string }) {
 	return (
-		<div className="local-tts-status-row">
-			<span className={`local-tts-status-dot ${ok ? "ok" : "missing"}`} />
-			<span className="local-tts-status-label">{label}</span>
-			<span className="local-tts-status-detail" title={detail}>{detail}</span>
+		<div className="cfg-status-row">
+			<span className={`cfg-status-dot ${ok ? "is-ok" : "is-missing"}`} />
+			<span className="cfg-status-label">{label}</span>
+			<span className="cfg-status-detail" title={detail}>{detail}</span>
 		</div>
 	);
 }
@@ -66,8 +67,9 @@ export function LocalEmotionConfigSection() {
 	const showToast = useUIStore((s) => s.showToast);
 	const currentNovelId = useNovelStore((s) => s.currentNovelId);
 	const getCharacters = useCharacterStore((s) => s.getCharacters);
-	// 订阅替换规则，规则变化时重新计算展示文本
+	// 订阅替换规则与总开关，变化时重新计算展示文本
 	useWordReplacementStore((s) => s.replacements);
+	const replacementEnabled = useWordReplacementStore((s) => s.enabled);
 	const { copiedId, copy } = useCopyToClipboard();
 	const enabled = ttsConfig.localEmotionEnabled === true;
 	const inTauri = isTauriRuntime();
@@ -215,34 +217,30 @@ export function LocalEmotionConfigSection() {
 	const replacedText = annotatedText ? applyWordReplacements(annotatedText) : "";
 
 	return (
-		<div className="local-emotion-section">
-			<div className="section-label"><Icons.brain size={14} />情感分析（朗读标注）</div>
+		<div className="cfg-emotion">
+			<div className="cfg-section-label"><Icons.brain size={14} />情感分析（朗读标注）</div>
 
-			<div className="toggle-item">
-				<label className="toggle-label">
-					<div className="toggle-switch">
-						<input
-							type="checkbox"
-							checked={enabled}
-							onChange={(e) => updateTTSConfig({ localEmotionEnabled: e.target.checked })}
-						/>
-						<span className="toggle-slider"></span>
-					</div>
-					<span className="toggle-text">使用本地情感模型（离线）</span>
-				</label>
-				<span className="toggle-hint">
-					关闭时由 AI 大模型判断角色、情绪与语速；开启后完全在本地分析，无需 AI API Key，也不产生任何调用费用。
-				</span>
-			</div>
+			<Field
+				inline
+				label="使用本地情感模型（离线）"
+				hint="关闭时由 AI 大模型判断角色、情绪与语速；开启后完全在本地分析，无需 AI API Key，也不产生任何调用费用。"
+				htmlFor="cfg-local-emotion-enabled"
+			>
+				<Switch
+					id="cfg-local-emotion-enabled"
+					checked={enabled}
+					onCheckedChange={(checked) => updateTTSConfig({ localEmotionEnabled: checked })}
+				/>
+			</Field>
 
 			{enabled && (
-				<div className="local-tts-section local-tts-section--spaced">
-					<p className="section-hint">
+				<div className="cfg-emotion-body">
+					<p className="cfg-hint">
 						基于中文 RoBERTa 多标签情感模型（28 种细粒度情绪 + 3 种情感基调），结合上文语境判断段落情绪，
 						再按引号切分旁白/对话并套用朗读标签。
 					</p>
 
-					<div className="local-tts-status">
+					<div className="cfg-status-list">
 						<StatusRow
 							label="模型"
 							ok={downloaded}
@@ -262,40 +260,39 @@ export function LocalEmotionConfigSection() {
 					</div>
 
 					{(actionError || status?.error) && (
-						<div className="local-tts-error">
+						<div className="cfg-note cfg-note--danger">
 							<Icons.alertCircle size={14} />
 							<span>{actionError || status?.error}</span>
 						</div>
 					)}
 
 					{progress && (
-						<div className="local-tts-progress-block">
-							<div className="local-tts-progress-label">
+						<div className="cfg-progress-block">
+							<div className="cfg-progress-label">
 								<span>正在下载 {progress.file}</span>
 								<span>{percent}% · {formatEmotionBytes(progress.downloaded)} / {formatEmotionBytes(progress.total)}</span>
 							</div>
-							<div className="local-tts-progress">
-								<div className="local-tts-progress-bar" style={{ width: `${percent}%` }} />
+							<div className="cfg-progress-track">
+								<div className="cfg-progress-bar" style={{ width: `${percent}%` }} />
 							</div>
 						</div>
 					)}
 
 					{importProgress && (
-						<div className="local-tts-progress-block">
-							<div className="local-tts-progress-label">
+						<div className="cfg-progress-block">
+							<div className="cfg-progress-label">
 								<span>正在导入 {importProgress.file}</span>
 								<span>{importPercent}% · {formatEmotionBytes(importProgress.copied)} / {formatEmotionBytes(importProgress.total)}</span>
 							</div>
-							<div className="local-tts-progress">
-								<div className="local-tts-progress-bar" style={{ width: `${importPercent}%` }} />
+							<div className="cfg-progress-track">
+								<div className="cfg-progress-bar" style={{ width: `${importPercent}%` }} />
 							</div>
 						</div>
 					)}
 
-					<div className="form-field">
-						<label>测试文本</label>
-						<textarea
-							className="config-input local-emotion-test-input"
+					<Field label="测试文本">
+						<Textarea
+							className="cfg-emotion-input"
 							value={testText}
 							onChange={(e) => {
 								setTestText(e.target.value);
@@ -305,11 +302,12 @@ export function LocalEmotionConfigSection() {
 							rows={4}
 							placeholder="输入或粘贴要分析情绪的段落，例如小说正文、对话或旁白"
 						/>
-					</div>
-					<div className="form-field">
-						<label>上文（可选）<span className="label-hint">用于模拟模型的双句输入</span></label>
-						<textarea
-							className="config-input local-emotion-test-input local-emotion-test-context"
+					</Field>
+					<Field
+						label={<>上文（可选）<span className="cfg-label-hint">用于模拟模型的双句输入</span></>}
+					>
+						<Textarea
+							className="cfg-emotion-input cfg-emotion-input--context"
 							value={testContext}
 							onChange={(e) => {
 								setTestContext(e.target.value);
@@ -319,62 +317,64 @@ export function LocalEmotionConfigSection() {
 							rows={2}
 							placeholder="可留空；填写前一段/前几段可观察上下文对结果的影响"
 						/>
-					</div>
+					</Field>
 
-					<div className="local-tts-actions">
-						<button
-							className="btn btn-secondary"
-							type="button"
+					<div className="cfg-actions">
+						<Button
+							variant="secondary"
 							onClick={handleDownload}
 							disabled={!!busy || downloaded || !inTauri}
 							title={downloaded ? "模型已下载" : "从 HuggingFace 下载（失败时自动尝试镜像）"}
 						>
 							<Icons.download size={14} />
 							{busy === "download" ? "下载中…" : downloaded ? "已下载" : "下载模型"}
-						</button>
-						<button
-							className="btn btn-secondary"
-							type="button"
+						</Button>
+						<Button
+							variant="secondary"
 							onClick={handleImport}
 							disabled={!!busy || !inTauri}
 							title="选择包含 config.json / tokenizer.json / model.safetensors 的本地目录"
 						>
 							<Icons.import size={14} />
 							{busy === "import" ? "导入中…" : "导入本地模型"}
-						</button>
-						<button
-							className="btn btn-secondary"
-							type="button"
+						</Button>
+						<Button
+							variant="secondary"
 							onClick={handleTest}
 							disabled={!!busy || !downloaded || !inTauri || !testText.trim()}
 						>
 							<Icons.play size={14} />
 							{busy === "test" ? "分析中…" : "测试分析"}
-						</button>
-						<button
-							className="btn btn-secondary"
-							type="button"
+						</Button>
+						<Button
+							variant="secondary"
 							onClick={handleUnload}
 							disabled={!!busy || !status?.loaded}
 						>
 							<Icons.refresh size={14} />
 							释放内存
-						</button>
+						</Button>
+					</div>
+
+					<div className="cfg-hint cfg-emotion-advanced">
+						同类中文情感模型（需自行适配标签与推理代码，当前版本仅内置上方 RoBERTa）：
+						uer/roberta-base-finetuned-jd-binary-chinese、IDEA-CCNL/Erlangshen-Roberta-110M-Sentiment、
+						hfl/chinese-roberta-wwm-ext。
 					</div>
 
 					{testResult && (
-						<div className="local-emotion-result">
-							<div className="local-emotion-result-head">
+						<div className="cfg-emotion-result">
+							<div className="cfg-emotion-result-head">
 								<span>最近一次分析</span>
 								<span>
 									{(testResult.elapsed_ms / 1000).toFixed(2)}s · {testResult.tokens} tokens
 								</span>
 							</div>
-							<div className="local-emotion-chips">
+							<div className="cfg-chips">
 								{topScores.map((score) => (
 									<span
 										key={score.label}
-										className={`local-emotion-chip${score.probability >= 0.5 ? " strong" : ""}`}
+										className={`cfg-chip${score.probability >= 0.5 ? " is-strong" : ""}`}
 										title={score.label}
 									>
 										{labelZh(score.label)}
@@ -384,30 +384,30 @@ export function LocalEmotionConfigSection() {
 							</div>
 
 							{testAnnotated && (
-								<div className="local-emotion-annotated">
-									<div className="local-emotion-annotated-head">
+								<div className="cfg-emotion-annotated">
+									<div className="cfg-emotion-annotated-head">
 										<span>标注后文本（情感朗读输入）</span>
-										<button
-											type="button"
-											className="local-emotion-copy-btn"
+										<Button
+											size="sm"
+											variant="secondary"
 											onClick={() => void copy("test-annotated", annotatedText)}
 										>
 											{copiedId === "test-annotated" ? "已复制" : "复制"}
-										</button>
+										</Button>
 									</div>
-									<pre className="local-emotion-annotated-text">{annotatedText}</pre>
-									<div className="local-emotion-segments">
+									<pre className="cfg-emotion-text">{annotatedText}</pre>
+									<div className="cfg-emotion-segments">
 										{testAnnotated.segments.map((segment, index) => (
-											<div className="local-emotion-segment" key={`${segment.type}-${index}`}>
-												<div className="local-emotion-segment-meta">
-													<span className={`local-emotion-kind ${segment.type}`}>
+											<div className="cfg-emotion-segment" key={`${segment.type}-${index}`}>
+												<div className="cfg-emotion-segment-meta">
+													<span className={`cfg-emotion-kind cfg-emotion-kind--${segment.type}`}>
 														{segment.type === "dialogue" ? "对话" : "旁白"}
 													</span>
 													<span>{segment.speaker}</span>
 													<span>{segment.emotion} / {segment.tone}</span>
 													<span>语速 {segment.speed ?? 5}</span>
 												</div>
-												<div className="local-emotion-segment-text">{segment.text}</div>
+												<div className="cfg-emotion-segment-text">{segment.text}</div>
 											</div>
 										))}
 									</div>
@@ -415,22 +415,24 @@ export function LocalEmotionConfigSection() {
 							)}
 
 							{testAnnotated && (
-								<div className="local-emotion-annotated">
-									<div className="local-emotion-annotated-head">
+								<div className="cfg-emotion-annotated">
+									<div className="cfg-emotion-annotated-head">
 										<span>敏感词替换后（按当前替换规则）</span>
-										<button
-											type="button"
-											className="local-emotion-copy-btn"
+										<Button
+											size="sm"
+											variant="secondary"
 											onClick={() => void copy("test-replaced", replacedText)}
 										>
 											{copiedId === "test-replaced" ? "已复制" : "复制"}
-										</button>
+										</Button>
 									</div>
-									<pre className="local-emotion-annotated-text">{replacedText}</pre>
-									<span className="local-emotion-hint">
-										{replacedText === annotatedText
-											? "当前没有命中敏感词替换规则"
-											: "已应用「设置 → 语音朗读 → 敏感词替换」中的规则"}
+									<pre className="cfg-emotion-text">{replacedText}</pre>
+									<span className="cfg-hint">
+										{!replacementEnabled
+											? "敏感词替换已关闭，文本将原样发送"
+											: replacedText === annotatedText
+												? "当前没有命中敏感词替换规则"
+												: "已应用「设置 → 语音朗读 → 敏感词替换」中的规则"}
 										；本地 / 外部 TTS 会在替换后去掉开头的表演标签，云端 TTS 会保留情感标签。
 									</span>
 								</div>
@@ -439,12 +441,12 @@ export function LocalEmotionConfigSection() {
 					)}
 
 					{!inTauri && (
-						<p className="local-tts-hint">
+						<p className="cfg-hint">
 							本地情感分析依赖 Rust 推理与本地模型文件，仅在桌面客户端可用；浏览器预览中会自动回退到 AI 分析。
 						</p>
 					)}
 
-					<p className="local-tts-hint">
+					<p className="cfg-hint">
 						模型：<code>liudev/roberta-multilabel-28-3-classes</code>
 						。下载后保存在应用模型目录，可完全断网使用。若下载失败，可手动下载
 						<code>config.json</code>、<code>tokenizer.json</code>、<code>model.safetensors</code>

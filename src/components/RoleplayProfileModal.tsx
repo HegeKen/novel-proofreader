@@ -1,7 +1,7 @@
 // ============================================================
-// 角色扮演 - 角色个人主页弹窗（参照主流 IM 软件个人名片设计）
+// 角色扮演 - 角色个人主页弹窗（IM 个人名片式布局）
 // ============================================================
-import { Modal, CloseButton } from "./Modal";
+import { CloseButton, Dialog } from "./ui";
 import { getRoleName, getGenderName } from "../utils/characterRoles";
 import type { CharacterInfo } from "../types";
 
@@ -13,9 +13,9 @@ interface RoleplayProfileModalProps {
 
 /** 单条属性项（基本信息网格） */
 const ProfileItem: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-	<div className="profile-grid-item">
-		<span className="profile-grid-label">{label}</span>
-		<span className="profile-grid-value" title={value}>
+	<div className="roleplay-profile-grid-item">
+		<span className="roleplay-profile-grid-label">{label}</span>
+		<span className="roleplay-profile-grid-value" title={value}>
 			{value}
 		</span>
 	</div>
@@ -40,52 +40,57 @@ export const RoleplayProfileModal: React.FC<RoleplayProfileModalProps> = ({
 	const hasVoice = Boolean(character.voice || character.voiceDesignPrompt || character.dialect);
 
 	return (
-		<Modal
+		<Dialog
 			open
 			onClose={onClose}
 			title={character.name}
 			hideHeader
-			className={`roleplay-profile${isMobile ? " mobile" : ""}`}
-			overlayClassName={`roleplay-profile-overlay${isMobile ? " mobile" : ""}`}
-			bodyClassName="profile-modal-wrap"
+			size="sm"
+			className={`roleplay-profile-dialog${isMobile ? " is-mobile" : ""}`}
+			overlayClassName={`roleplay-profile-overlay${isMobile ? " is-mobile" : ""}`}
+			bodyClassName="roleplay-profile-wrap"
 		>
-			{/* 顶部渐变区：大头像 + 名字 + 徽章 */}
-			<div className="profile-hero">
-				<CloseButton className="profile-close-btn" onClick={onClose} />
-				<span className={`profile-hero-avatar ${character.gender}`}>
-					<span className="profile-hero-avatar-text">{character.name.charAt(0)}</span>
+			{/* 头部：大头像 + 名字 + 徽章 */}
+			<div className="roleplay-profile-hero">
+				<CloseButton className="roleplay-profile-close" onClick={onClose} />
+				<span className={`roleplay-profile-avatar ${character.gender}`}>
+					<span className="roleplay-profile-avatar-text">{character.name.charAt(0)}</span>
 				</span>
-				<div className="profile-hero-name">{character.name}</div>
-				<div className="profile-hero-badges">
-					<span className={`gender-badge ${character.gender}`}>
+				<div className="roleplay-profile-name">{character.name}</div>
+				<div className="roleplay-profile-badges">
+					<span className={`roleplay-profile-badge roleplay-profile-gender roleplay-gender-${character.gender}`}>
 						{getGenderName(character.gender)}
 					</span>
-					<span className="role-badge">{getRoleName(character.role)}</span>
+					<span className="roleplay-profile-badge roleplay-profile-role">
+						{getRoleName(character.role)}
+					</span>
 				</div>
 			</div>
 
 			{/* 资料详情 */}
-			<div className="profile-body">
+			<div className="roleplay-profile-body">
 				{hasBasic && (
-					<div className="profile-section">
-						<div className="profile-section-title">基本信息</div>
-						<div className="profile-grid">
+					<div className="roleplay-profile-section">
+						<div className="roleplay-profile-section-title">基本信息</div>
+						<div className="roleplay-profile-grid">
 							{basicItems.map(
 								(it) =>
-									it.value && <ProfileItem key={it.label} label={it.label} value={it.value} />,
+									it.value && (
+										<ProfileItem key={it.label} label={it.label} value={it.value} />
+									),
 							)}
 						</div>
 					</div>
 				)}
 
 				{hasTags && (
-					<div className="profile-section">
+					<div className="roleplay-profile-section">
 						{character.aliases && character.aliases.length > 0 && (
-							<div className="profile-tag-row">
-								<span className="profile-tag-label">别称</span>
-								<div className="tags-list">
+							<div className="roleplay-profile-tag-row">
+								<span className="roleplay-profile-tag-label">别称</span>
+								<div className="roleplay-profile-tags">
 									{character.aliases.map((alias, i) => (
-										<span key={i} className="alias-badge">
+										<span key={i} className="roleplay-profile-tag">
 											{alias}
 										</span>
 									))}
@@ -93,11 +98,14 @@ export const RoleplayProfileModal: React.FC<RoleplayProfileModalProps> = ({
 							</div>
 						)}
 						{character.relationTerms && character.relationTerms.length > 0 && (
-							<div className="profile-tag-row">
-								<span className="profile-tag-label">代称</span>
-								<div className="tags-list">
+							<div className="roleplay-profile-tag-row">
+								<span className="roleplay-profile-tag-label">代称</span>
+								<div className="roleplay-profile-tags">
 									{character.relationTerms.map((term, i) => (
-										<span key={i} className="relation-badge">
+										<span
+											key={i}
+											className="roleplay-profile-tag roleplay-profile-tag--relation"
+										>
 											{term}
 										</span>
 									))}
@@ -108,25 +116,25 @@ export const RoleplayProfileModal: React.FC<RoleplayProfileModalProps> = ({
 				)}
 
 				{hasVoice && (
-					<div className="profile-section">
-						<div className="profile-section-title">声音</div>
-						<div className="profile-grid">
+					<div className="roleplay-profile-section">
+						<div className="roleplay-profile-section-title">声音</div>
+						<div className="roleplay-profile-grid">
 							{character.voice && <ProfileItem label="音色" value={character.voice} />}
 							{character.dialect && <ProfileItem label="方言" value={character.dialect} />}
 						</div>
 						{character.voiceDesignPrompt && (
-							<div className="profile-notes">{character.voiceDesignPrompt}</div>
+							<div className="roleplay-profile-notes">{character.voiceDesignPrompt}</div>
 						)}
 					</div>
 				)}
 
 				{character.notes && (
-					<div className="profile-section">
-						<div className="profile-section-title">角色小传</div>
-						<div className="profile-notes">{character.notes}</div>
+					<div className="roleplay-profile-section">
+						<div className="roleplay-profile-section-title">角色小传</div>
+						<div className="roleplay-profile-notes">{character.notes}</div>
 					</div>
 				)}
 			</div>
-		</Modal>
+		</Dialog>
 	);
 };

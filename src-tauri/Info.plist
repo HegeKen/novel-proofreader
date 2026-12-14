@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS 应用 Info.plist 追加项。
+  macOS 15+ 需要本地网络权限声明，否则应用访问局域网设备会被系统拒绝。
+-->
+<plist version="1.0">
+<dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>需要在局域网内直连另一台设备，以同步书籍的角色、配音与聊天数据。</string>
+</dict>
+</plist>

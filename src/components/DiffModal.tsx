@@ -7,9 +7,12 @@ import { useUIStore } from "../stores/uiStore";
 import { Icons } from "./Icons";
 import { Modal } from "./Modal";
 import { Select } from "./Select";
+import { Button } from "./Button";
+import { Checkbox, IconButton } from "./ui";
 import { diffLines, diffLinesFine, getDiffStats, type DiffLine } from "../utils/textDiff";
 import { decodeTextBuffer } from "../utils/decodeText";
 import { logger } from "../utils/logger";
+import { useMobile } from "../hooks/useMobile";
 
 interface Props {
 	open: boolean;
@@ -20,6 +23,7 @@ interface Props {
 export function DiffModal({ open, onClose }: Props) {
 	const novels = useNovelStore((s) => s.novels);
 	const currentNovelId = useNovelStore((s) => s.currentNovelId);
+	const { isMobile } = useMobile();
 
 	const [text1, setText1] = useState("");
 	const [text2, setText2] = useState("");
@@ -27,6 +31,7 @@ export function DiffModal({ open, onClose }: Props) {
 	const [name2, setName2] = useState("文本2");
 	const [diffLines1, setDiffLines1] = useState<DiffLine[]>([]);
 	const [diffLines2, setDiffLines2] = useState<DiffLine[]>([]);
+	const [mergedLines, setMergedLines] = useState<DiffLine[]>([]);
 	const [comparing, setComparing] = useState(false);
 	const [showDiffOnly, setShowDiffOnly] = useState(false);
 	const [fineMode, setFineMode] = useState(false);
@@ -44,6 +49,7 @@ export function DiffModal({ open, onClose }: Props) {
 	const pasteArea2Ref = useRef<HTMLDivElement>(null);
 	const diffLeftRef = useRef<HTMLDivElement>(null);
 	const diffRightRef = useRef<HTMLDivElement>(null);
+	const mobileResultRef = useRef<HTMLDivElement>(null);
 	const isSyncingScroll = useRef(false);
 	const hasInitializedDefaultRef = useRef(false);
 
@@ -122,6 +128,23 @@ export function DiffModal({ open, onClose }: Props) {
 			isPasting: false,
 		});
 	}, [setSide]);
+
+	/** 点击「粘贴」进入编辑态时，若内容来自小说库则清空为空白待编辑，避免整本小说塞进 textarea 造成卡顿 */
+	const handlePasteToggle = useCallback((target: 1 | 2) => {
+		const isPasting = target === 1 ? isPasting1 : isPasting2;
+		const source = target === 1 ? source1 : source2;
+		if (!isPasting && source === "novel") {
+			setSide(target, {
+				text: "",
+				name: `文本 ${target}`,
+				source: "",
+				novelId: "",
+				isPasting: true,
+			});
+			return;
+		}
+		setSide(target, { isPasting: !isPasting });
+	}, [isPasting1, isPasting2, source1, source2, setSide]);
 
 	/** textarea 直接打字输入时实时写入 state，避免只有粘贴才能生效导致按钮一直 disabled */
 	const handleTextChange = useCallback(
@@ -211,7 +234,11 @@ export function DiffModal({ open, onClose }: Props) {
 			const { left, right } = splitDiffColumns(lines);
 			setDiffLines1(left);
 			setDiffLines2(right);
+			setMergedLines(lines);
 			setComparing(false);
+			// 对比完成后退出手动编辑态，让输入区恢复为段落展示
+			setIsPasting1(false);
+			setIsPasting2(false);
 			// 有结果时自动折叠输入区
 			setInputCollapsed(true);
 		}, 50);
@@ -228,12 +255,14 @@ export function DiffModal({ open, onClose }: Props) {
 		setNovel2Id(novel1Id);
 		setDiffLines1([]);
 		setDiffLines2([]);
+		setMergedLines([]);
 	}, [text1, text2, name1, name2, source1, source2, novel1Id, novel2Id]);
 
 	const hasResult = diffLines1.length > 0 || diffLines2.length > 0;
 
-	// 同步滚动处理
+	// 同步滚动处理（移动端上下排列时各自滚动，不做同步）
 	const handleSyncScroll = useCallback((side: "left" | "right") => {
+		if (isMobile) return;
 		if (isSyncingScroll.current) return;
 		isSyncingScroll.current = true;
 
@@ -246,7 +275,7 @@ export function DiffModal({ open, onClose }: Props) {
 		requestAnimationFrame(() => {
 			isSyncingScroll.current = false;
 		});
-	}, []);
+	}, [isMobile]);
 
 	const { filteredLines1, filteredLines2 } = useMemo(() => {
 		if (!showDiffOnly) return { filteredLines1: diffLines1, filteredLines2: diffLines2 };
@@ -265,10 +294,31 @@ export function DiffModal({ open, onClose }: Props) {
 		return { filteredLines1: left, filteredLines2: right };
 	}, [diffLines1, diffLines2, showDiffOnly]);
 
+	// 移动端：结果改为单栏统一视图，避免一侧全是占位行导致看起来空白
+	const mobileLines = useMemo(
+		() => (showDiffOnly ? mergedLines.filter((l) => l.type !== "equal") : mergedLines),
+		[mergedLines, showDiffOnly],
+	);
+
+	// 移动端结果渲染后定位到第一处差异，避免用户先看到大段相同内容
+	useEffect(() => {
+		if (!isMobile) return;
+		const container = mobileResultRef.current;
+		if (!container) return;
+		const firstDiff = container.querySelector<HTMLElement>(
+			".diff-line-added, .diff-line-removed, .diff-line-modified",
+		);
+		if (!firstDiff) return;
+		const label = container.querySelector<HTMLElement>(".diff-result-col-label");
+		const offset = label ? label.getBoundingClientRect().height : 0;
+		container.scrollTop =
+			firstDiff.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - offset;
+	}, [isMobile, mobileLines]);
+
 	if (!open) return null;
 
 	return (
-		<Modal open onClose={onClose} title="文本对比" icon={<Icons.compare size={16} />} className="diff-modal" overlayClassName="diff-overlay" bodyClassName="diff-body">
+		<Modal open onClose={onClose} title="文本对比" icon={<Icons.compare size={16} />} size="xl" className="diff-modal" bodyClassName="diff-body">
 					{/* 输入区 - 有结果时折叠 */}
 					{inputCollapsed ? (
 						<div className="diff-input-collapsed">
@@ -277,21 +327,17 @@ export function DiffModal({ open, onClose }: Props) {
 								{text1 && <span className="diff-collapsed-meta">{text1.length} 字</span>}
 							</div>
 							<div className="diff-swap-btn collapsed">
-								<button onClick={handleSwap} title="交换文本">
+								<IconButton size="sm" label="交换文本" onClick={handleSwap}>
 									<Icons.chevronRight size={14} />
-								</button>
+								</IconButton>
 							</div>
 							<div className="diff-collapsed-info">
 								<span className="diff-collapsed-label">{name2}</span>
 								{text2 && <span className="diff-collapsed-meta">{text2.length} 字</span>}
 							</div>
-							<button
-								className="diff-collapse-toggle"
-								onClick={() => setInputCollapsed(false)}
-								title="展开输入区"
-							>
+							<IconButton size="sm" label="展开输入区" onClick={() => setInputCollapsed(false)}>
 								<Icons.chevronDown size={16} />
-							</button>
+							</IconButton>
 						</div>
 					) : (
 						<div className="diff-input-section">
@@ -302,7 +348,7 @@ export function DiffModal({ open, onClose }: Props) {
 							novelId={novel1Id}
 							novels={novels}
 							isPasting={isPasting1}
-							onPasteToggle={() => setIsPasting1(!isPasting1)}
+							onPasteToggle={() => handlePasteToggle(1)}
 							onFileLoad={(file) => handleFileLoad(file, 1)}
 							onNovelSelect={(id) => handleNovelSelect(id, 1)}
 							onPaste={(e) => handlePaste(e, 1)}
@@ -313,9 +359,9 @@ export function DiffModal({ open, onClose }: Props) {
 						/>
 
 						<div className="diff-swap-btn">
-							<button onClick={handleSwap} title="交换文本">
+							<IconButton label="交换文本" onClick={handleSwap}>
 								<Icons.chevronRight size={16} />
-							</button>
+							</IconButton>
 						</div>
 
 						<TextInputPanel
@@ -325,7 +371,7 @@ export function DiffModal({ open, onClose }: Props) {
 							novelId={novel2Id}
 							novels={novels}
 							isPasting={isPasting2}
-							onPasteToggle={() => setIsPasting2(!isPasting2)}
+							onPasteToggle={() => handlePasteToggle(2)}
 							onFileLoad={(file) => handleFileLoad(file, 2)}
 							onNovelSelect={(id) => handleNovelSelect(id, 2)}
 							onPaste={(e) => handlePaste(e, 2)}
@@ -339,31 +385,34 @@ export function DiffModal({ open, onClose }: Props) {
 
 					{/* 操作按钮 */}
 					<div className="diff-actions">
-						<button
-							className={`btn ${fineMode ? "" : "active"}`}
+						<Button
+							variant={fineMode ? "outline" : "primary"}
+							size="sm"
+							showText
 							onClick={() => runCompare("normal")}
 							disabled={comparing || !text1 || !text2}
 						>
 							{comparing ? (
-								<><Icons.refreshCw size={16} className="spin" /> 对比中...</>
+								<><Icons.refreshCw size={15} className="spin" /> 对比中...</>
 							) : (
-								<><Icons.search size={16} /> 开始对比</>
+								<><Icons.search size={15} /> 开始对比</>
 							)}
-						</button>
-						<button
-							className={`btn ${fineMode ? "active" : ""}`}
+						</Button>
+						<Button
+							variant={fineMode ? "primary" : "outline"}
+							size="sm"
+							showText
 							onClick={() => runCompare("fine")}
 							disabled={comparing || !text1 || !text2}
 							title="对所有有变化的段落逐字比对，精确到单字、标点"
 						>
-							<Icons.zoomIn size={16} /> 精细对比
-						</button>
+							<Icons.zoomIn size={15} /> 精细对比
+						</Button>
 						{hasResult && (
 							<label className="diff-filter-toggle">
-								<input
-									type="checkbox"
+								<Checkbox
 									checked={showDiffOnly}
-									onChange={(e) => setShowDiffOnly(e.target.checked)}
+									onCheckedChange={(checked) => setShowDiffOnly(checked === true)}
 								/>
 								<span>仅显示差异行</span>
 							</label>
@@ -380,30 +429,50 @@ export function DiffModal({ open, onClose }: Props) {
 					{/* 结果区 */}
 					{hasResult && (
 						<div className="diff-result">
-							<div className="diff-result-header">
-								<span className="diff-result-name">{name1}</span>
-								<span className="diff-result-name">{name2}</span>
-							</div>
-							<div className="diff-result-content">
-								<div
-									ref={diffLeftRef}
-									className="diff-result-col diff-result-left"
-									onScroll={() => handleSyncScroll("left")}
-								>
-									{filteredLines1.map((line, idx) => (
-										<DiffLineView key={idx} line={line} side="left" />
-									))}
+							{isMobile ? (
+								<div className="diff-result-content">
+									<div
+										ref={mobileResultRef}
+										className="diff-result-col diff-result-mobile"
+									>
+										<div className="diff-result-col-label">{name1} → {name2}</div>
+										{mobileLines.map((line, idx) => (
+											<DiffLineView
+												key={idx}
+												line={line}
+												side={line.type === "removed" ? "left" : "right"}
+											/>
+										))}
+									</div>
 								</div>
-								<div
-									ref={diffRightRef}
-									className="diff-result-col diff-result-right"
-									onScroll={() => handleSyncScroll("right")}
-								>
-									{filteredLines2.map((line, idx) => (
-										<DiffLineView key={idx} line={line} side="right" />
-									))}
-								</div>
-							</div>
+							) : (
+								<>
+									<div className="diff-result-header">
+										<span className="diff-result-name">{name1}</span>
+										<span className="diff-result-name">{name2}</span>
+									</div>
+									<div className="diff-result-content">
+										<div
+											ref={diffLeftRef}
+											className="diff-result-col diff-result-left"
+											onScroll={() => handleSyncScroll("left")}
+										>
+											{filteredLines1.map((line, idx) => (
+												<DiffLineView key={idx} line={line} side="left" />
+											))}
+										</div>
+										<div
+											ref={diffRightRef}
+											className="diff-result-col diff-result-right"
+											onScroll={() => handleSyncScroll("right")}
+										>
+											{filteredLines2.map((line, idx) => (
+												<DiffLineView key={idx} line={line} side="right" />
+											))}
+										</div>
+									</div>
+								</>
+							)}
 						</div>
 					)}
 				</Modal>
@@ -477,14 +546,16 @@ function TextInputPanel({
 			<div className="diff-input-header">
 				<span className="diff-input-label">{name}</span>
 				<div className="diff-input-actions">
-					<button
-						className={`diff-source-btn ${source === "novel" ? "active" : ""}`}
+					<Button
+						variant={source === "novel" ? "primary" : "outline"}
+						size="sm"
+						showText
 						onClick={() => fileRef.current?.click()}
 						title="从文件导入"
 					>
 						<Icons.import size={14} />
 						文件
-					</button>
+					</Button>
 					<Select
 						className="diff-novel-select"
 						value={novelId}
@@ -492,18 +563,20 @@ function TextInputPanel({
 						placeholder="从小说库选择..."
 						options={novels.map((n) => ({ value: n.id, label: n.name }))}
 					/>
-					<button
-						className={`diff-source-btn ${isPasting ? "active" : ""}`}
+					<Button
+						variant={isPasting ? "primary" : "outline"}
+						size="sm"
+						showText
 						onClick={onPasteToggle}
 						title="粘贴文本"
 					>
 						<Icons.file size={14} />
 						粘贴
-					</button>
+					</Button>
 					{!isEmpty && (
-						<button className="diff-clear-btn" onClick={onClear} title="清空">
+						<IconButton size="sm" label="清空" onClick={onClear}>
 							<Icons.trash2 size={14} />
-						</button>
+						</IconButton>
 					)}
 				</div>
 			</div>
@@ -518,7 +591,7 @@ function TextInputPanel({
 					}}
 				>
 					<textarea
-						className="diff-paste-textarea"
+						className="ui-textarea diff-paste-textarea"
 						placeholder="在此输入或粘贴文本，完成后点击下方对比按钮；按 Esc 键取消"
 						autoFocus
 						value={text}
@@ -548,7 +621,7 @@ function TextInputPanel({
 				ref={fileRef}
 				type="file"
 				accept=".txt"
-				className="hidden-file-input"
+				className="sr-only"
 				onChange={(e) => {
 					const file = (e.target as HTMLInputElement).files?.[0];
 					if (file) onFileLoad(file);

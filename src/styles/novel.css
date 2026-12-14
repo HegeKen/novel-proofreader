@@ -1,0 +1,148 @@
+/* ============================================================
+   小说库侧栏
+   ============================================================ */
+
+.novel-panel {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+}
+
+.novel-panel-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-2);
+	flex: none;
+	height: 44px;
+	padding: 0 var(--sp-3);
+	border-bottom: 1px solid var(--line);
+}
+
+.novel-panel-title {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--fg-2);
+	letter-spacing: 0.02em;
+}
+
+.novel-panel-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.novel-panel-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--sp-2);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+/* ── 小说条目 ───────────────────────────────────────────── */
+.novel-card {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: var(--sp-2) var(--sp-3);
+	border-radius: var(--r-md);
+	border: 1px solid transparent;
+	cursor: pointer;
+	transition:
+		background var(--duration) var(--ease),
+		border-color var(--duration) var(--ease);
+}
+
+.novel-card:hover {
+	background: var(--surface-hover);
+}
+
+.novel-card.is-active {
+	background: var(--surface-2);
+	border-color: var(--line);
+}
+
+.novel-card.is-active::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 2px;
+	height: 18px;
+	border-radius: var(--r-full);
+	background: var(--accent);
+}
+
+.novel-card-main {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+
+.novel-card-name {
+	font-size: var(--fs-base);
+	font-weight: 500;
+	color: var(--fg);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.novel-card-meta {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.novel-card-meta-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.novel-card-actions {
+	display: flex;
+	align-items: center;
+	gap: 0;
+	flex: none;
+	opacity: 0;
+	transition: opacity var(--duration) var(--ease);
+}
+
+.novel-card:hover .novel-card-actions,
+.novel-card.is-active .novel-card-actions {
+	opacity: 1;
+}
+
+@media (max-width: 960px) {
+	.novel-panel-list {
+		padding: var(--sp-3);
+		gap: var(--sp-1);
+	}
+
+	.novel-card {
+		padding: var(--sp-3);
+	}
+
+	.novel-card-actions {
+		opacity: 1;
+	}
+}

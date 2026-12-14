@@ -219,7 +219,7 @@ jobs:
           compression-level: 0
 
   # ========== 内置模型推理版本（--features local-llm） ==========
-  # 仅桌面端构建；Android 端的内置模型版本由 android.yml 的 build-local-llm 任务单独产出。
+  # 桌面端在下方 build-local-llm 构建；Android 端由 build-android-local-llm 单独产出。
   # Windows ARM64 同样不启用：llama.cpp 的 CMake 明确拒绝 MSVC 编译 ARM
   # （"MSVC is not supported for ARM, use clang"），clang-cl 交叉工具链
   # 在 CI 上不稳定；该架构由常规 build job 覆盖（无内置模型）。
@@ -337,6 +337,132 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+  # ========== Android 内置模型推理版本（--features local-llm） ==========
+  # 与 android.yml 的 build-local-llm 保持一致，仅出 arm64-v8a：
+  # armv7 的 32 位地址空间跑 1.5B q4 容易 OOM，x86_64 仅供模拟器。
+  build-android-local-llm:
+    runs-on: ubuntu-22.04
+
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      DSH_ALLOW_UNSIGNED: ${{ secrets.DSH_ALLOW_UNSIGNED || 'true' }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.18.0
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      - name: Setup Java for Android
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: >
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
+            build-tools;35.0.0
+            cmdline-tools;latest
+            ndk;29.0.13846066
+          accept-android-sdk-licenses: true
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
+
+      - name: Install Android Linux dependencies
+        run: |
+          sudo apt-get update
+          # cmake 供 llama.cpp 交叉编译使用
+          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev cmake
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Initialize Android project
+        run: |
+          cd src-tauri
+          pnpm tauri android init
+        env:
+          TAURI_ANDROID_MIN_SDK_VERSION: 24
+
+      # 必须晚于 android init：init 可能重生成 gen/android，补丁会被重新贴上
+      - name: Setup release signing
+        uses: ./.github/actions/setup-release-signing
+        with:
+          restore-android: "true"
+          require-signing: "false"
+
+      - name: Prepare arm64 TTS native runtimes
+        run: bash scripts/prepare-android-tts.sh
+
+      - name: Build Tauri app for Android with local-llm
+        run: |
+          set -euo pipefail
+          cd src-tauri
+          pnpm tauri android build --target aarch64 --split-per-abi --features local-llm
+        env:
+          TAURI_ANDROID_MIN_SDK_VERSION: 24
+          # 与 minSdk 对齐：llama-cpp-sys 未拿到该变量时会默认按 API 28 编译，
+          # 导致 API 24~27 设备加载 .so 失败
+          ANDROID_API_LEVEL: 24
+
+      - name: Verify 16KB page size compliance
+        run: bash scripts/verify-android-16kb.sh
+
+      - name: Rename Android artifacts with local-llm suffix
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="src-tauri/gen/android/app/build/outputs"
+          find "$OUT_DIR" -type f \( -name "*.apk" -o -name "*.aab" \) | while read -r f; do
+            dir=$(dirname "$f")
+            base=$(basename "$f")
+            name="${base%.*}"
+            ext="${base##*.}"
+            mv "$f" "$dir/${name}-local-llm.${ext}"
+          done
+
+      - name: Normalize Android archives and generate local-llm manifest
+        run: node scripts/build-release.mjs --android --android-arch=aarch64 --skip-build --out=release-manifest-aarch64-linux-android-local-llm.json
+
+      - name: Verify artifacts are signed
+        run: node scripts/verify-artifacts.mjs signed --manifest=release-manifest-aarch64-linux-android-local-llm.json
+
+      - name: Upload artifacts (Android local-llm)
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-aarch64-linux-android-local-llm
+          path: |
+            src-tauri/gen/android/app/build/outputs/apk/**/*-local-llm.apk
+            src-tauri/gen/android/app/build/outputs/bundle/**/*-local-llm.aab
+            release-manifest-aarch64-linux-android-local-llm.json
+          retention-days: 7
+          compression-level: 0
+
   # ========== Docker 镜像（随 release 一同构建并推送） ==========
   # 复用 docker.yml；等待桌面端构建成功后再推送，避免构建失败时仍发布镜像。
   docker:
@@ -350,7 +476,7 @@ jobs:
     secrets: inherit
 
   release:
-    needs: [build, build-local-llm]
+    needs: [build, build-local-llm, build-android-local-llm]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     env:

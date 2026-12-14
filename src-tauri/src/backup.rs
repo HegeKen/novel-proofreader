@@ -390,7 +390,7 @@ fn import_from_content_uri(app: &tauri::AppHandle, input: &str) -> Result<String
 }
 
 /// Android 文件对话框可能返回带前导 / 的 content URI。
-fn normalized_content_uri(path: &str) -> Option<&str> {
+pub(crate) fn normalized_content_uri(path: &str) -> Option<&str> {
     let candidate = path.strip_prefix('/').unwrap_or(path);
     candidate.starts_with("content://").then_some(candidate)
 }

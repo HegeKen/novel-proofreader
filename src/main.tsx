@@ -1,7 +1,7 @@
 import "./lib/backend/runtime";
 import React from "react";
 import ReactDOM from "react-dom/client";
-import "./App.css";
+import "./styles/index.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { preloadSecureStorage } from "./utils/secureStorage";
 

@@ -12,14 +12,14 @@ import { findWhitespaceInsensitive } from "../utils/textSearch";
 import { EmptyState } from "./EmptyState";
 import { getNonEmptyParagraphs, splitParagraphs, getChapterDisplayTitle, buildParagraphIndexMap } from "../utils/chapterSplit";
 import { Icons } from "./Icons";
-import { Modal } from "./Modal";
-import { Button } from "./Button";
+import { Badge, Button, Dialog, IconButton, Progress, Segmented, Spinner } from "./ui";
 import { IgnoredWordsManager } from "./IgnoredWordsManager";
 import { ProofreadQueuePanel } from "./ProofreadQueuePanel";
 import { PeakHourBanner } from "./PeakHourBanner";
 import { useUIStore } from "../stores/uiStore";
 import { useProofreadMetaStore } from "../stores/proofreadMetaStore";
 import { logger } from "../utils/logger";
+import { registerBackHandler } from "../utils/mobileBack";
 
 import type { ToastMessage } from "./Toast";
 import type { CheckGranularity, ProofreadError, ParagraphResult } from "../types";
@@ -73,6 +73,21 @@ export function ProofreadPanel() {
 	);
 	const [showIgnoredWordsModal, setShowIgnoredWordsModal] = useState(false);
 	const [showQueuePanel, setShowQueuePanel] = useState(false);
+
+	// Android 返回键：关闭校对页的浮层
+	useEffect(() => {
+		return registerBackHandler(() => {
+			if (showIgnoredWordsModal) {
+				setShowIgnoredWordsModal(false);
+				return true;
+			}
+			if (showQueuePanel) {
+				setShowQueuePanel(false);
+				return true;
+			}
+			return false;
+		});
+	}, [showIgnoredWordsModal, showQueuePanel]);
 	// 动画互斥：防止快速连续点击"采纳"
 	const animatingRef = useRef(false);
 	// 滚动容器 ref
@@ -770,8 +785,8 @@ export function ProofreadPanel() {
 
 	if (!chapter) {
 		return (
-			<div className="proofread-panel empty">
-				<EmptyState icon={<Icons.search size={48} />} message="导入文件后可进行校对检测" />
+			<div className="proof-panel proof-panel--empty">
+				<EmptyState icon={<Icons.search size={28} />} message="导入文件后可进行校对检测" />
 			</div>
 		);
 	}
@@ -786,315 +801,397 @@ export function ProofreadPanel() {
 		0,
 	);
 
+	// 批量校对 / 单段检测进行中
+	const busy = checking || singleCheckingLine !== null;
+	const chapterTitle = getChapterDisplayTitle(chapter, currentChapterIndex);
+
 	return (
-		<div className="proofread-panel notranslate" translate="no">
+		<div className="proof-panel notranslate" translate="no">
 			<PeakHourBanner baseURL={aiConfig.baseURL} model={aiConfig.model} />
-			<div className="proofread-header">
-				<div className="proofread-toolbar">
-					<div className="toolbar-row toolbar-row-1">
-						<div className="toolbar-row-left">
-							<label className="granularity-select">
-								检测：
-								<div className="detection-options">
-									<label className="detection-option">
-										<input
-											type="checkbox"
-											checked={granularity === 'chapter'}
-											onChange={() => setGranularity(granularity === 'chapter' ? 'paragraph' : 'chapter')}
-										/>
-										<span>按章</span>
-									</label>
-								</div>
-							</label>
-							{granularity !== "chapter" && totalLines > 0 && (
-								<label className="start-line-display">
-									起始行：
-									<span className="start-line-value">
-										{startLine !== null ? `#${startLine + 1}` : '#?'}
-									</span>
-								</label>
-							)}
-						</div>
-						<div className="toolbar-row-right">
-							<Button
-								onClick={handleScrollToTop}
-								title="返回顶部"
-								icon={<Icons.chevronUp size={16} />}
-							/>
-							{chapters.length > 1 && (
-								<>
-									<Button
-										disabled={currentChapterIndex <= 0}
-										onClick={() => {
-											saveCurrentNovel();
-											setCurrentChapterIndex(currentChapterIndex - 1);
-										}}
-										title={currentChapterIndex > 0 ? getChapterDisplayTitle(chapters[currentChapterIndex - 1], currentChapterIndex - 1) : "已是第一章"}
-										icon={<Icons.skipBack size={16} />}
-									/>
-									<Button
-										disabled={currentChapterIndex >= chapters.length - 1}
-										onClick={() => {
-											saveCurrentNovel();
-											setCurrentChapterIndex(currentChapterIndex + 1);
-										}}
-										title={currentChapterIndex < chapters.length - 1 ? getChapterDisplayTitle(chapters[currentChapterIndex + 1], currentChapterIndex + 1) : "已是最后一章"}
-										icon={<Icons.skipForward size={16} />}
-									/>
-								</>
-							)}
-						</div>
-					</div>
-					<div className="toolbar-row toolbar-row-2">
-						<div className="toolbar-row-left">
-							<div className="error-info-container">
-								{normalErrors > 0 && (
-									<span
-										className={`error-count${remainingNormalErrors > 0 ? " clickable" : ""}`}
-										onClick={handleErrorCountClick}
-									>
-										发现 <strong>{normalErrors}</strong> 个问题
-										{remainingNormalErrors < normalErrors && (
-											<span className="remaining-count">
-												，剩余 <strong>{remainingNormalErrors}</strong> 个未处理
-											</span>
-										)}
-									</span>
+
+			{/* 顶部工具条：范围 / 起始 / 模型 / 统计 / 开始取消 */}
+			<div className="proof-bar">
+				<div className="proof-bar-row">
+					<Segmented
+						className="proof-range"
+						value={granularity === "chapter" ? "chapter" : "paragraph"}
+						onChange={(value) => setGranularity(value as CheckGranularity)}
+						options={[
+							{ value: "paragraph", label: "按段" },
+							{ value: "chapter", label: "按章" },
+						]}
+						disabled={busy}
+					/>
+					{granularity !== "chapter" && totalLines > 0 && (
+						<span className="proof-bar-start" title="检测起始段落">
+							起始 #{startLine !== null ? startLine + 1 : "?"}
+						</span>
+					)}
+					<span className="proof-bar-spacer" />
+					<span
+						className="proof-bar-model"
+						title={`当前模型：${aiConfig.model}\n接口：${aiConfig.baseURL}`}
+					>
+						<Icons.brain size={12} />
+						<span className="truncate">{aiConfig.model || "未配置模型"}</span>
+					</span>
+					<IconButton size="sm" label="返回顶部" onClick={handleScrollToTop}>
+						<Icons.chevronUp size={15} />
+					</IconButton>
+					{chapters.length > 1 && (
+						<>
+							<IconButton
+								size="sm"
+								label={currentChapterIndex > 0 ? getChapterDisplayTitle(chapters[currentChapterIndex - 1], currentChapterIndex - 1) : "已是第一章"}
+								disabled={currentChapterIndex <= 0}
+								onClick={() => {
+									saveCurrentNovel();
+									setCurrentChapterIndex(currentChapterIndex - 1);
+								}}
+							>
+								<Icons.skipBack size={15} />
+							</IconButton>
+							<IconButton
+								size="sm"
+								label={currentChapterIndex < chapters.length - 1 ? getChapterDisplayTitle(chapters[currentChapterIndex + 1], currentChapterIndex + 1) : "已是最后一章"}
+								disabled={currentChapterIndex >= chapters.length - 1}
+								onClick={() => {
+									saveCurrentNovel();
+									setCurrentChapterIndex(currentChapterIndex + 1);
+								}}
+							>
+								<Icons.skipForward size={15} />
+							</IconButton>
+						</>
+					)}
+				</div>
+
+				<div className="proof-bar-row">
+					<div className="proof-stats">
+						{normalErrors > 0 && (
+							<button
+								type="button"
+								className="proof-stat"
+								onClick={handleErrorCountClick}
+								disabled={remainingNormalErrors === 0}
+								title={remainingNormalErrors > 0 ? "定位到第一个未处理的问题" : "暂无未处理问题"}
+							>
+								<span className="proof-stat-value">{normalErrors}</span>
+								<span className="proof-stat-label">个问题</span>
+								{remainingNormalErrors < normalErrors && (
+									<span className="proof-stat-sub">剩 {remainingNormalErrors}</span>
 								)}
-								{remainingNormalErrors === 0 && pendingMergeCount > 0 && (
-									<span
-										className="error-count clickable merge-info"
-										onClick={handleMergeInfoClick}
-										title="点击定位至合并建议段落"
-									>
-										<Icons.combine size={12} />
-										{pendingMergeCount} 个段落合并建议待处理
-									</span>
-								)}
-							</div>
-						</div>
-						<div className="toolbar-row-right">
-						{remainingNormalErrors > 0 && !checking && singleCheckingLine === null && (
-							<>
-								<Button
-									onClick={handleApplyAll}
-									title={`批量采纳当前章节所有未处理错误（共 ${remainingNormalErrors} 个）`}
-									icon={<Icons.checkAll size={16} />}
-								/>
-								<Button
-									onClick={handleSkipAll}
-									title="批量忽略当前章节所有未处理错误"
-									icon={<Icons.eyeOff size={16} />}
-								/>
-							</>
+							</button>
 						)}
-						<Button
+						{remainingNormalErrors === 0 && pendingMergeCount > 0 && (
+							<button
+								type="button"
+								className="proof-stat"
+								onClick={handleMergeInfoClick}
+								title="点击定位至合并建议段落"
+							>
+								<Icons.combine size={12} />
+								<span className="proof-stat-label">{pendingMergeCount} 段可合并</span>
+							</button>
+						)}
+					</div>
+					<span className="proof-bar-spacer" />
+					<div className="proof-bar-actions">
+						<IconButton
+							size="sm"
+							label="批量校对队列"
 							onClick={() => setShowQueuePanel(!showQueuePanel)}
-							title="批量校对队列"
-							icon={<Icons.listTodo size={16} />}
-						/>
+						>
+							<Icons.listTodo size={15} />
+						</IconButton>
+						<IconButton
+							size="sm"
+							label="词典管理"
+							onClick={() => setShowIgnoredWordsModal(true)}
+						>
+							<Icons.settings size={15} />
+						</IconButton>
+						{/* 批量校对或单行检测进行中：显示停止按钮，点击中断当前校对任务 */}
+						{busy ? (
 							<Button
-								onClick={() => setShowIgnoredWordsModal(true)}
-								title="词典管理"
-								icon={<Icons.settings size={16} />}
-							/>
-							{/* 批量校对或单行检测进行中：显示取消按钮，点击停止当前校对任务 */}
-							{checking || singleCheckingLine !== null ? (
-								<Button onClick={cancelCheck} title="停止当前校对任务" icon={<Icons.close size={16} />} />
-							) : (
-								<Button onClick={handleStartCheck} title="开始校对" icon={<Icons.play size={16} />} />
-							)}
-						</div>
+								size="sm"
+								variant="secondary"
+								onClick={cancelCheck}
+								title="停止当前校对任务"
+							>
+								<Icons.close size={14} />
+								停止
+							</Button>
+						) : (
+							<Button
+								size="sm"
+								variant="primary"
+								onClick={handleStartCheck}
+								title="开始校对"
+							>
+								<Icons.play size={14} />
+								开始校对
+							</Button>
+						)}
 					</div>
 				</div>
 
-			{/* 校对进度条 - 放在 toolbar 下面 */}
-			{(checking || checkedLines > 0) && (
-				<div className="proofread-progress-bar">
-					<div 
-						className="progress-fill" 
-						style={{ width: `${progressPercent}%` }}
-					></div>
-				</div>
+				{(checking || checkedLines > 0) && (
+					<div className="proof-progress">
+						<Progress value={progressPercent} />
+						<span className="proof-progress-text">
+							{totalLines > 0 ? `已检测 ${checkedLines}/${totalLines}` : "尚未开始"}
+						</span>
+						<span className="proof-progress-percent">{progressPercent}%</span>
+					</div>
+				)}
+			</div>
+
+			{/* 忽略单词管理弹窗 */}
+			{showIgnoredWordsModal && (
+				<IgnoredWordsManager onClose={() => setShowIgnoredWordsModal(false)} />
 			)}
-		</div>
 
-		{/* 忽略单词管理弹窗 */}
-		{showIgnoredWordsModal && (
-			<IgnoredWordsManager onClose={() => setShowIgnoredWordsModal(false)} />
-		)}
+			{/* 批量校对队列面板 */}
+			<Dialog
+				open={showQueuePanel}
+				onClose={() => setShowQueuePanel(false)}
+				title="批量校对队列"
+				icon={<Icons.listTodo size={16} />}
+				size="md"
+				bodyClassName="queue-dialog-body"
+			>
+				<ProofreadQueuePanel />
+			</Dialog>
 
-		{/* 批量校对队列面板 */}
-		<Modal open={showQueuePanel} onClose={() => setShowQueuePanel(false)} title="批量校对队列" icon={<Icons.listTodo size={18} />} className="queue-panel">
-			<ProofreadQueuePanel />
-		</Modal>
-
-			<div className="proofread-content" ref={proofreadContentRef}>
+			{/* 错误列表：按章节 → 段落分组 */}
+			<div className="proof-list" ref={proofreadContentRef}>
 				{displayResults.length === 0 ? (
 					<EmptyState
-						icon={<Icons.search size={48} />}
+						icon={<Icons.search size={28} />}
 						message="点击「开始检测」对当前章节进行 AI 校对"
 					/>
 				) : (
-					displayResults.map((paraResult, i) => (
-						<div
-							key={paraResult.paragraphIndex}
-							ref={(el) => {
-								paragraphRefs.current[paraResult.paragraphIndex] = el;
-							}}
-							className={`proofread-paragraph ${ttsPlaying && ttsHighlightedPara === paraResult.paragraphIndex ? "tts-highlighted" : highlightedParagraph === paraResult.paragraphIndex ? "highlighted" : ""}`}
-							onClick={() => {
-								// 先清除再设置，确保 ReaderPanel 的 useEffect 一定触发滚动
-								setHighlightedParagraph(null);
-								setTimeout(() => {
-									setHighlightedParagraph(paraResult.paragraphIndex);
-								}, 0);
-								// 点击段落时自动切换起始行到该段落
-								if (!checking) {
-									setStartLine(paraResult.paragraphIndex);
-								}
-							}}
-						>
-							<div className="para-original">
-								<span className="para-index">
-									#{paraResult.paragraphIndex + 1}
-								</span>
-								{paraResult.originalText.length > 200
-									? paraResult.originalText.slice(0, 200) + "…"
-									: paraResult.originalText}
-								<button
-									className={`btn-single-check ${paraResult.status === "checking" ? "status-checking" : ""} ${paraResult.status === "done" && paraResult.errors.length === 0 ? "status-success" : ""} ${paraResult.status === "error" ? "status-error" : ""}`}
-									onClick={(e) => {
-										e.stopPropagation();
-										handleSingleLineCheck(paraResult.paragraphIndex, i);
-									}}
-									disabled={
-										checking ||
-										(singleCheckingLine !== null && singleCheckingLine !== i) ||
-										paraResult.status === "checking"
-									}
-									title={
-										paraResult.status === "checking" ? "检测中…" :
-										paraResult.status === "error" ? "检测失败，点击重试" :
-										paraResult.status === "done" && paraResult.errors.length === 0 ? "未发现问题，点击重新检测" :
-										"检测此行"
-									}
-								>
-									{paraResult.status === "checking" ? (
-										<><span className="spinner" /> 检测中…</>
-									) : paraResult.status === "error" ? (
-										<><Icons.error size={14} /> 重试</>
-									) : paraResult.status === "done" && paraResult.errors.length === 0 ? (
-										<><Icons.check size={14} /> 无问题</>
-									) : (
-										<><Icons.search size={14} /> 检测</>
-									)}
-								</button>
-							</div>
-
-							{/* 检测失败或成功状态已整合到 btn-single-check 中，仅在有错误时显示校对选项 */}
-							{paraResult.errors.length > 0 && (
-								<div className="para-errors">
-									{paraResult.errors.map((err: ProofreadError) => {
-										const typeInfo = ERROR_TYPE_LABELS[err.errorType];
-										const IconComponent = typeInfo ? Icons[typeInfo.icon] : null;
-										return (
-											<div
-												key={err.id}
-												className={`error-item ${err.applied ? "applied" : ""} ${err.skipped ? "skipped" : ""}`}
-											>
-												<div className="error-header">
-													<span
-														className={`error-type-badge ${err.errorType}`}
-													>
-														{IconComponent && <IconComponent size={12} />}
-														{typeInfo ? ` ${typeInfo.label}` : err.errorType}
-													</span>
-													<span className="error-location">
-														位置 {err.startIndex}–{err.endIndex}
-													</span>
-													{err.applied && (
-														<span className="applied-badge">已采纳</span>
-													)}
-													{err.skipped && (
-														<span className="skipped-badge">已忽略</span>
-													)}
-												</div>
-												<div className="error-detail">
-													<span className="error-original">
-														{err.originalText}
-													</span>
-													<span className="error-arrow">→</span>
-													<span className="error-suggestion">
-														{err.correctedText}
-													</span>
-												</div>
-												{err.suggestion && (
-													<div className="error-suggestion-note">
-														<Icons.sparkle size={14} /> {err.suggestion}
-													</div>
-												)}
-												<button
-													className="btn-apply"
-													onClick={(e) => {
-														e.stopPropagation();
-														handleApply(paraResult, err);
-													}}
-												>
-													{err.applied ? "撤销" : "采纳修改"}
-												</button>
-												<button
-													className="btn-skip"
-													onClick={(e) => {
-														e.stopPropagation();
-														handleSkip(paraResult, err);
-													}}
-												>
-													{err.skipped ? "取消忽略" : "忽略"}
-												</button>
-											</div>
-										);
-									})}
-								</div>
-							)}
-
-							{/* 段落合并建议 */}
-							{paraResult.mergeSuggestion && !paraResult.mergeSuggestion.applied && (
-								<div className="merge-suggestion">
-									<div className="merge-suggestion-header">
-										<Icons.sparkle size={14} />
-										<span>段落合并建议</span>
-									</div>
-									<div className="merge-suggestion-reason">
-									{paraResult.mergeSuggestion.reason || "AI建议将此段落与下一段合并"}
-								</div>
-								<div className="merge-suggestion-actions">
-										<button
-											className="btn-merge-accept"
-											onClick={(e) => {
-												e.stopPropagation();
-												handleAcceptMerge(paraResult);
-											}}
-										>
-											<Icons.combine size={14} />
-											合并段落
-										</button>
-										<button
-											className="btn-merge-reject"
-											onClick={(e) => {
-												e.stopPropagation();
-												handleRejectMerge(paraResult);
-											}}
-										>
-											忽略
-										</button>
-									</div>
-								</div>
-							)}
+					<>
+						<div className="proof-group-head">
+							<span className="proof-group-title">
+								<Icons.book size={13} />
+								<span className="truncate">{chapterTitle}</span>
+							</span>
+							<span className="proof-group-meta">
+								{displayResults.length} 段 · {normalErrors} 问题
+							</span>
 						</div>
-					))
+
+						{displayResults.map((paraResult, i) => (
+							<div
+								key={paraResult.paragraphIndex}
+								ref={(el) => {
+									paragraphRefs.current[paraResult.paragraphIndex] = el;
+								}}
+								className={`proof-para${ttsPlaying && ttsHighlightedPara === paraResult.paragraphIndex ? " is-tts" : ""}${highlightedParagraph === paraResult.paragraphIndex ? " is-active" : ""}`}
+								onClick={() => {
+									// 先清除再设置，确保 ReaderPanel 的 useEffect 一定触发滚动
+									setHighlightedParagraph(null);
+									setTimeout(() => {
+										setHighlightedParagraph(paraResult.paragraphIndex);
+									}, 0);
+									// 点击段落时自动切换起始行到该段落
+									if (!checking) {
+										setStartLine(paraResult.paragraphIndex);
+									}
+								}}
+							>
+								<div className="proof-para-head">
+									<span className="proof-para-index">
+										#{paraResult.paragraphIndex + 1}
+									</span>
+									<p className="proof-para-text">
+										{paraResult.originalText.length > 200
+											? paraResult.originalText.slice(0, 200) + "…"
+											: paraResult.originalText}
+									</p>
+									<Button
+										size="sm"
+										variant="ghost"
+										className={`proof-para-check${paraResult.status === "checking" ? " is-checking" : ""}${paraResult.status === "done" && paraResult.errors.length === 0 ? " is-clean" : ""}${paraResult.status === "error" ? " is-failed" : ""}`}
+										onClick={(e) => {
+											e.stopPropagation();
+											handleSingleLineCheck(paraResult.paragraphIndex, i);
+										}}
+										disabled={
+											checking ||
+											(singleCheckingLine !== null && singleCheckingLine !== i) ||
+											paraResult.status === "checking"
+										}
+										title={
+											paraResult.status === "checking" ? "检测中…" :
+											paraResult.status === "error" ? "检测失败，点击重试" :
+											paraResult.status === "done" && paraResult.errors.length === 0 ? "未发现问题，点击重新检测" :
+											"检测此段"
+										}
+									>
+										{paraResult.status === "checking" ? (
+											<>
+												<Spinner className="proof-spinner" />
+												检测中
+											</>
+										) : paraResult.status === "error" ? (
+											<>
+												<Icons.error size={13} />
+												重试
+											</>
+										) : paraResult.status === "done" && paraResult.errors.length === 0 ? (
+											<>
+												<Icons.check size={13} />
+												无问题
+											</>
+										) : (
+											<>
+												<Icons.search size={13} />
+												检测
+											</>
+										)}
+									</Button>
+								</div>
+
+								{/* 检测状态已整合到检测按钮中，仅在有错误时渲染错误卡片 */}
+								{paraResult.errors.length > 0 && (
+									<div className="proof-errors">
+										{paraResult.errors.map((err: ProofreadError) => {
+											const typeInfo = ERROR_TYPE_LABELS[err.errorType];
+											const IconComponent = typeInfo ? Icons[typeInfo.icon] : null;
+											return (
+												<div
+													key={err.id}
+													className={`proof-error${err.applied ? " is-applied" : ""}${err.skipped ? " is-skipped" : ""}`}
+												>
+													<div className="proof-error-head">
+														<Badge className={`proof-error-badge is-${err.errorType}`}>
+															{IconComponent && <IconComponent size={11} />}
+															<span>{typeInfo ? typeInfo.label : err.errorType}</span>
+														</Badge>
+														<span className="proof-error-loc">
+															位置 {err.startIndex}–{err.endIndex}
+														</span>
+														{err.applied && <Badge tone="success">已采纳</Badge>}
+														{err.skipped && <Badge>已忽略</Badge>}
+													</div>
+													<div className="proof-error-diff">
+														<span className="proof-error-original">
+															{err.originalText}
+														</span>
+														<Icons.chevronRight size={12} className="proof-error-arrow" />
+														<span className="proof-error-fixed">
+															{err.correctedText}
+														</span>
+													</div>
+													{err.suggestion && (
+														<p className="proof-error-note">
+															<Icons.info size={12} />
+															<span>{err.suggestion}</span>
+														</p>
+													)}
+													<div className="proof-error-actions">
+														<Button
+															size="sm"
+															variant="secondary"
+															className={err.applied ? "proof-btn-undo" : "proof-btn-apply"}
+															onClick={(e) => {
+																e.stopPropagation();
+																handleApply(paraResult, err);
+															}}
+														>
+															{err.applied ? "撤销" : "采纳"}
+														</Button>
+														<Button
+															size="sm"
+															variant="ghost"
+															onClick={(e) => {
+																e.stopPropagation();
+																handleSkip(paraResult, err);
+															}}
+														>
+															{err.skipped ? "取消忽略" : "忽略"}
+														</Button>
+													</div>
+												</div>
+											);
+										})}
+									</div>
+								)}
+
+								{/* 段落合并建议 */}
+								{paraResult.mergeSuggestion && !paraResult.mergeSuggestion.applied && (
+									<div className="proof-merge">
+										<div className="proof-merge-head">
+											<Icons.combine size={13} />
+											<span>段落合并建议</span>
+										</div>
+										<p className="proof-merge-reason">
+											{paraResult.mergeSuggestion.reason || "AI建议将此段落与下一段合并"}
+										</p>
+										<div className="proof-merge-actions">
+											<Button
+												size="sm"
+												variant="secondary"
+												onClick={(e) => {
+													e.stopPropagation();
+													handleAcceptMerge(paraResult);
+												}}
+											>
+												<Icons.combine size={13} />
+												合并段落
+											</Button>
+											<Button
+												size="sm"
+												variant="ghost"
+												onClick={(e) => {
+													e.stopPropagation();
+													handleRejectMerge(paraResult);
+												}}
+											>
+												忽略
+											</Button>
+										</div>
+									</div>
+								)}
+							</div>
+						))}
+					</>
 				)}
 			</div>
+
+			{/* 底部批量操作 */}
+			{remainingNormalErrors > 0 && (
+				<div className="proof-footer">
+					<span className="proof-footer-info">
+						剩余 <strong>{remainingNormalErrors}</strong> 处未处理
+					</span>
+					<div className="proof-footer-actions">
+						<Button
+							size="sm"
+							variant="secondary"
+							onClick={handleSkipAll}
+							disabled={busy}
+							title="批量忽略当前章节所有未处理错误"
+						>
+							<Icons.eyeOff size={14} />
+							全部忽略
+						</Button>
+						<Button
+							size="sm"
+							variant="primary"
+							onClick={handleApplyAll}
+							disabled={busy}
+							title={`批量采纳当前章节所有未处理错误（共 ${remainingNormalErrors} 个）`}
+						>
+							<Icons.checkAll size={14} />
+							全部采纳
+						</Button>
+					</div>
+				</div>
+			)}
 		</div>
 	);
 }

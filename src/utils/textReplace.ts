@@ -9,7 +9,8 @@ import { useWordReplacementStore } from "../stores/wordReplacementStore";
  * @returns 替换后的文本
  */
 export function applyWordReplacements(text: string): string {
-	const replacements = useWordReplacementStore.getState().replacements;
+	const { enabled, replacements } = useWordReplacementStore.getState();
+	if (!enabled) return text;
 	let result = text;
 
 	for (const { original, replacement } of replacements) {
@@ -24,11 +25,11 @@ export function applyWordReplacements(text: string): string {
 	return result;
 }
 
-/** 当前替换规则指纹：规则变化时使 TTS 音频缓存失效 */
+/** 当前替换规则指纹：规则或开关状态变化时使 TTS 音频缓存失效 */
 export function getWordReplacementFingerprint(): string {
-	return useWordReplacementStore
-		.getState()
-		.replacements
+	const { enabled, replacements } = useWordReplacementStore.getState();
+	if (!enabled) return "disabled";
+	return replacements
 		.map((r) => `${r.original.trim()}\u0001${r.replacement.trim()}`)
 		.join("\u0002");
 }

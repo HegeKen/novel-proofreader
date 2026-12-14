@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNovelStore } from "../../stores/novelStore";
 import { useCharacterStore } from "../../stores/characterStore";
 import { useRoleplayStore } from "../../stores/roleplayStore";
 import { useUIStore } from "../../stores/uiStore";
-import { isMacOSPlatform, openFullDiskAccessSettings } from "../../utils/systemPermissions";
+import { isMacOSPlatform, openFullDiskAccessSettings, checkFullDiskAccess } from "../../utils/systemPermissions";
 import { exportAppBackup, importAppBackup, restoreAppBackup } from "../../utils/appBackup";
 import { logger } from "../../utils/logger";
 import { Icons } from "../Icons";
+import { Button, IconButton } from "../ui";
 import { ConfirmModal } from "./ConfirmModal";
+import { LocalSyncSection } from "./LocalSyncSection";
 
 export function DataManagementSection() {
 	const novels = useNovelStore((s) => s.novels);
@@ -25,7 +27,20 @@ export function DataManagementSection() {
 
 	const showToast = useUIStore((s) => s.showToast);
 	const isMacOS = isMacOSPlatform();
+	// 仅当确认未授权时才提示，null 表示尚未检测（避免已授权时闪现提示卡片）
+	const [hasFullDiskAccess, setHasFullDiskAccess] = useState<boolean | null>(null);
 	const [backupOperation, setBackupOperation] = useState<"export" | "import" | null>(null);
+
+	useEffect(() => {
+		if (!isMacOS) return;
+		let alive = true;
+		void checkFullDiskAccess().then((granted) => {
+			if (alive) setHasFullDiskAccess(granted);
+		});
+		return () => {
+			alive = false;
+		};
+	}, [isMacOS]);
 
 	const handleOpenFullDiskAccess = async () => {
 		try {
@@ -157,95 +172,95 @@ export function DataManagementSection() {
 	};
 
 	return (
-		<div className="config-section data-management-section">
-			<div className="data-stats">
-				<div className="stat-item">
+		<div className="cfg-data">
+			<div className="ui-card cfg-data-stats">
+				<div className="cfg-data-stat">
 					<Icons.book size={20} />
-					<div className="stat-info">
-						<span className="stat-value">{totalNovels}</span>
-						<span className="stat-label">小说数量</span>
+					<div className="cfg-data-stat-info">
+						<span className="cfg-stat-value">{totalNovels}</span>
+						<span className="cfg-stat-label">小说数量</span>
 					</div>
 				</div>
-				<div className="stat-divider"></div>
-				<div className="stat-item">
+				<span className="cfg-data-divider" />
+				<div className="cfg-data-stat">
 					<Icons.user size={20} />
-					<div className="stat-info">
-						<span className="stat-value">{totalCharacters}</span>
-						<span className="stat-label">角色数量</span>
+					<div className="cfg-data-stat-info">
+						<span className="cfg-stat-value">{totalCharacters}</span>
+						<span className="cfg-stat-label">角色数量</span>
 					</div>
 				</div>
 			</div>
 
 			{hasStatsMismatch && (
-				<div className="stats-mismatch-banner">
-					<div className="mismatch-info">
+				<div className="cfg-note cfg-note--warn cfg-data-mismatch">
+					<div className="cfg-data-mismatch-info">
 						<Icons.alertCircle size={16} />
 						<span>统计数据不一致：总角色数（{totalCharacters}）≠ 小说列表角色数之和（{novelListTotalCharacters}）</span>
 					</div>
-					<button className="rebuild-stats-btn" onClick={handleRebuildStatistics}>
+					<Button size="sm" variant="secondary" onClick={handleRebuildStatistics}>
 						<Icons.refreshCw size={14} />
 						重建统计数据
-					</button>
+					</Button>
 				</div>
 			)}
 
-			<div className="data-action-card data-action-card--backup">
-				<div className="action-header">
-					<div className="action-icon backup"><Icons.saveOriginal size={20} /></div>
-					<div className="action-title">
-						<span className="action-label">数据备份与恢复</span>
-						<span className="action-desc">
+			<div className="ui-card cfg-card">
+				<div className="cfg-card-head">
+					<div className="cfg-card-icon"><Icons.saveOriginal size={20} /></div>
+					<div className="cfg-card-heading">
+						<span className="cfg-card-label">数据备份与恢复</span>
+						<span className="cfg-card-desc">
 							将书籍正文、角色与关系、AI/API 设置、本地模型、语音与校对设置、替换词、阅读进度等打包为一个 ZIP 文件。
 						</span>
 					</div>
 				</div>
-				<div className="action-footer backup-action-footer">
-					<span className="backup-sensitive"><Icons.alertCircle size={14} />备份包含 API Key 等敏感信息，请妥善保管；模型越大，备份文件越大。</span>
-					<div className="backup-action-buttons">
-						<button className="btn btn-primary" onClick={handleExportBackup} disabled={backupOperation !== null}>
+				<div className="cfg-card-foot">
+					<span className="cfg-card-note"><Icons.alertCircle size={14} />备份包含 API Key 等敏感信息，请妥善保管；模型越大，备份文件越大。</span>
+					<div className="cfg-actions">
+						<Button variant="primary" onClick={handleExportBackup} disabled={backupOperation !== null}>
 							{backupOperation === "export" ? <Icons.loader2 size={14} className="spin" /> : <Icons.download size={14} />}
 							{backupOperation === "export" ? "正在备份" : "备份全部数据"}
-						</button>
-						<button className="btn btn-secondary" onClick={handleImportBackup} disabled={backupOperation !== null}>
+						</Button>
+						<Button variant="secondary" onClick={handleImportBackup} disabled={backupOperation !== null}>
 							{backupOperation === "import" ? <Icons.loader2 size={14} className="spin" /> : <Icons.upload size={14} />}
 							{backupOperation === "import" ? "正在导入" : "导入备份"}
-						</button>
+						</Button>
 					</div>
 				</div>
 			</div>
 
 			{/* 小说列表 */}
 			{novels.length > 0 && (
-				<div className="novel-list-section">
-					<div className="section-sub-label"><Icons.book size={14} />小说列表</div>
-					<div className="novel-list">
+				<div className="cfg-subsection">
+					<div className="cfg-subsection-head"><Icons.book size={12} />小说列表</div>
+					<div className="cfg-list">
 						{novels.map(novel => {
 							const characters = novelCharacters[novel.id] ?? [];
 							return (
-								<div key={novel.id} className="novel-item">
-									<div className="novel-info">
-										<div className="novel-name">{novel.name}</div>
-										<div className="novel-meta">
-											<span className="novel-chapters">{novel.chapters?.length ?? 0} 章</span>
-											<span className="novel-divider">·</span>
-											<span className="novel-characters">{characters.length} 角色</span>
-										</div>
+								<div key={novel.id} className="cfg-list-row">
+									<div className="cfg-list-main">
+										<span className="cfg-list-title">{novel.name}</span>
+										<span className="cfg-list-meta">
+											{novel.chapters?.length ?? 0} 章 · {characters.length} 角色
+										</span>
 									</div>
-									<div className="novel-actions">
-										<button
-											className="action-btn"
-											onClick={() => handleClearNovelData(novel.id, novel.name)}
+									<div className="cfg-list-actions">
+										<IconButton
+											size="sm"
+											label="清除数据"
 											title="清除数据"
+											onClick={() => handleClearNovelData(novel.id, novel.name)}
 										>
 											<Icons.brushCleaning size={14} />
-										</button>
-										<button
-											className="action-btn"
-											onClick={() => handleDeleteNovel(novel.id, novel.name)}
+										</IconButton>
+										<IconButton
+											size="sm"
+											label="删除小说"
 											title="删除小说"
+											onClick={() => handleDeleteNovel(novel.id, novel.name)}
 										>
 											<Icons.trash2 size={14} />
-										</button>
+										</IconButton>
 									</div>
 								</div>
 							);
@@ -254,44 +269,47 @@ export function DataManagementSection() {
 				</div>
 			)}
 
-			{/* macOS 完全磁盘访问权限 */}
-			{isMacOS && (
-				<div className="data-action-card data-action-card--spaced">
-					<div className="action-header">
-						<div className="action-icon"><Icons.laptop size={20} /></div>
-						<div className="action-title">
-							<span className="action-label">macOS 完全磁盘访问权限</span>
-							<span className="action-desc">
+			{/* macOS 完全磁盘访问权限（已授权时不展示） */}
+			{isMacOS && hasFullDiskAccess === false && (
+				<div className="ui-card cfg-card">
+					<div className="cfg-card-head">
+						<div className="cfg-card-icon"><Icons.laptop size={20} /></div>
+						<div className="cfg-card-heading">
+							<span className="cfg-card-label">macOS 完全磁盘访问权限</span>
+							<span className="cfg-card-desc">
 								macOS 不允许应用自动申请或自动授予「完全磁盘访问权限」。
 								若需要读取下载、桌面等目录中的模型文件，请打开系统设置，点击「+」手动添加 Proof Reader 并开启开关。
 							</span>
 						</div>
 					</div>
-					<div className="action-footer">
-						<span className="action-warning">
+					<div className="cfg-card-foot">
+						<span className="cfg-card-note">
 							模型已放在应用数据目录时无需此权限；应用更新后如权限失效，需要重新添加。
 						</span>
-						<button className="btn" onClick={handleOpenFullDiskAccess}>
+						<Button variant="secondary" onClick={handleOpenFullDiskAccess}>
 							<Icons.import size={14} />打开系统设置
-						</button>
+						</Button>
 					</div>
 				</div>
 			)}
 
+			{/* 多端同步（局域网直连） */}
+			<LocalSyncSection />
+
 			{/* 清除所有数据 */}
-			<div className="data-action-card">
-				<div className="action-header">
-					<div className="action-icon warning"><Icons.alertTriangle size={20} /></div>
-					<div className="action-title">
-						<span className="action-label">清除所有数据</span>
-						<span className="action-desc">此操作将清除所有小说、角色信息和编号，恢复为初始状态。</span>
+			<div className="ui-card cfg-card">
+				<div className="cfg-card-head">
+					<div className="cfg-card-icon cfg-card-icon--warning"><Icons.alertTriangle size={20} /></div>
+					<div className="cfg-card-heading">
+						<span className="cfg-card-label">清除所有数据</span>
+						<span className="cfg-card-desc">此操作将清除所有小说、角色信息和编号，恢复为初始状态。</span>
 					</div>
 				</div>
-				<div className="action-footer">
-					<span className="action-warning">⚠️ 此操作不可撤销，请谨慎操作！</span>
-					<button className="clear-cache-btn" onClick={handleClearAll}>
+				<div className="cfg-card-foot">
+					<span className="cfg-card-note cfg-card-note--warning">⚠️ 此操作不可撤销，请谨慎操作！</span>
+					<Button variant="danger" onClick={handleClearAll}>
 						<Icons.trash2 size={14} />确认清除
-					</button>
+					</Button>
 				</div>
 			</div>
 

@@ -1,4 +1,8 @@
+// ============================================================
+// Prompt 模板设置 — 逐项编辑系统提示词，支持复制与恢复默认
+// ============================================================
 import { logger } from "../../utils/logger";
+import { Field, IconButton } from "../ui";
 import { Icons } from "../Icons";
 import type { PromptConfig } from "./promptConfig";
 import { DEFAULTS, LABELS } from "./promptConfig";
@@ -17,28 +21,40 @@ export function PromptSettingsSection({
 	};
 
 	return (
-		<div className="config-section prompt-section">
-			<div className="section-label"><Icons.punctuation size={14} />PROMPT</div>
-			{(Object.keys(LABELS) as (keyof PromptConfig)[]).map((key) => (
-				<div key={key} className="prompt-item">
-					<div className="prompt-header">
-						<label className="prompt-label">{LABELS[key].label}</label>
-						<div className="prompt-actions">
-							<button className="prompt-btn" onClick={() => handleCopy(prompts[key], LABELS[key].label)} title="复制">
-								<Icons.copy size={14} />
-							</button>
-							<button className="prompt-btn" onClick={() => onChange(key, DEFAULTS[key])} title="重置">
-								<Icons.reset size={14} />
-							</button>
-						</div>
-					</div>
-					<AutoResizeTextarea className="prompt-textarea" value={prompts[key]}
-						onChange={(e) => onChange(key, e.target.value)}
-						rows={LABELS[key].rows}
-						maxHeight={520} />
-					<p className="prompt-hint">{LABELS[key].hint}</p>
+		<div className="cfg-group">
+			<div className="cfg-group-head">
+				<div className="cfg-group-heading">
+					<div className="cfg-group-title"><Icons.punctuation size={14} />Prompt 模板</div>
+					<p className="cfg-group-desc">各项功能调用的系统提示词，可按需定制；修改后点击底部「保存所有设置」生效。</p>
 				</div>
-			))}
+			</div>
+			<div className="cfg-group-body">
+				{(Object.keys(LABELS) as (keyof PromptConfig)[]).map((key) => (
+					<div key={key} className="cfg-prompt">
+						<div className="cfg-prompt-head">
+							<span className="cfg-prompt-title">{LABELS[key].label}</span>
+							<div className="cfg-prompt-actions">
+								<IconButton size="sm" label="复制" onClick={() => handleCopy(prompts[key], LABELS[key].label)}>
+									<Icons.copy size={14} />
+								</IconButton>
+								<IconButton size="sm" label="恢复默认" onClick={() => onChange(key, DEFAULTS[key])}>
+									<Icons.reset size={14} />
+								</IconButton>
+							</div>
+						</div>
+						<Field hint={LABELS[key].hint}>
+							<AutoResizeTextarea
+								className="ui-textarea cfg-prompt-input"
+								value={prompts[key]}
+								onChange={(e) => onChange(key, e.target.value)}
+								rows={LABELS[key].rows}
+								maxHeight={520}
+								spellCheck={false}
+							/>
+						</Field>
+					</div>
+				))}
+			</div>
 		</div>
 	);
 }

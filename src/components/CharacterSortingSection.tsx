@@ -5,6 +5,7 @@ import { useState, useCallback, useMemo, useRef } from "react";
 import type { CharacterInfo } from "../types";
 import { Icons } from "./Icons";
 import { getRoleName } from "../utils/characterRoles";
+import { cn } from "../utils/cn";
 
 interface CharacterSortingSectionProps {
 	novelId: string;
@@ -196,55 +197,55 @@ export function CharacterSortingSection({ novelId, characters, updateCharacter }
 	}, [dragState]);
 
 	return (
-		<div className="character-sorting-section" ref={containerRef}>
-			<div className="sorting-header">
-				<div className="section-label">
-					<Icons.list size={16} />
+		<div className="char-sort" ref={containerRef}>
+			<div className="char-sort-head">
+				<span className="char-sort-label">
+					<Icons.listOrdered size={16} />
 					角色排序
-				</div>
-				<span className="sorting-hint">拖拽调整顺序</span>
+				</span>
+				<span className="char-hint">拖拽调整角色在列表中的顺序</span>
 			</div>
 
-			<div className="sorting-list">
+			<div className="char-sort-list">
 				{sortedCharacters.map((char, index) => (
 					<div
 						key={char.id}
 						ref={(el) => setItemRef(char.id, el)}
-						className={`sorting-item ${dragState.draggedIndex === index && dragState.isDragging ? 'dragging' : ''} ${dragState.dragOverIndex === index ? 'drag-over' : ''}`}
+						className={cn(
+							"char-sort-item",
+							dragState.draggedIndex === index && dragState.isDragging && "char-sort-item--dragging",
+							dragState.dragOverIndex === index && "char-sort-item--over",
+						)}
 						style={getDragStyle(index)}
 						onPointerDown={(e) => handlePointerDown(e, index)}
 						onPointerMove={handlePointerMove}
 						onPointerUp={handlePointerUp}
 						onPointerCancel={handlePointerCancel}
 					>
-						<div className="sorting-grip">
+						<span className="char-sort-grip">
 							<Icons.listOrdered size={16} />
-						</div>
+						</span>
 
-						<div className="sorting-order">
-							{index + 1}
-						</div>
+						<span className="char-sort-index">{index + 1}</span>
 
-						<div className="sorting-info">
-							<div className="sorting-name">{char.name}</div>
-							{char.role && (
-								<div className="sorting-role">{getRoleName(char.role)}</div>
-							)}
-						</div>
+						<span className="char-sort-info">
+							<span className="char-sort-name">{char.name}</span>
+							{char.role && <span className="char-sort-role">{getRoleName(char.role)}</span>}
+						</span>
 
-						<div className="sorting-actions">
+						<span className="char-sort-actions">
 							{char.gender && (
-								<span className={`gender-badge ${char.gender}`}>
+								<span className={cn("char-badge", `char-badge--${char.gender}`)}>
 									{char.gender === "male" ? "♂" : char.gender === "female" ? "♀" : "⚧"}
 								</span>
 							)}
-						</div>
+						</span>
 					</div>
 				))}
 			</div>
 
 			{dragState.isDragging && (
-				<div className="sorting-tip">
+				<div className="char-sort-tip">
 					<Icons.alertCircle size={14} />
 					<span>正在拖拽，松开完成排序</span>
 				</div>

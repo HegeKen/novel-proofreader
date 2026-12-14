@@ -21,19 +21,12 @@ import {
 	type VoiceDesignStatus,
 } from "../../utils/localTts";
 import { playAudio } from "../../utils/ttsService";
+import { VOICE_DESIGN_PRESETS } from "../../utils/ttsVoice";
+import { Button, Field, Input, Progress, Select, Textarea } from "../ui";
 import { Icons } from "../Icons";
-import { Select } from "../Select";
 import { TTS_LANGUAGE_OPTIONS } from "./ttsLanguageOptions";
 
 type BusyAction = "start" | "stop" | "talker" | "codec" | "runtime" | "test" | null;
-
-const INSTRUCT_PRESETS = [
-	{ label: "温柔女声", value: "温柔、清澈的年轻女性声音，语速舒缓，适合小说叙述。" },
-	{ label: "沉稳男声", value: "低沉、沉稳的中年男性声音，语速适中，适合历史与悬疑叙述。" },
-	{ label: "少年音", value: "清亮、活泼的少年声音，语气自然，略带朝气。" },
-	{ label: "纪录片旁白", value: "专业纪录片旁白，声音厚实、吐字清晰、节奏平稳。" },
-	{ label: "评书", value: "传统评书先生，声音洪亮、抑扬顿挫、富有戏剧张力。" },
-];
 
 function errText(err: unknown): string {
 	if (err instanceof Error) return err.message;
@@ -55,21 +48,20 @@ function PathRow({
 	onBlur?: () => void;
 }) {
 	return (
-		<div className="local-tts-path-row">
-			<input
-				type="text"
-				className="config-input"
+		<div className="cfg-inline-row">
+			<Input
 				value={value}
 				onChange={(e) => onChange(e.target.value)}
 				onBlur={onBlur}
 				placeholder={placeholder}
 				title={value}
+				spellCheck={false}
 			/>
 			{onPick && (
-				<button type="button" className="btn local-tts-pick-btn" onClick={onPick}>
+				<Button variant="secondary" onClick={onPick}>
 					<Icons.import size={14} />
 					选择
-				</button>
+				</Button>
 			)}
 		</div>
 	);
@@ -77,10 +69,10 @@ function PathRow({
 
 function StatusItem({ label, ok, detail }: { label: string; ok: boolean; detail: string }) {
 	return (
-		<div className="local-tts-status-row">
-			<span className={`local-tts-status-dot ${ok ? "ok" : "missing"}`} />
-			<span className="local-tts-status-label">{label}</span>
-			<span className="local-tts-status-detail" title={detail}>
+		<div className="cfg-status-row">
+			<span className={ok ? "cfg-status-dot is-ok" : "cfg-status-dot is-missing"} />
+			<span className="cfg-status-label">{label}</span>
+			<span className="cfg-status-detail" title={detail}>
 				{detail || (ok ? "已就绪" : "未检测到")}
 			</span>
 		</div>
@@ -116,8 +108,8 @@ export function VoiceDesignTTSConfigSection() {
 			if (!cfg.voiceDesignModelPath && latest.model_path) patch.voiceDesignModelPath = latest.model_path;
 			if (!cfg.voiceDesignCodecPath && latest.codec_path) patch.voiceDesignCodecPath = latest.codec_path;
 			if (!latest.platform.startsWith("android") && !cfg.voiceDesignBinaryPath && latest.binary_path) {
-					patch.voiceDesignBinaryPath = latest.binary_path;
-				}
+				patch.voiceDesignBinaryPath = latest.binary_path;
+			}
 			if (Object.keys(patch).length > 0) {
 				updateTTSConfig(patch);
 				setStatus(await getVoiceDesignStatus(useConfigStore.getState().ttsConfig));
@@ -271,182 +263,166 @@ export function VoiceDesignTTSConfigSection() {
 		: 0;
 
 	return (
-		<div className="local-tts-section">
-			<p className="section-hint">
-				VoiceDesign 用自然语言描述音色，不需要参考音频。{isAndroid ? "Android 使用 APK 内置 CrispASR 进程内会话" : "需要 CrispASR 运行时"} +
-				talker GGUF + 独立 tokenizer/codec GGUF；首次加载约 4GB 模型。
-			</p>
-
-			<div className="local-tts-status">
-				<StatusItem label="Talker" ok={modelReady} detail={status?.model_path || ""} />
-				<StatusItem label="Codec" ok={codecReady} detail={status?.codec_path || "缺少 tokenizer"} />
-				<StatusItem label="运行时" ok={binaryReady} detail={isAndroid ? binaryReady ? "内置 CrispASR（进程内）" : "当前 APK 未内置 CrispASR" : status?.binary_path || "未找到 crispasr"} />
-				<StatusItem
-					label="服务"
-					ok={serverRunning}
-					detail={serverRunning ? status?.server_port ? `运行中 · 端口 ${status.server_port}` : "运行中 · 进程内" : "未启动（朗读时自动启动）"}
-				/>
-			</div>
-
-			{(actionError || status?.error) && (
-				<div className="local-tts-error">
-					<Icons.alertCircle size={14} />
-					<span>{actionError || status?.error}</span>
+		<div className="cfg-group">
+			<div className="cfg-group-head">
+				<div className="cfg-group-heading">
+					<div className="cfg-group-title"><Icons.bookAudio size={14} />Qwen3-TTS VoiceDesign</div>
+					<p className="cfg-group-desc">
+						VoiceDesign 用自然语言描述音色，不需要参考音频。{isAndroid ? "Android 使用 APK 内置 CrispASR 进程内会话" : "需要 CrispASR 运行时"} +
+						talker GGUF + 独立 tokenizer/codec GGUF；首次加载约 4GB 模型。
+					</p>
 				</div>
-			)}
+			</div>
+			<div className="cfg-group-body">
+				<div className="cfg-status-list">
+					<StatusItem label="Talker" ok={modelReady} detail={status?.model_path || ""} />
+					<StatusItem label="Codec" ok={codecReady} detail={status?.codec_path || "缺少 tokenizer"} />
+					<StatusItem label="运行时" ok={binaryReady} detail={isAndroid ? binaryReady ? "内置 CrispASR（进程内）" : "当前 APK 未内置 CrispASR" : status?.binary_path || "未找到 crispasr"} />
+					<StatusItem
+						label="服务"
+						ok={serverRunning}
+						detail={serverRunning ? status?.server_port ? `运行中 · 端口 ${status.server_port}` : "运行中 · 进程内" : "未启动（朗读时自动启动）"}
+					/>
+				</div>
 
-			{progress && (
-				<div className="local-tts-progress-block">
-					<div className="local-tts-progress-label">
-						<span>
-							{progress.kind === "vd-talker"
-								? "正在下载 talker"
-								: progress.kind === "vd-codec"
-									? "正在下载 tokenizer/codec"
-									: "正在下载 CrispASR"}
-						</span>
-						<span>{percent}% · {formatBytes(progress.downloaded)} / {formatBytes(progress.total)}</span>
+				{(actionError || status?.error) && (
+					<div className="cfg-note cfg-note--danger">
+						<Icons.alertCircle size={14} />
+						<span>{actionError || status?.error}</span>
 					</div>
-					<div className="local-tts-progress">
-						<div className="local-tts-progress-bar" style={{ width: `${percent}%` }} />
+				)}
+
+				{progress && (
+					<div className="cfg-progress">
+						<div className="cfg-progress-head">
+							<span>
+								{progress.kind === "vd-talker"
+									? "正在下载 talker"
+									: progress.kind === "vd-codec"
+										? "正在下载 tokenizer/codec"
+										: "正在下载 CrispASR"}
+							</span>
+							<span>{percent}% · {formatBytes(progress.downloaded)} / {formatBytes(progress.total)}</span>
+						</div>
+						<Progress value={percent} />
 					</div>
-				</div>
-			)}
-
-			<div className="form-field">
-				<label>Talker 模型（VoiceDesign GGUF）</label>
-				<PathRow
-					value={ttsConfig.voiceDesignModelPath}
-					placeholder="qwen3-tts-12hz-1.7b-voicedesign-f16.gguf 或 q8_0"
-					onChange={(v) => updateTTSConfig({ voiceDesignModelPath: v })}
-					onPick={handlePickModel}
-					onBlur={() => void refresh()}
-				/>
-				{!modelReady && (
-					<button
-						type="button"
-						className="btn local-tts-download-btn"
-						disabled={!!busy}
-						onClick={() => handleDownload("talker")}
-					>
-						<Icons.download size={14} />
-						{busy === "talker" ? "下载中…" : "下载 Q8_0 talker（约 1.9 GB）"}
-					</button>
 				)}
-			</div>
 
-			<div className="form-field">
-				<label>tokenizer / codec（必需）</label>
-				<PathRow
-					value={ttsConfig.voiceDesignCodecPath}
-					placeholder="qwen3-tts-tokenizer-12hz.gguf"
-					onChange={(v) => updateTTSConfig({ voiceDesignCodecPath: v })}
-					onPick={handlePickCodec}
-					onBlur={() => void refresh()}
-				/>
-				{!codecReady && (
-					<button
-						type="button"
-						className="btn local-tts-download-btn"
-						disabled={!!busy}
-						onClick={() => handleDownload("codec")}
-					>
-						<Icons.download size={14} />
-						{busy === "codec" ? "下载中…" : "下载 tokenizer/codec（约 340 MB）"}
-					</button>
-				)}
-			</div>
-
-			<div className="form-field">
-				<label>音色描述（VoiceDesign 必填）</label>
-				<textarea
-					className="config-input local-tts-instruct"
-					value={ttsConfig.voiceDesignInstruct}
-					onChange={(e) => updateTTSConfig({ voiceDesignInstruct: e.target.value })}
-					placeholder="例如：温柔、清澈的年轻女性声音，语速舒缓，适合小说叙述。"
-					rows={3}
-				/>
-				<div className="local-tts-presets">
-					{INSTRUCT_PRESETS.map((preset) => (
-						<button
-							key={preset.label}
-							type="button"
-							className="btn local-tts-preset-btn"
-							onClick={() => updateTTSConfig({ voiceDesignInstruct: preset.value })}
-						>
-							{preset.label}
-						</button>
-					))}
-				</div>
-				<span className="local-tts-hint">
-					角色设置里填写了「音色设计描述」时，情感朗读会优先使用角色描述；普通朗读使用这里的全局描述。
-				</span>
-			</div>
-
-			<div className="form-field">
-				<label>合成语言</label>
-				<Select
-					value={ttsConfig.localLanguage}
-					onChange={(value) => updateTTSConfig({ localLanguage: value })}
-					options={TTS_LANGUAGE_OPTIONS}
-				/>
-			</div>
-
-			{!isAndroid && (
-				<div className="form-field">
-					<label>CrispASR 运行时</label>
+				<Field label="Talker 模型（VoiceDesign GGUF）">
 					<PathRow
-						value={ttsConfig.voiceDesignBinaryPath}
-						placeholder="留空自动检测（PATH / 应用工具目录 / 自动安装）"
-						onChange={(v) => updateTTSConfig({ voiceDesignBinaryPath: v })}
-						onPick={handlePickBinary}
+						value={ttsConfig.voiceDesignModelPath}
+						placeholder="qwen3-tts-12hz-1.7b-voicedesign-f16.gguf 或 q8_0"
+						onChange={(v) => updateTTSConfig({ voiceDesignModelPath: v })}
+						onPick={handlePickModel}
 						onBlur={() => void refresh()}
 					/>
-					{!binaryReady && (
-						<button
-							type="button"
-							className="btn local-tts-download-btn"
-							disabled={!!busy}
-							onClick={handleInstallRuntime}
-						>
-							<Icons.downloadCloud size={14} />
-							{busy === "runtime" ? "下载中…" : "自动安装 CrispASR（约 18 MB）"}
-						</button>
+					{!modelReady && (
+						<Button variant="secondary" block disabled={!!busy} onClick={() => handleDownload("talker")}>
+							<Icons.download size={14} />
+							{busy === "talker" ? "下载中…" : "下载 Q8_0 talker（约 1.9 GB）"}
+						</Button>
+					)}
+				</Field>
+
+				<Field label="tokenizer / codec（必需）">
+					<PathRow
+						value={ttsConfig.voiceDesignCodecPath}
+						placeholder="qwen3-tts-tokenizer-12hz.gguf"
+						onChange={(v) => updateTTSConfig({ voiceDesignCodecPath: v })}
+						onPick={handlePickCodec}
+						onBlur={() => void refresh()}
+					/>
+					{!codecReady && (
+						<Button variant="secondary" block disabled={!!busy} onClick={() => handleDownload("codec")}>
+							<Icons.download size={14} />
+							{busy === "codec" ? "下载中…" : "下载 tokenizer/codec（约 340 MB）"}
+						</Button>
+					)}
+				</Field>
+
+				<Field
+					label="音色描述（VoiceDesign 必填）"
+					hint="角色设置里填写了「音色设计描述」时，情感朗读会优先使用角色描述；普通朗读使用这里的全局描述。"
+				>
+					<Textarea
+						className="cfg-prompt-input"
+						value={ttsConfig.voiceDesignInstruct}
+						onChange={(e) => updateTTSConfig({ voiceDesignInstruct: e.target.value })}
+						placeholder="例如：温柔、清澈的年轻女性声音，语速舒缓，适合小说叙述。"
+						rows={3}
+					/>
+					<div className="cfg-presets">
+						{VOICE_DESIGN_PRESETS.map((preset) => (
+							<Button
+								key={preset.label}
+								size="sm"
+								variant="outline"
+								onClick={() => updateTTSConfig({ voiceDesignInstruct: preset.value })}
+							>
+								{preset.label}
+							</Button>
+						))}
+					</div>
+				</Field>
+
+				<div className="cfg-grid-2">
+					<Field label="合成语言">
+						<Select
+							value={ttsConfig.localLanguage}
+							onChange={(value) => updateTTSConfig({ localLanguage: value })}
+							options={TTS_LANGUAGE_OPTIONS}
+						/>
+					</Field>
+					{!isAndroid && (
+						<Field label="CrispASR 运行时">
+							<PathRow
+								value={ttsConfig.voiceDesignBinaryPath}
+								placeholder="留空自动检测（PATH / 工具目录 / 自动安装）"
+								onChange={(v) => updateTTSConfig({ voiceDesignBinaryPath: v })}
+								onPick={handlePickBinary}
+								onBlur={() => void refresh()}
+							/>
+							{!binaryReady && (
+								<Button variant="secondary" block disabled={!!busy} onClick={handleInstallRuntime}>
+									<Icons.downloadCloud size={14} />
+									{busy === "runtime" ? "下载中…" : "自动安装 CrispASR（约 18 MB）"}
+								</Button>
+							)}
+						</Field>
 					)}
 				</div>
-			)}
 
-			<div className="local-tts-actions">
-				<button type="button" className="btn" onClick={() => void refresh()} disabled={!!busy}>
-					<Icons.refresh size={14} />
-					检测
-				</button>
-				{serverRunning ? (
-					<button type="button" className="btn" onClick={handleStop} disabled={!!busy}>
-						<Icons.xCircle size={14} />
-						{busy === "stop" ? "停止中…" : "停止服务"}
-					</button>
-				) : (
-					<button type="button" className="btn" onClick={handleStart} disabled={!!busy}>
-						<Icons.play size={14} />
-						{busy === "start" ? "加载模型中…" : "启动服务"}
-					</button>
-				)}
-				<button
-					type="button"
-					className="btn btn-primary"
-					onClick={handleTest}
-					disabled={!!busy || !modelReady || !codecReady}
-				>
-					<Icons.volume size={14} />
-					{busy === "test" ? "合成中…" : "试听"}
-				</button>
-			</div>
+				<div className="cfg-actions">
+					<Button variant="secondary" onClick={() => void refresh()} disabled={!!busy}>
+						<Icons.refresh size={14} />
+						检测
+					</Button>
+					{serverRunning ? (
+						<Button variant="secondary" onClick={handleStop} disabled={!!busy}>
+							<Icons.xCircle size={14} />
+							{busy === "stop" ? "停止中…" : "停止服务"}
+						</Button>
+					) : (
+						<Button variant="secondary" onClick={handleStart} disabled={!!busy}>
+							<Icons.play size={14} />
+							{busy === "start" ? "加载模型中…" : "启动服务"}
+						</Button>
+					)}
+					<Button
+						variant="primary"
+						onClick={handleTest}
+						disabled={!!busy || !modelReady || !codecReady}
+					>
+						<Icons.volume size={14} />
+						{busy === "test" ? "合成中…" : "试听"}
+					</Button>
+				</div>
 
-			<div className="local-tts-hint local-tts-advanced">
-				模型目录：{status?.models_dir || "—"}
-				<br />
-				运行日志：{isAndroid ? "Android logcat（CrispASR）" : status?.log_path || "—"}
+				<p className="cfg-hint cfg-hint--mono">
+					模型目录：{status?.models_dir || "—"}
+					<br />
+					运行日志：{isAndroid ? "Android logcat（CrispASR）" : status?.log_path || "—"}
+				</p>
 			</div>
 		</div>
 	);

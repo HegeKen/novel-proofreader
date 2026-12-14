@@ -7,17 +7,12 @@ interface EmptyStateProps {
 	className?: string;
 }
 
-export function EmptyState({
-	icon,
-	message,
-	hint,
-	className = "",
-}: EmptyStateProps) {
+export function EmptyState({ icon, message, hint, className }: EmptyStateProps) {
 	return (
-		<div className={`empty-state ${className}`}>
-			<span className="empty-state-icon">{icon}</span>
-			<p className="empty-state-message">{message}</p>
-			{hint && <p className="empty-state-hint">{hint}</p>}
+		<div className={`ui-empty${className ? ` ${className}` : ""}`}>
+			<span className="ui-empty-icon">{icon}</span>
+			<p className="ui-empty-title">{message}</p>
+			{hint && <p className="ui-empty-hint">{hint}</p>}
 		</div>
 	);
 }

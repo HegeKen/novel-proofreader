@@ -1,9 +1,25 @@
-import { useState, useCallback, useMemo } from "react";
+// ============================================================
+// 设置中心弹窗 — 顶部标签页 + 分组卡片 + 底部固定操作栏
+// ============================================================
+import { useState, useCallback, useMemo, type ReactNode } from "react";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useConfigStore } from "../stores/configStore";
 import type { AIProvider, ApiFormat, ModelSource } from "../types";
+import { cn } from "../utils/cn";
 import { Icons } from "./Icons";
-import { Modal } from "./Modal";
+import {
+	Button,
+	Dialog,
+	Field,
+	IconButton,
+	Input,
+	Segmented,
+	Switch,
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+} from "./ui";
 import { AITestSection } from "./config/AITestSection";
 import { BalanceSection } from "./config/BalanceSection";
 import { APIUsageSection } from "./config/APIUsageSection";
@@ -20,18 +36,15 @@ import { getLogHistory, clearLogHistory, type LogEntry } from "../utils/logger";
 import { detectProvider, DUAL_FORMAT_PROVIDERS, ANTHROPIC_BASE_URLS } from "../utils/aiClient";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 
-// 服务商品牌色（数据，不随主题变化）；未识别服务商时使用中性品牌绿
-const DEFAULT_PROVIDER_COLOR = "var(--brand-default)";
-
-const PROVIDERS: { value: AIProvider; label: string; logo: string; color: string }[] = [
-	{ value: "openai", label: "OpenAI", logo: "https://avatars.githubusercontent.com/u/14957082?s=200&v=4", color: DEFAULT_PROVIDER_COLOR },
-	{ value: "deepseek", label: "DeepSeek", logo: "https://sf-maas-uat-prod.oss-cn-shanghai.aliyuncs.com/Model_LOGO/DeepSeek.svg", color: DEFAULT_PROVIDER_COLOR },
-	{ value: "siliconflow", label: "SiliconFlow", logo: "https://siliconflow.cn/logo-new.svg", color: DEFAULT_PROVIDER_COLOR },
-	{ value: "mimo", label: "Xiaomi MiMo", logo: "https://aistudio.xiaomimimo.com/favicon.0619b0d2.png", color: DEFAULT_PROVIDER_COLOR },
-	{ value: "qwen", label: "通义千问", logo: "https://img.alicdn.com/imgextra/i3/O1CN01JLF4IJ1yAv1ZE7bfQ_!!6000000006539-2-tps-180-48.png", color: "var(--brand-qwen)" },
-	{ value: "glm", label: "智谱GLM", logo: "https://cdn.bigmodel.cn/static/logo/dark.svg", color: "var(--brand-glm)" },
-	{ value: "openrouter", label: "OpenRouter", logo: "https://mintcdn.com/openrouter-d02e98a0/ksNSeB_K7gD-BUDh/assets/logo-v2-dark.svg?fit=max&auto=format&n=ksNSeB_K7gD-BUDh&q=85&s=8ba2f49b11cd9839c37dd03c62537ebd", color: "var(--brand-qwen)" },
-	{ value: "custom", label: "自定义", logo: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="%236b7280" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"%3E%3Cpath d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"%3E%3C/path%3E%3Ccircle cx="12" cy="12" r="3"%3E%3C/circle%3E%3C/svg%3E', color: "var(--brand-default)" },
+const PROVIDERS: { value: AIProvider; label: string; logo: string }[] = [
+	{ value: "openai", label: "OpenAI", logo: "https://avatars.githubusercontent.com/u/14957082?s=200&v=4" },
+	{ value: "deepseek", label: "DeepSeek", logo: "https://sf-maas-uat-prod.oss-cn-shanghai.aliyuncs.com/Model_LOGO/DeepSeek.svg" },
+	{ value: "siliconflow", label: "SiliconFlow", logo: "https://siliconflow.cn/logo-new.svg" },
+	{ value: "mimo", label: "Xiaomi MiMo", logo: "https://aistudio.xiaomimimo.com/favicon.0619b0d2.png" },
+	{ value: "qwen", label: "通义千问", logo: "https://img.alicdn.com/imgextra/i3/O1CN01JLF4IJ1yAv1ZE7bfQ_!!6000000006539-2-tps-180-48.png" },
+	{ value: "glm", label: "智谱GLM", logo: "https://cdn.bigmodel.cn/static/logo/dark.svg" },
+	{ value: "openrouter", label: "OpenRouter", logo: "https://mintcdn.com/openrouter-d02e98a0/ksNSeB_K7gD-BUDh/assets/logo-v2-dark.svg?fit=max&auto=format&n=ksNSeB_K7gD-BUDh&q=85&s=8ba2f49b11cd9839c37dd03c62537ebd" },
+	{ value: "custom", label: "自定义", logo: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="%236b7280" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"%3E%3Cpath d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"%3E%3C/path%3E%3Ccircle cx="12" cy="12" r="3"%3E%3C/circle%3E%3C/svg%3E' },
 ];
 
 const PRESETS: Record<AIProvider, { baseUrl: string; model: string }> = {
@@ -48,6 +61,18 @@ const PRESETS: Record<AIProvider, { baseUrl: string; model: string }> = {
 	custom: { baseUrl: "", model: "" },
 };
 
+/** 推理模型来源选项 */
+const SOURCE_OPTIONS: readonly { value: ModelSource; label: string; hint: string }[] = [
+	{ value: "cloud", label: "云端 API", hint: "DeepSeek / OpenAI 等" },
+	{ value: "local-external", label: "本地服务", hint: "Ollama / LM Studio" },
+	{ value: "local-builtin", label: "内置模型", hint: "Rust 原生推理" },
+];
+
+const API_FORMAT_OPTIONS = [
+	{ value: "openai", label: "OpenAI 格式" },
+	{ value: "anthropic", label: "Anthropic 格式" },
+];
+
 interface ConfigState {
 	provider: AIProvider;
 	baseUrl: string;
@@ -59,11 +84,21 @@ interface ConfigState {
 
 export type ConfigTab = "ai" | "proofread" | "tts" | "emotion" | "data" | "dev";
 
+/** 标签页取值（情感分析已合并进「语音朗读」） */
+type PanelTab = Exclude<ConfigTab, "emotion">;
+
 interface Props {
 	open: boolean;
 	onClose: () => void;
 	/** 打开时默认展示的标签页 */
 	initialTab?: ConfigTab;
+}
+
+/** 提供商图标：加载失败时退化为首字母标记 */
+function ProviderLogo({ src, label }: { src: string; label: string }) {
+	const [failed, setFailed] = useState(false);
+	if (failed) return <span className="cfg-provider-mono">{label.charAt(0)}</span>;
+	return <img src={src} alt="" className="cfg-provider-logo" onError={() => setFailed(true)} />;
 }
 
 function ConfigModalContent({
@@ -98,7 +133,7 @@ function ConfigModalContent({
 		}
 	}, [setLocalModelConfig, updateProofreadConfig]);
 	const [showApiKey, setShowApiKey] = useState(false);
-	const [activeTab, setActiveTab] = useState<ConfigTab>(initialTab);
+	const [activeTab, setActiveTab] = useState<PanelTab>(initialTab === "emotion" ? "tts" : initialTab);
 	const [logRefresh, setLogRefresh] = useState(0);
 	const [showWordReplacementModal, setShowWordReplacementModal] = useState(false);
 	const [promptState, setPromptState] = useState<PromptConfig>(promptConfig);
@@ -143,241 +178,311 @@ function ConfigModalContent({
 		setConfig((prev) => (prev.apiFormat === format ? prev : { ...prev, apiFormat: format }));
 	}, []);
 
+	const canSave = activeTab === "ai" || activeTab === "proofread" || activeTab === "tts" || activeTab === "dev";
+
+	const tabs: readonly { value: PanelTab; label: string; icon: ReactNode }[] = [
+		{ value: "ai", label: "AI 模型", icon: <Icons.brain size={14} /> },
+		{ value: "proofread", label: "校对设置", icon: <Icons.bolt size={14} /> },
+		{ value: "tts", label: "语音朗读", icon: <Icons.volume size={14} /> },
+		{ value: "data", label: "数据管理", icon: <Icons.server size={14} /> },
+		{ value: "dev", label: "开发者工具", icon: <Icons.codeXml size={14} /> },
+	];
+
+	const footer = (
+		<>
+			<div className="cfg-footer-left">
+				{activeTab === "proofread" && (
+					<Button variant="outline" onClick={() => setPromptState(PROMPT_DEFAULTS)}>
+						<Icons.reset size={14} />
+						恢复默认 Prompt
+					</Button>
+				)}
+				{activeTab === "tts" && (
+					<Button variant="outline" onClick={() => setShowWordReplacementModal(true)}>
+						<Icons.edit size={14} />
+						管理替换规则
+					</Button>
+				)}
+			</div>
+			<div className="cfg-footer-right">
+				<Button variant="secondary" onClick={onClose}>
+					<Icons.x size={14} />
+					关闭
+				</Button>
+				{canSave && (
+					<Button variant="primary" onClick={() => {
+						onSave(config);
+						onSavePrompt(promptState);
+					}}>
+						<Icons.save size={14} />
+						保存所有设置
+					</Button>
+				)}
+			</div>
+		</>
+	);
+
 	return (
-		<Modal open onClose={onClose} title="APP 设置" icon={<Icons.settings size={16} />} bodyClassName="config-body-flush">
-			<div className="config-tabs">
-					{([ ["ai", "AI 模型", Icons.brain], ["proofread", "校对引擎", Icons.bolt], ["tts", "语音朗读", Icons.volume], ["emotion", "情感分析", Icons.sparkles], ["data", "数据管理", Icons.server], ["dev", "开发者工具", Icons.settings]] as const).map(([tab, label, Icon]) => (
-						<button key={tab} className={`tab-btn ${activeTab === tab ? "active" : ""}`} onClick={() => setActiveTab(tab)}>
-							<Icon size={14} />{label}
-						</button>
+		<Dialog
+			open
+			onClose={onClose}
+			title="设置"
+			icon={<Icons.settings size={16} />}
+			size="xl"
+			bodyClassName="cfg-body"
+			footerAlign="between"
+			footer={footer}
+		>
+			<Tabs
+				value={activeTab}
+				onValueChange={(value) => setActiveTab(value as PanelTab)}
+				className="cfg-root"
+			>
+				<TabsList variant="line" className="cfg-tabs" aria-label="设置分类">
+					{tabs.map((tab) => (
+						<TabsTrigger key={tab.value} value={tab.value}>
+							{tab.icon}
+							<span>{tab.label}</span>
+						</TabsTrigger>
 					))}
-				</div>
-				<div className="config-body">
-					{activeTab === "ai" && (
+				</TabsList>
+
+				{/* ── AI 模型 ───────────────────────────────────── */}
+				<TabsContent value="ai" className="cfg-pane">
+					<div className="cfg-group">
+						<div className="cfg-group-head">
+							<div className="cfg-group-heading">
+								<div className="cfg-group-title"><Icons.server size={14} />推理模型来源</div>
+								<p className="cfg-group-desc">决定校对与情感分析调用哪里的模型：云端 API、本机外部服务，或应用内置的推理引擎。</p>
+							</div>
+						</div>
+						<div className="cfg-group-body">
+							<div className="cfg-provider-grid">
+								{SOURCE_OPTIONS.map((option) => (
+									<button
+										key={option.value}
+										type="button"
+										aria-pressed={modelSource === option.value}
+										className={cn("cfg-provider-card", "cfg-provider-card--stack", modelSource === option.value && "is-active")}
+										onClick={() => handleSourceChange(option.value)}
+									>
+										<span className="cfg-provider-name">{option.label}</span>
+										<span className="cfg-provider-hint">{option.hint}</span>
+									</button>
+								))}
+							</div>
+						</div>
+					</div>
+
+					{modelSource === "cloud" ? (
 						<>
-							<div className="config-section">
-								<div className="section-label"><Icons.server size={14} />推理模型来源</div>
-								<div className="provider-grid provider-grid--three">
-									{([
-										["cloud", "云端 API", "DeepSeek / OpenAI 等"],
-										["local-external", "本地服务", "Ollama / LM Studio"],
-										["local-builtin", "内置模型", "Rust 原生推理"],
-									] as const).map(([value, label, hint]) => (
-										<button key={value}
-											className={`provider-card ${modelSource === value ? "active" : ""}`}
-											onClick={() => handleSourceChange(value)}
-											style={{ "--provider-color": modelSource === value ? "var(--accent)" : DEFAULT_PROVIDER_COLOR } as React.CSSProperties}>
-											<span className="provider-name">{label}</span>
-											<span className="provider-hint">{hint}</span>
-										</button>
+							<div className="cfg-group">
+								<div className="cfg-group-head">
+									<div className="cfg-group-heading">
+										<div className="cfg-group-title">模型提供商</div>
+										<p className="cfg-group-desc">选择服务商后会自动填入对应的 Base URL 与默认模型，仍可手动修改。</p>
+									</div>
+								</div>
+								<div className="cfg-group-body">
+									<div className="cfg-provider-grid">
+										{PROVIDERS.map((provider) => (
+											<button
+												key={provider.value}
+												type="button"
+												aria-pressed={config.provider === provider.value}
+												className={cn("cfg-provider-card", config.provider === provider.value && "is-active")}
+												onClick={() => handleProviderChange(provider.value)}
+											>
+												<ProviderLogo src={provider.logo} label={provider.label} />
+												<span className="cfg-provider-name">{provider.label}</span>
+											</button>
+										))}
+									</div>
+								</div>
+							</div>
+
+							<div className="cfg-group">
+								<div className="cfg-group-head">
+									<div className="cfg-group-heading">
+										<div className="cfg-group-title"><Icons.brain size={14} />API 配置</div>
+										<p className="cfg-group-desc">密钥仅保存在本机，不会上传到任何第三方服务器。</p>
+									</div>
+								</div>
+								<div className="cfg-group-body">
+									<Field label="Base URL" hint="OpenAI 兼容接口的根地址，末尾多余的斜杠会被自动去除。">
+										<Input
+											value={config.baseUrl}
+											onChange={(e) => setConfig((prev) => ({ ...prev, baseUrl: e.target.value }))}
+											placeholder="https://api.deepseek.com/v1"
+											autoComplete="off"
+											spellCheck={false}
+										/>
+									</Field>
+									<Field label="API Key" htmlFor="cfg-ai-api-key">
+										<div className="cfg-secret">
+											<Input
+												id="cfg-ai-api-key"
+												type={showApiKey ? "text" : "password"}
+												value={config.apiKey}
+												onChange={(e) => setConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
+												placeholder="sk-..."
+												autoComplete="new-password"
+												spellCheck={false}
+											/>
+											<IconButton
+												size="sm"
+												className="cfg-secret-toggle"
+												label={showApiKey ? "隐藏密钥" : "显示密钥"}
+												onClick={() => setShowApiKey((prev) => !prev)}
+											>
+												{showApiKey ? <Icons.eyeOff size={14} /> : <Icons.eye size={14} />}
+											</IconButton>
+										</div>
+									</Field>
+									<Field label="模型名称" hint="填写服务商提供的模型标识，例如 deepseek-flash。">
+										<Input
+											value={config.model}
+											onChange={(e) => setConfig((prev) => ({ ...prev, model: e.target.value }))}
+											placeholder="deepseek-flash"
+											autoComplete="off"
+											spellCheck={false}
+										/>
+									</Field>
+									{DUAL_FORMAT_PROVIDERS.has(config.provider) && (
+										<Field
+											label="API 格式"
+											hint={`实际请求：${config.apiFormat === "anthropic"
+												? `${ANTHROPIC_BASE_URLS[config.provider] ?? config.baseUrl.replace(/\/+$/, "")}/messages`
+												: `${config.baseUrl.replace(/\/+$/, "")}/chat/completions`}`}
+										>
+											<Segmented
+												value={config.apiFormat}
+												onChange={(value) => handleApiFormatChange(value as ApiFormat)}
+												options={API_FORMAT_OPTIONS}
+											/>
+										</Field>
+									)}
+								</div>
+							</div>
+
+							<BalanceSection baseUrl={config.baseUrl} apiKey={config.apiKey} />
+							<AITestSection config={config} />
+						</>
+					) : (
+						<LocalModelSettings />
+					)}
+				</TabsContent>
+
+				{/* ── 校对引擎 ──────────────────────────────────── */}
+				<TabsContent value="proofread" className="cfg-pane">
+					<ProofreadSettingsSection />
+					<PromptSettingsSection
+						prompts={promptState}
+						onChange={(key, value) => setPromptState((prev) => ({ ...prev, [key]: value }))}
+					/>
+				</TabsContent>
+
+				{/* ── 语音朗读 ──────────────────────────────────── */}
+				<TabsContent value="tts" className="cfg-pane">
+					<TTSConfigSection />
+					<LocalEmotionConfigSection />
+					<WordReplacementModal open={showWordReplacementModal} onClose={() => setShowWordReplacementModal(false)} />
+				</TabsContent>
+
+				{/* ── 数据管理 ──────────────────────────────────── */}
+				<TabsContent value="data" className="cfg-pane">
+					<DataManagementSection />
+					<APIUsageSection />
+				</TabsContent>
+
+				{/* ── 开发者工具 ────────────────────────────────── */}
+				<TabsContent value="dev" className="cfg-pane">
+					<div className="cfg-group">
+						<div className="cfg-group-head">
+							<div className="cfg-group-heading">
+								<div className="cfg-group-title"><Icons.laptop size={14} />调试选项</div>
+								<p className="cfg-group-desc">调试日志会记录请求、响应与错误详情，仅建议在排查问题时开启。</p>
+							</div>
+						</div>
+						<div className="cfg-group-body">
+							<Field inline label="开启调试日志" hint="关闭时不会保留任何运行日志" htmlFor="cfg-enable-logging">
+								<Switch
+									id="cfg-enable-logging"
+									checked={config.enableLogging}
+									onCheckedChange={(checked) => setConfig((prev) => ({ ...prev, enableLogging: checked }))}
+								/>
+							</Field>
+						</div>
+					</div>
+
+					<div className="cfg-group">
+						<div className="cfg-group-head">
+							<div className="cfg-group-heading">
+								<div className="cfg-group-title"><Icons.punctuation size={14} />运行日志</div>
+								<p className="cfg-group-desc">按时间倒序展示最近的运行记录，可单条复制或整体清空。</p>
+							</div>
+							{config.enableLogging && logs.length > 0 && (
+								<div className="cfg-group-actions">
+									<Button size="sm" variant="secondary" onClick={handleCopyAllLogs}>
+										{copiedId === "all" ? <Icons.check size={12} /> : <Icons.copy size={12} />}
+										{copiedId === "all" ? "已复制" : "复制全部"}
+									</Button>
+									<Button size="sm" variant="secondary" onClick={handleClearLogs}>
+										<Icons.trash2 size={12} />
+										清空
+									</Button>
+								</div>
+							)}
+						</div>
+						<div className="cfg-group-body">
+							{!config.enableLogging && (
+								<p className="cfg-hint">开启「调试日志」后，此处将显示运行日志。</p>
+							)}
+							{config.enableLogging && logs.length === 0 && (
+								<div className="cfg-empty">
+									<Icons.punctuation size={20} />
+									<span>暂无日志记录</span>
+								</div>
+							)}
+							{config.enableLogging && logs.length > 0 && (
+								<div className="cfg-logs">
+									{logs.map((log) => (
+										<div key={log.id} className="cfg-log-item">
+											<div className="cfg-log-head">
+												<span className={cn("cfg-log-level", `cfg-log-level--${log.level}`)}>
+													{log.level === "error" ? "✗" : log.level === "warn" ? "⚠" : log.level === "info" ? "i" : "•"}
+												</span>
+												<span className="cfg-log-category">{log.category}</span>
+												<span className="cfg-log-time">{new Date(log.timestamp).toLocaleString("zh-CN")}</span>
+												<IconButton size="sm" label="复制日志" onClick={() => handleCopyLog(log)}>
+													{copiedId === log.id ? <Icons.check size={12} /> : <Icons.copy size={12} />}
+												</IconButton>
+											</div>
+											<div className="cfg-log-message">{log.message}</div>
+											{log.data && (
+												<pre className="cfg-log-data">{JSON.stringify(log.data, null, 2)}</pre>
+											)}
+										</div>
 									))}
 								</div>
-							</div>
-							{modelSource === "cloud" && (
-								<>
-									<div className="config-section">
-										<div className="section-label">选择模型提供商</div>
-										<div className="provider-grid">
-											{PROVIDERS.map((p) => (
-												<button key={p.value} className={`provider-card ${config.provider === p.value ? "active" : ""}`}
-													onClick={() => handleProviderChange(p.value)}
-													style={{ "--provider-color": p.color } as React.CSSProperties}>
-													<img src={p.logo} alt={p.label} className="provider-logo"
-														onError={(e) => { const t = e.target as HTMLImageElement; t.style.display = "none"; t.parentElement?.querySelector(".provider-fallback")?.classList.remove("hidden"); }} />
-													<span className="provider-fallback hidden">{p.label.charAt(0)}</span>
-													<span className="provider-name">{p.label}</span>
-												</button>
-											))}
-										</div>
-									</div>
-									<div className="config-section">
-										<div className="section-label">API 配置</div>
-								<div className="form-field">
-									<label>Base URL</label>
-									<div className="input-wrapper">
-										<input type="text" value={config.baseUrl}
-											onChange={(e) => setConfig((prev) => ({ ...prev, baseUrl: e.target.value }))}
-											placeholder="https://api.deepseek.com/v1" className="config-input" />
-									</div>
-								</div>
-								<form onSubmit={(e) => e.preventDefault()}>
-									<div className="form-field">
-										<label>API Key</label>
-										<div className="input-wrapper">
-											<input type={showApiKey ? "text" : "password"} value={config.apiKey}
-												onChange={(e) => setConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
-												placeholder="sk-..." className="config-input" autoComplete="new-password" />
-											<button className="toggle-visibility-btn" onClick={() => setShowApiKey(!showApiKey)} type="button">
-												{showApiKey ? <Icons.eyeOff size={16} /> : <Icons.eye size={16} />}
-											</button>
-										</div>
-									</div>
-								</form>
-								<div className="form-field">
-									<label>模型名称</label>
-									<div className="input-wrapper">
-										<input type="text" value={config.model}
-											onChange={(e) => setConfig((prev) => ({ ...prev, model: e.target.value }))}
-											placeholder="deepseek-flash" className="config-input" />
-									</div>
-								</div>
-								{DUAL_FORMAT_PROVIDERS.has(config.provider) && (
-									<div className="form-field">
-										<label>API 格式</label>
-										<div className="format-switch">
-											{([["openai", "OpenAI 格式"], ["anthropic", "Anthropic 格式"]] as const).map(([value, label]) => (
-												<button key={value} type="button"
-													className={`format-switch-btn ${config.apiFormat === value ? "active" : ""}`}
-													onClick={() => handleApiFormatChange(value)}>
-													{label}
-												</button>
-											))}
-										</div>
-										<div className="format-switch-hint">
-											实际请求：{config.apiFormat === "anthropic"
-												? `${ANTHROPIC_BASE_URLS[config.provider] ?? config.baseUrl.replace(/\/+$/, "")}/messages`
-												: `${config.baseUrl.replace(/\/+$/, "")}/chat/completions`}
-										</div>
-									</div>
-								)}
-							</div>
-								<BalanceSection baseUrl={config.baseUrl} apiKey={config.apiKey} />
-								<AITestSection config={config} />
-								</>
 							)}
-							{modelSource !== "cloud" && <LocalModelSettings />}
-						</>
-					)}
-					{activeTab === "proofread" && (
-						<>
-							<ProofreadSettingsSection />
-							<div className="config-section">
-								<div className="section-label"><Icons.punctuation size={14} />Prompt 模板</div>
-								<PromptSettingsSection
-									prompts={promptState}
-									onChange={(key, value) => setPromptState((prev) => ({ ...prev, [key]: value }))}
-								/>
+						</div>
+					</div>
+
+					<div className="cfg-group">
+						<div className="cfg-group-head">
+							<div className="cfg-group-heading">
+								<div className="cfg-group-title"><Icons.info size={14} />关于</div>
+								<p className="cfg-group-desc">当前应用版本信息。</p>
 							</div>
-						</>
-					)}
-					{activeTab === "tts" && (
-						<>
-							<TTSConfigSection />
-							<WordReplacementModal open={showWordReplacementModal} onClose={() => setShowWordReplacementModal(false)} />
-						</>
-					)}
-					{activeTab === "emotion" && <LocalEmotionConfigSection />}
-					{activeTab === "dev" && (
-						<>
-							<div className="config-section">
-								<div className="section-label"><Icons.laptop size={14} />调试选项</div>
-								<label className="toggle-label">
-									<div className="toggle-switch">
-										<input type="checkbox" checked={config.enableLogging}
-											onChange={(e) => setConfig((prev) => ({ ...prev, enableLogging: e.target.checked }))} />
-										<span className="toggle-slider"></span>
-									</div>
-									<span className="toggle-text">开启调试日志</span>
-								</label>
-							</div>
-							<div className="config-section">
-								<div className="section-label"><Icons.punctuation size={14} />调试日志</div>
-								{!config.enableLogging && (
-									<p className="field-hint">开启「调试日志」后此处将显示运行日志</p>
-								)}
-								{config.enableLogging && (
-									<div className="logs-container">
-										{logs.length === 0 ? (
-											<div className="empty-logs">
-												<Icons.punctuation size={24} />
-												<p>暂无日志记录</p>
-											</div>
-										) : (
-											<div className="logs-list">
-												{logs.map((log) => (
-													<div key={log.id} className={`log-item log-${log.level}`}>
-														<div className="log-header">
-															<span className={`log-level log-level-${log.level}`}>
-																{log.level === 'error' ? '✗' : log.level === 'warn' ? '⚠' : log.level === 'info' ? 'i' : '•'}
-															</span>
-															<span className="log-category">{log.category}</span>
-															<span className="log-time">{new Date(log.timestamp).toLocaleString("zh-CN")}</span>
-															<button
-																className="log-copy-btn"
-																onClick={() => handleCopyLog(log)}
-																title="复制日志"
-															>
-																{copiedId === log.id ? <Icons.check size={12} /> : <Icons.copy size={12} />}
-															</button>
-														</div>
-														<div className="log-message">{log.message}</div>
-														{log.data && (
-															<div className="log-data">
-																<pre>{JSON.stringify(log.data, null, 2)}</pre>
-															</div>
-														)}
-													</div>
-												))}
-											</div>
-										)}
-									</div>
-								)}
-							</div>
-							<div className="config-section">
-								<div className="section-label"><Icons.info size={14} />关于</div>
-								<div className="about-info">
-									<div>版本：{__APP_VERSION__}</div>
-								</div>
-							</div>
-						</>
-					)}
-					{activeTab === "data" && (
-						<>
-							<DataManagementSection />
-							<APIUsageSection />
-						</>
-					)}
-				</div>
-				<div className="character-actions-fab-wrapper">
-					<button className="btn" onClick={onClose}>
-						<Icons.x size={18} />
-						<span>关闭</span>
-					</button>
-					{(activeTab === "ai" || activeTab === "proofread" || activeTab === "tts" || activeTab === "dev") && (
-						<button className="btn" onClick={() => {
-							onSave(config);
-							onSavePrompt(promptState);
-						}}>
-							<Icons.save size={18} />
-							<span>保存所有设置</span>
-						</button>
-					)}
-					{activeTab === "proofread" && (
-						<button className="btn" onClick={() => setPromptState(PROMPT_DEFAULTS)}>
-							<Icons.reset size={18} />
-							<span>恢复默认 Prompt</span>
-						</button>
-					)}
-					{activeTab === "tts" && (
-						<button className="btn" onClick={() => setShowWordReplacementModal(true)}>
-							<Icons.edit size={18} />
-							<span>管理替换规则</span>
-						</button>
-					)}
-					{activeTab === "dev" && config.enableLogging && logs.length > 0 && (
-						<>
-							<button className="btn" onClick={handleCopyAllLogs}>
-								{copiedId === "all" ? <Icons.check size={18} /> : <Icons.copy size={18} />}
-								<span>{copiedId === "all" ? "已复制" : "复制全部"}</span>
-							</button>
-							<button className="btn" onClick={handleClearLogs}>
-								<Icons.trash2 size={18} />
-								<span>清空日志</span>
-							</button>
-						</>
-					)}
-				</div>
-		</Modal>
+						</div>
+						<div className="cfg-group-body">
+							<span className="cfg-kv">版本 <b>{__APP_VERSION__}</b></span>
+						</div>
+					</div>
+				</TabsContent>
+			</Tabs>
+		</Dialog>
 	);
 }
 

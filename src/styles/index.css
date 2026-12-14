@@ -1,0 +1,23 @@
+/* ============================================================
+   样式入口 — 新设计系统唯一入口（由 main.tsx 引入）
+   分层：令牌 → 基础 → 原语 → 外壳 → 业务模块
+   ============================================================ */
+@import "tailwindcss";
+@import "./design-tokens.css";
+@import "./base.css";
+@import "./primitives.css";
+@import "./shell.css";
+@import "./home.css";
+@import "./novel.css";
+@import "./chapter.css";
+@import "./reader.css";
+@import "./proofread.css";
+@import "./config.css";
+@import "./character.css";
+@import "./event.css";
+@import "./audiobook.css";
+@import "./script.css";
+@import "./roleplay.css";
+@import "./sfx.css";
+@import "./dialogs.css";
+@import "./misc.css";

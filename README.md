@@ -494,8 +494,9 @@ pnpm tauri dev
 | Linux | `deb/*.deb`、`appimage/*.AppImage` |
 
 ```bash
-pnpm tauri build                             # 当前平台桌面端（默认不含本地 LLM 推理）
-pnpm tauri build -- --features local-llm     # 当前平台 + 内置模型推理（需 cmake）
+pnpm tauri build                                                     # 当前平台桌面端（默认不含本地 LLM 推理）
+pnpm tauri build -- --features local-llm                             # 当前平台 + 内置模型推理（需 cmake）
+pnpm tauri android build --target aarch64 --features local-llm       # Android + 内置模型推理（需 cmake）
 
 # 需要其他平台/架构时显式指定三元组（须已安装对应 rust target 与交叉工具链）
 pnpm tauri build --target aarch64-apple-darwin     # macOS Apple Silicon
@@ -544,7 +545,7 @@ pnpm tauri android build --target aarch64 --split-per-abi
 
 ```bash
 pnpm tauri build --debug                             # 当前平台桌面 debug 包（默认不含本地 LLM 推理）
-pnpm tauri build --debug -- --features local-llm     # 含内置模型推理（需 cmake）
+pnpm tauri build --debug --features local-llm        # 含内置模型推理（需 cmake）
 ```
 
 产物位于 `src-tauri/target/debug/bundle/`，结构与 release 一致（`macos/`、`dmg/`、`nsis/`、`deb/` 等）。

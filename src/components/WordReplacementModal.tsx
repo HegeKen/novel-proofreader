@@ -1,7 +1,12 @@
+// ============================================================
+// 敏感词替换弹窗：管理 TTS 朗读前的敏感词替换规则
+// ============================================================
 import { useState, useCallback } from "react";
 import { Icons } from "./Icons";
 import { Modal } from "./Modal";
 import { EmptyState } from "./EmptyState";
+import { Button } from "./Button";
+import { IconButton, Input, Switch } from "./ui";
 import { ConfirmModal } from "./config/ConfirmModal";
 import { useWordReplacementStore, type WordReplacement } from "../stores/wordReplacementStore";
 
@@ -11,7 +16,15 @@ interface Props {
 }
 
 export function WordReplacementModal({ open, onClose }: Props) {
-	const { replacements, addReplacement, removeReplacement, updateReplacement, clearAllReplacements } = useWordReplacementStore();
+	const {
+		replacements,
+		enabled,
+		setEnabled,
+		addReplacement,
+		removeReplacement,
+		updateReplacement,
+		clearAllReplacements,
+	} = useWordReplacementStore();
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editOriginal, setEditOriginal] = useState("");
 	const [editReplacement, setEditReplacement] = useState("");
@@ -66,51 +79,79 @@ export function WordReplacementModal({ open, onClose }: Props) {
 	if (!open) return null;
 
 	return (
-		<Modal
-			open
-			onClose={onClose}
-			title="敏感词替换"
-			icon={<Icons.punctuation size={16} />}
-		>
-			<div className="config-body">
+		<>
+			<Modal
+				open
+				onClose={onClose}
+				title="敏感词替换"
+				icon={<Icons.punctuation size={16} />}
+				footer={
+					<>
+						{replacements.length > 0 && (
+							<Button variant="danger" onClick={handleClearAll}>
+								<Icons.trash2 size={15} />
+								<span>清空全部</span>
+							</Button>
+						)}
+						<Button variant="primary" onClick={onClose}>
+							<Icons.checkCircle size={15} />
+							<span>完成</span>
+						</Button>
+					</>
+				}
+			>
+				<div className="wrep-body">
+					{/* 总开关 */}
+					<div className="wrep-section">
+						<div className="wrep-toggle-row">
+							<div className="wrep-toggle-text">
+								<span className="wrep-toggle-title">启用敏感词替换</span>
+								<span className="ui-field-hint">
+									{enabled
+										? "朗读前会将文本中的敏感词替换为指定词组"
+										: "已关闭：朗读时保持原文，下方规则暂不生效"}
+								</span>
+							</div>
+							<Switch checked={enabled} onCheckedChange={setEnabled} aria-label="启用敏感词替换" />
+						</div>
+					</div>
+
 					{/* 新增词组 */}
-					<div className="config-section">
-						<div className="section-label">添加替换规则</div>
-						<div className="word-replacement-add-row">
-							<input
+					<div className="wrep-section">
+						<div className="wrep-section-label">添加替换规则</div>
+						<div className="wrep-add-row">
+							<Input
 								type="text"
-								className="config-input"
 								placeholder="原始词组"
 								value={newOriginal}
 								onChange={(e) => setNewOriginal(e.target.value)}
 							/>
-							<div className="word-replacement-arrow">
+							<span className="wrep-arrow">
 								<Icons.chevronRight size={16} />
-							</div>
-							<input
+							</span>
+							<Input
 								type="text"
-								className="config-input"
 								placeholder="替换词组"
 								value={newReplacement}
 								onChange={(e) => setNewReplacement(e.target.value)}
 							/>
-							<button
-								className="btn"
+							<Button
+								variant="primary"
 								onClick={handleAdd}
 								disabled={!newOriginal || !newReplacement}
 							>
 								<Icons.plus size={14} />添加
-							</button>
+							</Button>
 						</div>
 					</div>
 
 					{/* 词组列表 */}
-					<div className="config-section">
-						<div className="section-header">
-							<div className="section-label">替换规则列表</div>
-							<span className="section-count">{replacements.length} 条</span>
+					<div className="wrep-section">
+						<div className="wrep-section-head">
+							<span className="wrep-section-label">替换规则列表</span>
+							<span className="wrep-section-count">{replacements.length} 条</span>
 						</div>
-						<div className="word-replacement-list">
+						<div className="wrep-list">
 							{replacements.length === 0 ? (
 								<EmptyState
 									icon={<Icons.punctuation size={24} />}
@@ -118,56 +159,61 @@ export function WordReplacementModal({ open, onClose }: Props) {
 									hint="添加敏感词替换规则，避免 TTS 生成被拒绝"
 								/>
 							) : (
-								<div className="word-replacement-table">
-									<div className="word-replacement-table-header">
+								<div className="wrep-table ui-card">
+									<div className="wrep-table-header">
 										<span>原始词组</span>
-										<span className="table-arrow"></span>
+										<span />
 										<span>替换词组</span>
-										<span className="table-actions">操作</span>
+										<span className="wrep-table-actions">操作</span>
 									</div>
-									<div className="word-replacement-table-body">
+									<div className="wrep-table-body">
 										{replacements.map((item) => (
-											<div key={item.id} className="word-replacement-row">
+											<div key={item.id} className="wrep-row">
 												{editingId === item.id ? (
 													<>
-														<input
+														<Input
 															type="text"
-															className="config-input edit-input"
+															className="wrep-edit-input"
 															value={editOriginal}
 															onChange={(e) => setEditOriginal(e.target.value)}
 														/>
-														<div className="word-replacement-arrow">
+														<span className="wrep-arrow">
 															<Icons.chevronRight size={14} />
-														</div>
-														<input
+														</span>
+														<Input
 															type="text"
-															className="config-input edit-input"
+															className="wrep-edit-input"
 															value={editReplacement}
 															onChange={(e) => setEditReplacement(e.target.value)}
 														/>
-														<div className="word-replacement-row-actions edit">
-															<button className="btn" onClick={handleSaveEdit} title="保存">
+														<div className="wrep-row-actions">
+															<IconButton size="sm" label="保存" onClick={handleSaveEdit}>
 																<Icons.check size={14} />
-															</button>
-															<button className="btn" onClick={handleCancelEdit} title="取消">
+															</IconButton>
+															<IconButton size="sm" label="取消" onClick={handleCancelEdit}>
 																<Icons.x size={14} />
-															</button>
+															</IconButton>
 														</div>
 													</>
 												) : (
 													<>
-														<span className="word-original">{item.original}</span>
-														<div className="word-replacement-arrow">
+														<span className="wrep-original">{item.original}</span>
+														<span className="wrep-arrow">
 															<Icons.chevronRight size={14} />
-														</div>
-														<span className="word-replacement">{item.replacement}</span>
-														<div className="word-replacement-row-actions">
-															<button className="btn" onClick={() => handleStartEdit(item)} title="编辑">
+														</span>
+														<span className="wrep-replacement">{item.replacement}</span>
+														<div className="wrep-row-actions">
+															<IconButton size="sm" label="编辑" onClick={() => handleStartEdit(item)}>
 																<Icons.edit size={14} />
-															</button>
-															<button className="btn danger" onClick={() => removeReplacement(item.id)} title="删除">
+															</IconButton>
+															<IconButton
+																size="sm"
+																label="删除"
+																className="wrep-row-danger"
+																onClick={() => removeReplacement(item.id)}
+															>
 																<Icons.trash2 size={14} />
-															</button>
+															</IconButton>
 														</div>
 													</>
 												)}
@@ -180,38 +226,30 @@ export function WordReplacementModal({ open, onClose }: Props) {
 					</div>
 
 					{/* 说明 */}
-					<div className="config-section">
-						<div className="section-label"><Icons.sparkle size={14} />使用说明</div>
-						<ul className="word-replacement-tips">
+					<div className="wrep-section">
+						<div className="wrep-section-label">
+							<Icons.sparkle size={14} />使用说明
+						</div>
+						<ul className="wrep-tips">
 							<li>在请求 TTS 大模型前，系统会自动将文本中的敏感词替换为指定词组</li>
+							<li>用顶部的「启用敏感词替换」开关可临时关闭替换，关闭后朗读保持原文</li>
 							<li>替换规则按添加顺序依次执行，词组前后的空格会自动忽略</li>
 							<li>支持中英文词组替换</li>
 						</ul>
 					</div>
 				</div>
-				<div className="character-actions-fab-wrapper">
-					{replacements.length > 0 && (
-						<button className="btn" onClick={handleClearAll}>
-							<Icons.trash2 size={18} />
-							<span>清空全部</span>
-						</button>
-					)}
-					<button className="btn" onClick={onClose}>
-						<Icons.checkCircle size={18} />
-						<span>完成</span>
-					</button>
-				</div>
+			</Modal>
 
-				<ConfirmModal
-					show={confirmModal.show}
-					title="清空替换词组"
-					message={confirmModal.message}
-					danger
-					confirmText="确定"
-					cancelText="取消"
-					onConfirm={confirmModal.onConfirm}
-					onCancel={() => setConfirmModal(prev => ({ ...prev, show: false }))}
-				/>
-		</Modal>
+			<ConfirmModal
+				show={confirmModal.show}
+				title="清空替换词组"
+				message={confirmModal.message}
+				danger
+				confirmText="确定"
+				cancelText="取消"
+				onConfirm={confirmModal.onConfirm}
+				onCancel={() => setConfirmModal(prev => ({ ...prev, show: false }))}
+			/>
+		</>
 	);
 }

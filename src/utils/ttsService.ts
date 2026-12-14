@@ -4,12 +4,10 @@ import { useAppMetaStore } from "../stores/appMetaStore";
 import { applyWordReplacements, getWordReplacementFingerprint } from "./textReplace";
 import { Queue } from "./concurrent";
 import { localPlaybackRate, synthesizeExternalSpeech, synthesizeLocalSpeech } from "./localTts";
-
-// 有效的 MiMo 语音列表
-const VALID_VOICES = ["mimo_default", "冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"];
+import { MIMO_VALID_VOICES } from "./ttsVoice";
 
 function getValidVoice(voice: string): string {
-	if (VALID_VOICES.includes(voice)) {
+	if (MIMO_VALID_VOICES.includes(voice)) {
 		return voice;
 	}
 	logger.warn("无效的语音角色，使用默认语音", { voice });
@@ -56,7 +54,11 @@ class AudioCacheManager {
 				: `:local:base:${config.localModelPath}:${config.localSpeakerRefPath}:${config.localLanguage}`)
 			: config.provider === "external"
 				? `:external:${config.externalTtsBaseUrl}:${config.externalTtsModel}:${config.externalTtsVoice}:${config.externalTtsMaleVoice}:${config.externalTtsFemaleVoice}:${config.externalTtsEmotionTags}:${config.externalTtsInstructions}:${config.externalTtsLanguage}`
-				: "";
+				: config.cloudVoiceMode === "voicedesign"
+					? `:cloud:vd:${config.voiceDesignInstruct}`
+					: config.cloudVoiceMode === "voiceclone"
+						? `:cloud:vc:${config.cloudCloneRefPath}:${config.localSpeakerRefPath}`
+						: "";
 		const replaceKey = getWordReplacementFingerprint();
 		return `${text}:${effectiveVoice}:${config.speed}:${config.volume}:${voiceDesignPrompt || ""}:dialect:${config.dialect || ""}:replace:${replaceKey}${localKey}`;
 	}
@@ -128,6 +130,104 @@ export interface TTSSentence {
 
 const MIMO_TTS_MODEL = "mimo-v2.5-tts";
 const MIMO_VOICEDESIGN_MODEL = "mimo-v2.5-tts-voicedesign";
+const MIMO_VOICECLONE_MODEL = "mimo-v2.5-tts-voiceclone";
+
+/** 音色复刻参考音频读取缓存（同一路径只读取一次） */
+const cloneSampleCache = new Map<string, Promise<string>>();
+
+/**
+ * MiMo-V2.5-TTS-VoiceClone 官方限制 RPM 100（约 600ms/次），
+ * 这里留出余量按 700ms 串行排队，避免批量配音时触发 429。
+ */
+const VOICE_CLONE_MIN_INTERVAL_MS = 700;
+let voiceCloneGate: Promise<void> = Promise.resolve();
+let lastVoiceCloneRequestAt = 0;
+
+/** 可被取消的延时 */
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(new DOMException("请求已取消", "AbortError"));
+			return;
+		}
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(new DOMException("请求已取消", "AbortError"));
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+/** 音色复刻请求串行限速（所有调用共享同一队列） */
+function throttleVoiceCloneRequest(signal?: AbortSignal): Promise<void> {
+	const task = voiceCloneGate.then(async () => {
+		const wait = lastVoiceCloneRequestAt + VOICE_CLONE_MIN_INTERVAL_MS - Date.now();
+		if (wait > 0) await abortableDelay(wait, signal);
+		lastVoiceCloneRequestAt = Date.now();
+	});
+	// 取消或失败也要推进队列，避免后续请求被卡死
+	voiceCloneGate = task.catch(() => {});
+	return task;
+}
+
+/** 根据文件头识别参考音频的 MIME 类型 */
+function detectSampleMime(bytes: Uint8Array, path: string): string {
+	if (bytes.length >= 12) {
+		const riff = String.fromCharCode(...bytes.subarray(0, 4));
+		const wave = String.fromCharCode(...bytes.subarray(8, 12));
+		if (riff === "RIFF" && wave === "WAVE") return "audio/wav";
+	}
+	if (bytes.length >= 4) {
+		if (bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43) return "audio/flac";
+		if (bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) return "audio/ogg";
+		if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return "audio/mpeg";
+		if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return "audio/mpeg";
+		if (
+			bytes.length >= 8 &&
+			bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+		) {
+			return "audio/mp4";
+		}
+	}
+	const ext = path.toLowerCase().split(".").pop() || "";
+	if (ext === "wav") return "audio/wav";
+	if (ext === "flac") return "audio/flac";
+	if (ext === "ogg" || ext === "opus") return "audio/ogg";
+	if (ext === "m4a" || ext === "mp4") return "audio/mp4";
+	return "audio/mpeg";
+}
+
+/**
+ * 读取参考音频并转为 data URL（MiMo 音色复刻要求 voice 为 datastream URL，且不超过 10MB）。
+ * 原始文件按 7.5MB 限制，保证 Base64 后不超过 10MB。
+ */
+function loadCloneSampleDataUrl(path: string): Promise<string> {
+	const cached = cloneSampleCache.get(path);
+	if (cached) return cached;
+	const promise = (async () => {
+		const { readFile } = await import("@tauri-apps/plugin-fs");
+		const bytes = await readFile(path);
+		if (bytes.byteLength > 7.5 * 1024 * 1024) {
+			throw new Error("参考音频过大（需小于 7.5MB），请更换更短的 mp3/wav 样本");
+		}
+		let binary = "";
+		const chunkSize = 0x8000;
+		for (let i = 0; i < bytes.length; i += chunkSize) {
+			binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+		}
+		const mime = detectSampleMime(bytes, path);
+		return `data:${mime};base64,${btoa(binary)}`;
+	})().catch((error) => {
+		cloneSampleCache.delete(path);
+		throw error;
+	});
+	cloneSampleCache.set(path, promise);
+	return promise;
+}
 
 interface MiMoAudioObject {
 	id: string;
@@ -231,16 +331,46 @@ async function _synthesizeSpeech(
 	const baseUrl = config.baseUrl.replace(/\/$/, "");
 	const url = `${baseUrl}/chat/completions`;
 
-	const useVoiceDesign = !!voiceDesignPrompt;
-	const model = useVoiceDesign ? MIMO_VOICEDESIGN_MODEL : MIMO_TTS_MODEL;
-	
+	// 音色复刻模式：优先全局参考音频，其次角色/调用方传入的参考音频
+	const useVoiceClone = config.cloudVoiceMode === "voiceclone";
+	const cloneRefPath = useVoiceClone
+		? (config.cloudCloneRefPath?.trim() || config.localSpeakerRefPath?.trim() || "")
+		: "";
+	let cloneSampleDataUrl = "";
+	if (useVoiceClone) {
+		if (!cloneRefPath) {
+			throw new Error("音色复刻需要参考音频，请在 TTS 设置中选择，或在角色设置中生成参考音频");
+		}
+		cloneSampleDataUrl = await loadCloneSampleDataUrl(cloneRefPath);
+		// MiMo 音色复刻 RPM 限制 100，请求前按最小间隔排队限速
+		await throttleVoiceCloneRequest(signal);
+	}
+
+	// 角色级音色设计优先；未提供时按 MiMo 云端「音色设计」模式使用全局描述
+	const characterDesignPrompt = voiceDesignPrompt?.trim();
+	const globalDesignPrompt = config.cloudVoiceMode === "voicedesign"
+		? [config.voiceDesignInstruct.trim(), config.dialect ? `使用${config.dialect}发音` : ""]
+			.filter(Boolean)
+			.join("，")
+		: "";
+	const designPrompt = useVoiceClone ? "" : characterDesignPrompt || globalDesignPrompt;
+	const useVoiceDesign = !!designPrompt;
+	const model = useVoiceClone
+		? MIMO_VOICECLONE_MODEL
+		: useVoiceDesign
+			? MIMO_VOICEDESIGN_MODEL
+			: MIMO_TTS_MODEL;
+
 	if (logTag.includes("角色")) {
 		logger.tts("synthesizeSpeechWithVoice: 模型选择", {
+			useVoiceClone,
+			cloneRefPath,
 			useVoiceDesign,
 			model,
 			voice: validatedVoice,
-			voiceDesignPrompt: !!voiceDesignPrompt,
-			voiceDesignPreview: voiceDesignPrompt?.slice(0, 100),
+			voiceDesignPrompt: !!characterDesignPrompt,
+			globalVoiceDesign: !!globalDesignPrompt,
+			voiceDesignPreview: designPrompt?.slice(0, 100),
 		});
 	}
 
@@ -257,7 +387,7 @@ async function _synthesizeSpeech(
 		: "";
 
 	if (useVoiceDesign) {
-		const processedPrompt = applyWordReplacements(voiceDesignPrompt!);
+		const processedPrompt = applyWordReplacements(designPrompt);
 		messages.push({
 			role: "user",
 			content: `${processedPrompt}\n\n${deliveryHintLine}${realisticSpeedHint}\n${volumeHint}\n${naturalDeliveryHint}`
@@ -275,9 +405,11 @@ async function _synthesizeSpeech(
 		model,
 		messages,
 		max_completion_tokens: 1024,
-		audio: useVoiceDesign
-			? { optimize_text_preview: false }
-			: { voice: validatedVoice },
+		audio: useVoiceClone
+			? { voice: cloneSampleDataUrl }
+			: useVoiceDesign
+				? { optimize_text_preview: false }
+				: { voice: validatedVoice },
 	};
 
 	logger.tts(logTag, { text: text.slice(0, 50) + "...", voice: validatedVoice, speed, volume });

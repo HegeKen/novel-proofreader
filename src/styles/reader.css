@@ -1,0 +1,1004 @@
+/* ============================================================
+   阅读器
+   顶栏 / 正文滚动区 / 底部朗读控制 / 阅读设置浮层 / 音频播放条
+   ============================================================ */
+
+/* ── 面板骨架 ───────────────────────────────────────────── */
+.reader {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--bg);
+	color: var(--fg);
+}
+
+.reader--empty {
+	align-items: center;
+	justify-content: center;
+}
+
+/* ── 内部顶栏 ───────────────────────────────────────────── */
+.reader-topbar {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex: none;
+	height: 44px;
+	padding: 0 var(--sp-3);
+	border-bottom: 1px solid var(--line);
+	background: var(--surface);
+}
+
+.reader-chapter-trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	min-width: 0;
+	max-width: 45%;
+	height: var(--control-h-sm);
+	padding: 0 var(--sp-2);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-base);
+	font-weight: 600;
+	color: var(--fg);
+	transition: background var(--duration) var(--ease);
+}
+
+.reader-chapter-trigger:hover {
+	background: var(--surface-hover);
+}
+
+.reader-chapter-title {
+	min-width: 0;
+}
+
+.reader-chapter-caret {
+	flex: none;
+	color: var(--fg-3);
+}
+
+.reader-topbar-meta {
+	flex: none;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.reader-mode-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex: none;
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+}
+
+.reader-mode-label {
+	white-space: nowrap;
+}
+
+.reader-topbar-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	margin-left: auto;
+	flex: none;
+}
+
+.reader-topbar-progress {
+	height: 2px;
+	flex: none;
+	border-radius: 0;
+	background: var(--line);
+}
+
+/* ── 正文滚动区 ─────────────────────────────────────────── */
+.reader-body {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--sp-4) var(--sp-4) var(--sp-8);
+	background: var(--bg);
+	-webkit-overflow-scrolling: touch;
+}
+
+.reader-body.is-reading {
+	/* 底部预留浮动控制栏的高度，避免遮挡最后几行正文 */
+	padding: var(--sp-10) var(--sp-8) 132px;
+	background: var(--reading-bg);
+	color: var(--text-color, var(--reading-text));
+}
+
+/* 翻页动效：纯色遮罩横扫，不使用渐变 */
+.reader-flip {
+	position: absolute;
+	inset: 0;
+	z-index: var(--z-raised);
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.reader-flip::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 35%;
+	background: var(--scrim-soft);
+	animation: reader-flip-sweep 420ms var(--ease) forwards;
+}
+
+.reader-flip.is-prev::after {
+	animation-direction: reverse;
+}
+
+@keyframes reader-flip-sweep {
+	from {
+		transform: translateX(-100%);
+		opacity: 0.8;
+	}
+	to {
+		transform: translateX(300%);
+		opacity: 0;
+	}
+}
+
+/* ── 段落选择提示 ───────────────────────────────────────── */
+.reader-hint {
+	position: sticky;
+	top: 0;
+	z-index: var(--z-sticky);
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	margin-bottom: var(--sp-3);
+	padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3);
+	border: 1px solid var(--accent-line);
+	border-radius: var(--r-md);
+	background: var(--surface);
+}
+
+.reader-hint-text {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex: 1;
+	min-width: 0;
+	font-size: var(--fs-sm);
+	line-height: 1.5;
+	color: var(--fg-2);
+}
+
+.reader-hint-text svg {
+	flex: none;
+	color: var(--accent);
+}
+
+/* ── 段落 ───────────────────────────────────────────────── */
+.reader-paragraph {
+	position: relative;
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-3);
+	padding: var(--sp-2);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-md);
+	line-height: 1.75;
+	color: var(--fg);
+	transition: background var(--duration) var(--ease);
+}
+
+.reader-body.is-reading .reader-paragraph {
+	max-width: none;
+	margin: 0;
+	padding: var(--sp-2) var(--sp-4);
+	font-family: var(--font-reading);
+	font-size: var(--font-size);
+	line-height: var(--line-height);
+	color: var(--text-color, inherit);
+}
+
+.reader-paragraph.is-highlighted {
+	background: var(--surface-2);
+}
+
+.reader-paragraph.is-highlighted::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: var(--sp-2);
+	bottom: var(--sp-2);
+	width: 2px;
+	border-radius: var(--r-full);
+	background: var(--accent);
+}
+
+.reader-paragraph.is-tts {
+	background: var(--accent-soft);
+}
+
+.reader-paragraph.is-start {
+	background: var(--accent-soft);
+}
+
+.reader-paragraph.is-start .reader-text {
+	color: var(--accent);
+}
+
+.reader-paragraph.is-start:hover,
+.reader-paragraph.is-clickable.is-start:hover {
+	background: var(--accent-soft);
+}
+
+.reader-paragraph.is-clickable {
+	cursor: pointer;
+}
+
+.reader-paragraph.is-clickable:hover {
+	background: var(--surface-hover);
+}
+
+.reader-paragraph.is-editing {
+	background: var(--surface-2);
+}
+
+/* 校对应用动效：旧文本红、新文本绿 */
+.reader-paragraph.is-anim-highlight-old,
+.reader-paragraph.is-anim-replacing {
+	background: var(--red-soft);
+}
+
+.reader-paragraph.is-anim-highlight-new {
+	background: var(--green-soft);
+}
+
+.reader-text {
+	display: block;
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.reader-body.is-reading .reader-text {
+	text-indent: var(--text-indent);
+}
+
+.reader-line-no {
+	display: inline-flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex: none;
+	align-self: flex-start;
+	width: 2.25rem;
+	min-height: 22px;
+	margin-top: 2px;
+	padding: 0 var(--sp-1);
+	border-radius: var(--r-xs);
+	font-size: var(--fs-2xs);
+	font-variant-numeric: tabular-nums;
+	color: var(--fg-3);
+	transition:
+		background var(--duration) var(--ease),
+		color var(--duration) var(--ease);
+}
+
+.reader-line-no:hover {
+	background: var(--surface-hover);
+	color: var(--fg-2);
+}
+
+.reader-line-no.is-start {
+	color: var(--accent);
+}
+
+.reader-mark {
+	border-radius: var(--r-xs);
+	padding: 0 1px;
+}
+
+.reader-mark.is-old {
+	color: var(--red);
+	border-bottom: 2px solid var(--red);
+}
+
+.reader-mark.is-new {
+	color: var(--green);
+	border-bottom: 2px solid var(--green);
+}
+
+.reader-line-editor {
+	flex: 1;
+	min-width: 0;
+	width: 100%;
+	padding: var(--sp-2);
+	border: 1px solid var(--accent);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	color: var(--fg);
+	font: inherit;
+	line-height: 1.75;
+	resize: none;
+}
+
+.reader-line-editor:focus {
+	box-shadow: var(--shadow-glow);
+}
+
+/* ── 章节导航（桌面端阅读区底部）────────────────────────── */
+.reader-chapter-nav {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: var(--sp-2);
+	flex: none;
+	padding: var(--sp-2) var(--sp-3);
+	border-top: 1px solid var(--line);
+	background: var(--surface);
+}
+
+.reader-chapter-nav-btn {
+	justify-content: flex-start;
+	min-width: 0;
+	color: var(--fg-3);
+}
+
+.reader-chapter-nav-btn.is-next {
+	justify-content: flex-end;
+}
+
+.reader-chapter-nav-btn:hover:not(:disabled) {
+	color: var(--fg);
+}
+
+/* ── 底部控制条（桌面端右下角悬浮）──────────────────────── */
+.reader-dock {
+	position: absolute;
+	right: var(--sp-10);
+	bottom: var(--sp-10);
+	z-index: var(--z-sticky);
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+	width: max-content;
+	max-width: calc(100% - var(--sp-20));
+	padding: var(--sp-3);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-lg);
+	background: var(--surface);
+	box-shadow: var(--shadow-md);
+}
+
+.reader-playbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-3);
+	padding: var(--sp-1) var(--sp-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.reader-playbar-info {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	min-width: 0;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.reader-speaker {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	min-width: 0;
+	font-size: var(--fs-sm);
+	color: var(--fg);
+}
+
+.reader-playbar-time {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex: none;
+}
+
+.reader-time {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	font-variant-numeric: tabular-nums;
+}
+
+.reader-playbar-controls {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	flex: none;
+}
+
+.reader-play-toggle {
+	width: 32px;
+	padding: 0;
+}
+
+.reader-dock-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 3px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.reader-dock-actions::-webkit-scrollbar {
+	display: none;
+}
+
+.reader-dock-btn.ui-btn {
+	flex: none;
+	height: 32px;
+	padding: 0 var(--sp-3);
+	border: 1px solid transparent;
+	border-radius: calc(var(--r-md) - 2px);
+	background: transparent;
+	color: var(--fg-2);
+	font-size: var(--fs-sm);
+	font-weight: 500;
+}
+
+.reader-dock-btn.ui-btn:hover:not(:disabled) {
+	background: var(--surface-hover);
+	border-color: transparent;
+	color: var(--fg);
+}
+
+.reader-dock-btn.ui-btn.is-active {
+	background: var(--accent-soft);
+	border-color: transparent;
+	color: var(--accent);
+}
+
+.reader-dock-btn.ui-btn.is-busy {
+	border-color: transparent;
+	color: var(--fg-2);
+	opacity: 0.75;
+}
+
+.reader-dock-btn.ui-btn.is-waiting {
+	border-color: transparent;
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.reader-dock-progress {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 0 var(--sp-1);
+}
+
+.reader-dock-progress-info {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-xs);
+	font-weight: 500;
+	color: var(--fg-2);
+}
+
+.reader-dock-progress-info .num {
+	color: var(--accent);
+	font-weight: 600;
+}
+
+.reader-dock-progress-time {
+	margin-left: auto;
+	color: var(--fg-3);
+	font-weight: 400;
+}
+
+.reader-dock-progress-bar {
+	height: 5px;
+	border: 1px solid var(--line);
+}
+
+/* ── 设置浮层（语音 / 阅读）────────────────────────────── */
+.reader-popover {
+	display: flex;
+	flex-direction: column;
+	width: min(340px, calc(100vw - 24px));
+	padding: 0;
+}
+
+.reader-popover-head {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex: none;
+	padding: var(--sp-3);
+	border-bottom: 1px solid var(--line);
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.reader-popover-head svg {
+	color: var(--accent);
+}
+
+.reader-popover-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-4);
+	padding: var(--sp-3);
+	max-height: min(60vh, 460px);
+	overflow-y: auto;
+}
+
+.reader-setting {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+}
+
+.reader-setting-label {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-sm);
+	font-weight: 500;
+	color: var(--fg-2);
+}
+
+.reader-setting-control {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+}
+
+.reader-setting-control.is-stack {
+	flex-direction: column;
+	align-items: stretch;
+	gap: var(--sp-2);
+}
+
+.reader-setting-control.is-between {
+	justify-content: space-between;
+}
+
+.reader-setting-value {
+	flex: none;
+	min-width: 44px;
+	text-align: right;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.reader-setting-hint {
+	font-size: var(--fs-xs);
+	line-height: 1.5;
+	color: var(--fg-3);
+}
+
+.reader-number-field {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+}
+
+.reader-number-input {
+	width: 68px;
+	text-align: center;
+}
+
+/* 阅读主题色板 */
+.reader-theme-grid {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: var(--sp-2);
+}
+
+.reader-theme-swatch {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	aspect-ratio: 1;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-xs);
+	font-weight: 600;
+	transition:
+		border-color var(--duration) var(--ease),
+		box-shadow var(--duration) var(--ease);
+}
+
+.reader-theme-swatch:hover {
+	border-color: var(--fg-3);
+}
+
+.reader-theme-swatch.is-active {
+	border-color: var(--accent);
+	box-shadow: var(--shadow-glow);
+}
+
+.reader-theme-swatch--custom {
+	flex: none;
+	width: 28px;
+	height: 24px;
+	aspect-ratio: auto;
+}
+
+.reader-color-row {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+}
+
+.reader-color-field {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.reader-color-input {
+	width: 30px;
+	height: 24px;
+	padding: 0;
+	border-radius: var(--r-sm);
+	cursor: pointer;
+	background: transparent;
+}
+
+.reader-color-input::-webkit-color-swatch-wrapper {
+	padding: 0;
+}
+
+.reader-color-input::-webkit-color-swatch {
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-xs);
+}
+
+/* ── 目录弹窗 ───────────────────────────────────────────── */
+.reader-chapter-dialog-body {
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+	overflow: hidden;
+}
+
+.reader-chapter-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--sp-2);
+}
+
+.reader-chapter-item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	padding: 0 var(--sp-1);
+	border-radius: var(--r-sm);
+	transition: background var(--duration) var(--ease);
+}
+
+.reader-chapter-item:hover {
+	background: var(--surface-hover);
+}
+
+.reader-chapter-item.is-active {
+	background: var(--surface-2);
+}
+
+.reader-chapter-pick {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex: 1;
+	min-width: 0;
+	height: 34px;
+	padding: 0 var(--sp-2);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-base);
+	color: var(--fg-2);
+	text-align: left;
+}
+
+.reader-chapter-item.is-active .reader-chapter-pick {
+	color: var(--fg);
+	font-weight: 500;
+}
+
+.reader-chapter-index {
+	flex: none;
+	width: 2rem;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.reader-chapter-name {
+	flex: 1;
+	min-width: 0;
+}
+
+.reader-chapter-ai {
+	flex: none;
+	color: var(--fg-3);
+}
+
+.reader-suggest {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+	margin: var(--sp-1) var(--sp-2) var(--sp-2);
+	padding: var(--sp-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+}
+
+.reader-suggest-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-2);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.reader-suggest-item {
+	display: block;
+	width: 100%;
+	padding: var(--sp-2);
+	border-radius: var(--r-xs);
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+	text-align: left;
+	transition:
+		background var(--duration) var(--ease),
+		color var(--duration) var(--ease);
+}
+
+.reader-suggest-item:hover {
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+/* 章节衔接按钮：跟在章节标题行右侧，弱化常驻、悬停强调 */
+.reader-bridge-btn {
+	flex: none;
+	height: 26px;
+	padding: 0 var(--sp-3);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.reader-bridge-btn:hover:not(:disabled) {
+	color: var(--accent);
+	background: var(--accent-soft);
+	border-color: transparent;
+}
+
+/* ── 搜索弹窗 ───────────────────────────────────────────── */
+.reader-search-bar {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	margin-bottom: var(--sp-3);
+}
+
+.reader-search-count {
+	flex: none;
+	min-width: 44px;
+	text-align: center;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.reader-search-results {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+	max-height: 46vh;
+	overflow-y: auto;
+}
+
+.reader-search-result {
+	display: block;
+	width: 100%;
+	padding: var(--sp-3);
+	border: 1px solid transparent;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-base);
+	line-height: 1.6;
+	color: var(--fg-2);
+	text-align: left;
+	transition:
+		background var(--duration) var(--ease),
+		color var(--duration) var(--ease),
+		border-color var(--duration) var(--ease);
+}
+
+.reader-search-result:hover {
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+.reader-search-result.is-current {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+	color: var(--fg);
+}
+
+/* ── 弹窗正文 ───────────────────────────────────────────── */
+.reader-dialog-text {
+	font-size: var(--fs-base);
+	line-height: 1.7;
+	color: var(--fg-2);
+}
+
+.reader-bridge-text {
+	max-height: 40vh;
+	margin-top: var(--sp-3);
+	padding: var(--sp-3);
+	overflow-y: auto;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	font-family: var(--font-reading);
+	font-size: var(--fs-base);
+	line-height: 1.8;
+	color: var(--fg);
+	white-space: pre-wrap;
+}
+
+/* ── 音频播放条 ─────────────────────────────────────────── */
+.audio-player {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	padding: var(--sp-1) var(--sp-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.audio-play {
+	flex: none;
+	width: var(--control-h-sm);
+	padding: 0;
+}
+
+.audio-time {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	flex: none;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.audio-time em {
+	font-style: normal;
+	color: var(--fg-3);
+}
+
+.audio-seek {
+	flex: 1;
+	min-width: 0;
+	height: 18px;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
+
+.audio-seek:disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+
+.audio-ref-status {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.audio-ref-status.is-error {
+	color: var(--red);
+}
+
+/* ── 窄屏适配 ───────────────────────────────────────────── */
+@media (max-width: 960px) {
+	.reader-topbar {
+		height: 40px;
+		padding: 0 var(--sp-2);
+		gap: var(--sp-1);
+	}
+
+	.reader-chapter-trigger {
+		max-width: 50%;
+	}
+
+	.reader-mode-label,
+	.reader-topbar .reader-btn-label {
+		display: none;
+	}
+
+	.reader-body {
+		padding: var(--sp-3) var(--sp-3) var(--sp-6);
+	}
+
+	.reader-body.is-reading {
+		padding: var(--sp-6) var(--sp-4) var(--sp-10);
+	}
+
+	.reader-dock {
+		/* 移动端恢复为贴底通栏，不做右下角悬浮 */
+		position: static;
+		right: auto;
+		bottom: auto;
+		width: auto;
+		max-width: none;
+		border: none;
+		border-top: 1px solid var(--line);
+		border-radius: 0;
+		box-shadow: none;
+		padding: var(--sp-3) var(--sp-3) calc(var(--sp-3) + env(safe-area-inset-bottom));
+		gap: var(--sp-3);
+	}
+
+	.reader-dock-actions {
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		gap: 2px;
+		overflow: visible;
+	}
+
+	.reader-dock-btn.ui-btn {
+		flex-direction: column;
+		gap: 3px;
+		height: auto;
+		min-height: 48px;
+		padding: 6px 2px;
+		font-size: var(--fs-2xs);
+		line-height: 1.1;
+	}
+
+	.reader-dock .reader-btn-label {
+		display: inline-block;
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.reader-chapter-nav {
+		display: none;
+	}
+
+	.reader-popover {
+		width: calc(100vw - 24px);
+	}
+
+	.reader-dock-progress-time {
+		display: none;
+	}
+
+	.audio-player {
+		gap: var(--sp-1);
+	}
+}

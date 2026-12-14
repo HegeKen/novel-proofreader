@@ -6,6 +6,8 @@ import { useNovelStore } from "../stores/novelStore";
 import { useUIStore } from "../stores/uiStore";
 import { Icons } from "./Icons";
 import { Modal } from "./Modal";
+import { Button } from "./Button";
+import { Checkbox, Segmented } from "./ui";
 import { scanCJKVariants, type CJKVariantEntry } from "../utils/normalizeCJK";
 import { scanTraditionalChars, type TraditionalEntry } from "../utils/traditionalToSimplified";
 import { splitChapters } from "../utils/chapterSplit";
@@ -147,40 +149,66 @@ export function CJKVariantsModal({ open, onClose }: Props) {
 			onClose={onClose}
 			title="变体字 & 繁体字检查"
 			icon={<Icons.search size={16} />}
-			className="cjk-variants-modal"
-			bodyClassName="config-body-flush"
+			size="lg"
+			bodyClassName="ui-dialog-body--flush"
+			footer={
+				<>
+					<Button
+						variant="outline"
+						onClick={handleScan}
+						disabled={!currentNovel || scanning || replacing}
+					>
+						{scanning ? (
+							<><Icons.loader2 size={15} className="spin" /> 扫描中...</>
+						) : entries.length > 0 ? (
+							<><Icons.refreshCw size={15} /> 重新扫描</>
+						) : (
+							<><Icons.search size={15} /> 开始扫描</>
+						)}
+					</Button>
+					{entries.length > 0 && !scanning && (
+						<Button
+							variant="primary"
+							onClick={handleReplaceSelected}
+							disabled={replacing || selected.size === 0}
+						>
+							{replacing ? (
+								<><Icons.loader2 size={15} className="spin" /> 处理中...</>
+							) : (
+								<><Icons.checkCircle size={15} /> {isVariantTab ? `替换选中 (${selectedTotal} 处)` : `转为简体 (${selectedTotal} 处)`}</>
+							)}
+						</Button>
+					)}
+				</>
+			}
 		>
-			<div className="cjk-variants-tabs">
-				<button
-					className={`cjk-variants-tab ${isVariantTab ? "active" : ""}`}
-					onClick={() => switchTab("variant")}
-				>
-					<Icons.sparkle size={14} />
-					变体字检查
-				</button>
-				<button
-					className={`cjk-variants-tab ${isVariantTab ? "" : "active"}`}
-					onClick={() => switchTab("traditional")}
-				>
-					<Icons.typo size={14} />
-					繁体转简体
-				</button>
-			</div>
-			<div className="cjk-variants-body">
+			<div className="cjk">
+				<div className="cjk-tabs">
+					<Segmented
+						value={tab}
+						onChange={(v) => switchTab(v as TabKey)}
+						options={[
+							{ value: "variant", label: "变体字检查", icon: <Icons.sparkle size={14} /> },
+							{ value: "traditional", label: "繁体转简体", icon: <Icons.typo size={14} /> },
+						]}
+					/>
+				</div>
+
+				<div className="cjk-body">
 					{entries.length === 0 && !scanning && (
-						<div className="cjk-variants-empty">
+						<div className="cjk-empty">
 							<Icons.search size={24} />
 							{isVariantTab ? (
 								<p>点击下方"开始扫描"检查整本小说中的康熙变体字及半角字母/数字/符号</p>
 							) : (
 								<p>点击下方"开始扫描"检查整本小说中的繁体字，可勾选后转换为简体</p>
 							)}
-							{!currentNovel && <p className="text-muted">请先导入小说</p>}
+							{!currentNovel && <p className="cjk-empty-muted">请先导入小说</p>}
 						</div>
 					)}
 
 					{scanning && (
-						<div className="cjk-variants-scanning">
+						<div className="cjk-scanning">
 							<Icons.loader2 size={32} className="spin" />
 							<p>正在扫描...</p>
 						</div>
@@ -188,7 +216,7 @@ export function CJKVariantsModal({ open, onClose }: Props) {
 
 					{entries.length > 0 && !scanning && (
 						<>
-							<div className="cjk-variants-summary">
+							<div className="cjk-summary">
 								{isVariantTab ? (
 									<>共发现 <strong>{entries.length}</strong> 种变体字，
 									总计 <strong>{totalCount}</strong> 处</>
@@ -197,71 +225,51 @@ export function CJKVariantsModal({ open, onClose }: Props) {
 									总计 <strong>{totalCount}</strong> 处</>
 								)}
 							</div>
-							<div className="cjk-variants-table">
-								<div className="cjk-variants-table-header">
-									<label className="col-check">
-										<input
-											type="checkbox"
+							<div className="cjk-table">
+								<div className={`cjk-table-header${isVariantTab ? "" : " cjk-table-header--no-block"}`}>
+									<span className="cjk-col-check">
+										<Checkbox
 											checked={allSelected}
-											onChange={toggleAll}
+											onCheckedChange={toggleAll}
 											aria-label="全选"
 										/>
-									</label>
-									<span className="col-variant">{isVariantTab ? "变体字" : "繁体字"}</span>
-									<span className="col-codepoint">码点</span>
-									<span className="col-standard">{isVariantTab ? "标准字" : "简体字"}</span>
-									<span className="col-count">次数</span>
-									{isVariantTab && <span className="col-block">区块</span>}
+									</span>
+									<span className="cjk-col-variant">{isVariantTab ? "变体字" : "繁体字"}</span>
+									<span className="cjk-col-codepoint">码点</span>
+									<span className="cjk-col-standard">{isVariantTab ? "标准字" : "简体字"}</span>
+									<span className="cjk-col-count">次数</span>
+									{isVariantTab && <span className="cjk-col-block">区块</span>}
 								</div>
-								{entries.map((entry, idx) => (
-									<div key={idx} className="cjk-variants-table-row">
-										<label className="col-check">
-											<input
-												type="checkbox"
-												checked={selected.has(entry.variant)}
-												onChange={() => toggleEntry(entry.variant)}
-											/>
-										</label>
-										<span className="col-variant variant-char">{entry.variant}</span>
-										<span className="col-codepoint code">{entry.codePoint}</span>
-										<span className="col-standard standard-char">{entry.standard}</span>
-										<span className="col-count count-num">{entry.count}</span>
-										{isVariantTab && (
-											<span className="col-block block-tag">
-												{blockLabels[(entry as CJKVariantEntry).block] || (entry as CJKVariantEntry).block}
+								<div className="cjk-table-body">
+									{entries.map((entry, idx) => (
+										<div
+											key={idx}
+											className={`cjk-table-row${isVariantTab ? "" : " cjk-table-row--no-block"}`}
+										>
+											<span className="cjk-col-check">
+												<Checkbox
+													checked={selected.has(entry.variant)}
+													onCheckedChange={() => toggleEntry(entry.variant)}
+													aria-label={`选择 ${entry.variant}`}
+												/>
 											</span>
-										)}
-									</div>
-								))}
+											<span className="cjk-col-variant cjk-char">{entry.variant}</span>
+											<span className="cjk-col-codepoint cjk-code">{entry.codePoint}</span>
+											<span className="cjk-col-standard cjk-char">{entry.standard}</span>
+											<span className="cjk-col-count cjk-num">{entry.count}</span>
+											{isVariantTab && (
+												<span className="cjk-col-block cjk-block-tag">
+													{blockLabels[(entry as CJKVariantEntry).block] || (entry as CJKVariantEntry).block}
+												</span>
+											)}
+										</div>
+									))}
+								</div>
 							</div>
 						</>
 					)}
 				</div>
-
-				<div className="config-footer">
-						<button className="btn" onClick={handleScan} disabled={!currentNovel || scanning || replacing}>
-							{scanning ? (
-								<><Icons.loader2 size={16} className="spin" /> 扫描中...</>
-							) : entries.length > 0 ? (
-								<><Icons.refreshCw size={16} /> 重新扫描</>
-							) : (
-								<><Icons.search size={16} /> 开始扫描</>
-							)}
-						</button>
-						{entries.length > 0 && !scanning && (
-							<button
-								className="btn"
-								onClick={handleReplaceSelected}
-								disabled={replacing || selected.size === 0}
-							>
-								{replacing ? (
-									<><Icons.loader2 size={16} className="spin" /> 处理中...</>
-								) : (
-									<><Icons.checkCircle size={16} /> {isVariantTab ? `替换选中 (${selectedTotal} 处)` : `转为简体 (${selectedTotal} 处)`}</>
-								)}
-							</button>
-						)}
-					</div>
+			</div>
 		</Modal>
 	);
 }

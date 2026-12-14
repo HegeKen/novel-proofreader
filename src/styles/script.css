@@ -1,0 +1,816 @@
+/* ============================================================
+   剧本改编面板
+   面板头部 / 提示词输入 / 结果摘要 / 角色音色 / 剧本渲染
+   全部使用 design-tokens.css 变量；细边框分层，无渐变/毛玻璃/发光
+   ============================================================ */
+
+/* ── 面板骨架 ───────────────────────────────────────────── */
+.script-panel {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	height: 100%;
+	overflow: hidden;
+	background: var(--surface);
+}
+
+.script-panel--empty {
+	align-items: center;
+	justify-content: center;
+	padding: var(--sp-6);
+}
+
+.script-panel--empty .ui-empty {
+	max-width: 320px;
+}
+
+.script-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	flex: none;
+	padding: var(--sp-5) var(--sp-6);
+	border-bottom: 1px solid var(--line);
+	background: var(--surface);
+}
+
+.script-header-title {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	margin: 0;
+	min-width: 0;
+	font-size: var(--fs-md);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.script-header-title svg {
+	flex: none;
+	color: var(--accent);
+}
+
+.script-chapter {
+	flex: none;
+	max-width: 50%;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.script-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-6);
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--sp-6);
+}
+
+.script-section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+}
+
+.script-section-label {
+	font-size: var(--fs-sm);
+	font-weight: 500;
+	color: var(--fg-2);
+}
+
+.script-prompt-input.ui-textarea {
+	min-height: 96px;
+	font-size: var(--fs-sm);
+	line-height: 1.65;
+	font-family: var(--font-ui);
+}
+
+.script-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-4);
+}
+
+.script-generate-btn {
+	width: 100%;
+}
+
+.script-error {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-3);
+	padding: var(--sp-5) var(--sp-6);
+	border: 1px solid rgba(var(--red-rgb), 0.4);
+	border-radius: var(--r-md);
+	background: var(--red-soft);
+	color: var(--red);
+	font-size: var(--fs-sm);
+	line-height: 1.55;
+	word-break: break-word;
+}
+
+.script-error svg {
+	flex: none;
+	margin-top: 2px;
+}
+
+/* ── 结果区域 ───────────────────────────────────────────── */
+.script-result-wrapper {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	gap: var(--sp-6);
+}
+
+.script-result-wrapper > .ui-empty {
+	margin: auto 0;
+}
+
+.script-result-content {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-6);
+	min-width: 0;
+}
+
+.script-result-summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--sp-4);
+	padding: var(--sp-5) var(--sp-6);
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--surface-2);
+}
+
+.script-result-status {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.script-playing-badge {
+	font-weight: 500;
+}
+
+.script-tts-controls {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+}
+
+.script-tts-btn.is-active {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+/* ── 角色音色设置 ───────────────────────────────────────── */
+.script-voice-panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+	padding: var(--sp-6);
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--surface-2);
+}
+
+.script-voice-header {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: var(--sp-4);
+}
+
+.script-voice-title {
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.script-voice-hint {
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.script-voice-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+}
+
+.script-voice-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-5);
+	min-width: 0;
+}
+
+.script-voice-name {
+	flex: 1;
+	min-width: 0;
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.script-voice-select {
+	flex: none;
+	width: 156px;
+}
+
+.script-voice-select .ui-select-trigger {
+	height: var(--control-h-sm);
+	padding: 0 var(--sp-2);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-sm);
+}
+
+.script-segment {
+	min-width: 0;
+}
+
+.script-export-bar {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+	padding-top: var(--sp-5);
+	border-top: 1px solid var(--line);
+}
+
+/* ── 剧本渲染器 ─────────────────────────────────────────── */
+.script-renderer {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-8);
+	min-width: 0;
+	font-size: var(--fs-base);
+	color: var(--fg);
+	line-height: 1.65;
+}
+
+.script-scene-unnamed {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+	min-width: 0;
+}
+
+/* 章节标题 */
+.script-title-wrap {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-6);
+	padding: var(--sp-2) 0;
+}
+
+.script-title-divider {
+	flex: 1;
+	height: 1px;
+	background: var(--line);
+}
+
+.script-title {
+	flex: none;
+	max-width: 80%;
+	font-size: var(--fs-lg);
+	font-weight: 600;
+	color: var(--fg);
+	letter-spacing: 0.02em;
+	text-align: center;
+	word-break: break-word;
+}
+
+/* Markdown 标题 */
+.script-md-header {
+	margin: 0;
+	font-weight: 600;
+	color: var(--fg);
+	line-height: 1.4;
+	word-break: break-word;
+}
+
+.script-md-h1 {
+	font-size: var(--fs-xl);
+}
+
+.script-md-h2 {
+	font-size: var(--fs-lg);
+}
+
+.script-md-h3 {
+	font-size: var(--fs-md);
+}
+
+.script-md-h4 {
+	font-size: var(--fs-base);
+}
+
+.script-md-h5 {
+	font-size: var(--fs-base);
+	color: var(--fg-2);
+}
+
+.script-md-h6 {
+	font-size: var(--fs-sm);
+	color: var(--fg-3);
+}
+
+.script-md-header-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+	margin-top: var(--sp-5);
+	padding-left: var(--sp-6);
+	border-left: 2px solid var(--line);
+	min-width: 0;
+}
+
+/* 场景卡片 */
+.script-scene-card {
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--surface);
+	overflow: hidden;
+}
+
+.script-scene-card-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	padding: var(--sp-5) var(--sp-6);
+	border-bottom: 1px solid var(--line);
+	background: var(--surface-2);
+}
+
+.script-scene-header-left {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-4);
+	min-width: 0;
+}
+
+.script-scene-badge {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	height: 20px;
+	padding: 0 var(--sp-3);
+	border: 1px solid var(--accent-line);
+	border-radius: var(--r-badge);
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: var(--fs-xs);
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.script-scene-card-title {
+	min-width: 0;
+	font-size: var(--fs-base);
+	font-weight: 600;
+	color: var(--fg);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.script-scene-card-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+	padding: var(--sp-6);
+	min-width: 0;
+}
+
+.script-scene-meta {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+	padding: var(--sp-5) var(--sp-6);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.script-scene-meta-row {
+	display: grid;
+	grid-template-columns: 64px minmax(0, 1fr);
+	align-items: start;
+	gap: var(--sp-4);
+	font-size: var(--fs-sm);
+}
+
+.script-scene-meta-label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	line-height: 1.7;
+	white-space: nowrap;
+}
+
+.script-scene-meta-value {
+	min-width: 0;
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+	line-height: 1.7;
+	word-break: break-word;
+}
+
+/* 对话行 */
+.script-dialogue {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-5);
+	padding: var(--sp-5) var(--sp-6);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	cursor: pointer;
+	transition:
+		background var(--duration) var(--ease),
+		border-color var(--duration) var(--ease);
+}
+
+.script-dialogue:hover {
+	background: var(--surface-hover);
+	border-color: var(--line-strong);
+}
+
+.script-dialogue-active {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+}
+
+.script-dialogue-avatar {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 34px;
+	height: 34px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	background: var(--surface-3);
+	color: var(--fg-2);
+	font-size: var(--fs-md);
+	font-weight: 600;
+	line-height: 1;
+	user-select: none;
+}
+
+.script-dialogue-content {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+	flex: 1;
+	min-width: 0;
+}
+
+.script-dialogue-header {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-4);
+	min-width: 0;
+}
+
+.script-character-name {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-base);
+	font-weight: 600;
+	color: var(--fg);
+	word-break: break-word;
+}
+
+.script-voice-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: var(--r-xs);
+	background: var(--accent-soft);
+	color: var(--accent);
+	flex: none;
+}
+
+.script-emotion {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	height: 20px;
+	padding: 0 var(--sp-3);
+	border-radius: var(--r-full);
+	background: var(--yellow-soft);
+	color: var(--yellow);
+	font-size: var(--fs-xs);
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.script-dialogue-index {
+	margin-left: auto;
+	flex: none;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.script-dialogue-text {
+	font-size: var(--fs-base);
+	line-height: 1.75;
+	color: var(--fg);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* 角色性别语义色 */
+.script-dialogue-avatar.script-gender-male {
+	border-color: rgba(var(--role-male-rgb), 0.4);
+	background: rgba(var(--role-male-rgb), 0.14);
+	color: var(--role-male);
+}
+
+.script-dialogue-avatar.script-gender-female {
+	border-color: rgba(var(--role-female-rgb), 0.4);
+	background: rgba(var(--role-female-rgb), 0.14);
+	color: var(--role-female);
+}
+
+.script-dialogue-avatar.script-gender-other {
+	border-color: rgba(var(--role-other-rgb), 0.4);
+	background: rgba(var(--role-other-rgb), 0.14);
+	color: var(--role-other);
+}
+
+.script-character-name.script-gender-male {
+	color: var(--role-male);
+}
+
+.script-character-name.script-gender-female {
+	color: var(--role-female);
+}
+
+.script-character-name.script-gender-other {
+	color: var(--role-other);
+}
+
+.script-character-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: var(--r-full);
+	background: var(--fg-3);
+}
+
+.script-character-dot.script-gender-male {
+	background: var(--role-male);
+}
+
+.script-character-dot.script-gender-female {
+	background: var(--role-female);
+}
+
+.script-character-dot.script-gender-other {
+	background: var(--role-other);
+}
+
+/* 动作描述 */
+.script-action {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-3);
+	font-size: var(--fs-sm);
+	line-height: 1.65;
+	color: var(--fg-2);
+}
+
+.script-action-icon {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	margin-top: 3px;
+	color: var(--fg-3);
+}
+
+.script-action-text {
+	flex: 1;
+	min-width: 0;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* 人物列表 */
+.script-character-list {
+	display: flex;
+	align-items: flex-start;
+	flex-wrap: wrap;
+	gap: var(--sp-4);
+	padding-top: var(--sp-1);
+}
+
+.script-character-list-label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex: none;
+	font-size: var(--fs-xs);
+	font-weight: 600;
+	color: var(--fg-3);
+	line-height: 24px;
+}
+
+.script-character-items {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+	flex: 1;
+	min-width: 0;
+}
+
+.script-character-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	height: 24px;
+	padding: 0 var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	background: var(--surface-2);
+	color: var(--fg-2);
+	font-size: var(--fs-xs);
+	white-space: nowrap;
+}
+
+/* 场景描述 / 转场 / 旁白 */
+.script-scene-description {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-4);
+	padding: var(--sp-4) var(--sp-5);
+	border-left: 2px solid var(--line-strong);
+	border-radius: 0 var(--r-sm) var(--r-sm) 0;
+	background: var(--surface-2);
+	font-size: var(--fs-sm);
+	line-height: 1.7;
+	color: var(--fg-2);
+}
+
+.script-scene-description svg {
+	flex: none;
+	margin-top: 3px;
+	color: var(--fg-3);
+}
+
+.script-scene-description span {
+	min-width: 0;
+	word-break: break-word;
+}
+
+.script-transition {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--sp-3);
+	padding: var(--sp-2) 0;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	letter-spacing: 0.1em;
+	text-align: center;
+}
+
+.script-transition svg {
+	flex: none;
+	color: var(--fg-3);
+}
+
+.script-narration {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-4);
+	padding: var(--sp-4) var(--sp-5);
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	font-size: var(--fs-sm);
+	line-height: 1.75;
+	color: var(--fg-2);
+	word-break: break-word;
+}
+
+.script-narration-prefix {
+	flex: none;
+	font-size: var(--fs-2xs);
+	line-height: 1.9;
+	color: var(--fg-3);
+}
+
+/* ── 移动端适配（≤960px）────────────────────────────────── */
+@media (max-width: 960px) {
+	.script-header {
+		padding: var(--sp-4) var(--sp-5);
+	}
+
+	.script-body {
+		padding: var(--sp-5);
+		gap: var(--sp-5);
+	}
+
+	.script-result-summary {
+		align-items: flex-start;
+		flex-direction: column;
+		padding: var(--sp-4) var(--sp-5);
+	}
+
+	.script-tts-controls {
+		width: 100%;
+	}
+
+	.script-voice-panel {
+		padding: var(--sp-5);
+	}
+
+	.script-voice-item {
+		gap: var(--sp-4);
+	}
+
+	.script-voice-select {
+		width: 136px;
+	}
+
+	.script-export-bar {
+		justify-content: stretch;
+	}
+
+	.script-export-bar .ui-btn {
+		flex: 1;
+	}
+
+	.script-title {
+		font-size: var(--fs-md);
+	}
+
+	.script-title-wrap {
+		gap: var(--sp-4);
+	}
+
+	.script-md-header-body {
+		padding-left: var(--sp-4);
+	}
+
+	.script-scene-card-header {
+		padding: var(--sp-4) var(--sp-5);
+	}
+
+	.script-scene-card-body {
+		padding: var(--sp-5);
+		gap: var(--sp-4);
+	}
+
+	.script-scene-meta {
+		padding: var(--sp-4) var(--sp-5);
+	}
+
+	.script-scene-meta-row {
+		grid-template-columns: 52px minmax(0, 1fr);
+		gap: var(--sp-3);
+	}
+
+	.script-dialogue {
+		gap: var(--sp-4);
+		padding: var(--sp-4) var(--sp-5);
+	}
+
+	.script-dialogue-avatar {
+		width: 30px;
+		height: 30px;
+		font-size: var(--fs-base);
+	}
+}

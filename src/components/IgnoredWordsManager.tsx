@@ -9,6 +9,8 @@ import { Icons } from "./Icons";
 import { Modal } from "./Modal";
 import { Select } from "./Select";
 import { EmptyState } from "./EmptyState";
+import { Button } from "./Button";
+import { IconButton, Input } from "./ui";
 import { ConfirmModal } from "./config/ConfirmModal";
 import { logger } from "../utils/logger";
 import type { DictionaryWord } from "../types";
@@ -172,23 +174,57 @@ export function IgnoredWordsManager({ onClose }: IgnoredWordsManagerProps) {
 	};
 
 	return (
-		<Modal
-			open
-			onClose={onClose}
-			title="词典管理"
-			icon={<Icons.settings size={16} />}
-		>
-			<div className="config-body">
-					<div className="config-section">
-						<div className="section-label">说明</div>
-						<p className="modal-description">
+		<>
+			<Modal
+				open
+				onClose={onClose}
+				title="词典管理"
+				icon={<Icons.settings size={16} />}
+				footer={
+					<>
+						<Button
+							variant="outline"
+							onClick={handleApplyReplacements}
+							disabled={replaceWords.length === 0}
+							title="将所有替换词应用到小说全文"
+						>
+							<Icons.checkAll size={15} />
+							<span>应用替换{replaceWords.length > 0 ? ` (${replaceWords.length})` : ""}</span>
+						</Button>
+						<Button variant="ghost" onClick={() => importInputRef.current?.click()} title="导入词典 JSON 文件">
+							<Icons.import size={15} />
+							<span>导入</span>
+						</Button>
+						<Button
+							variant="ghost"
+							onClick={handleExport}
+							disabled={dictionary.length === 0}
+							title="导出词典为 JSON 文件"
+						>
+							<Icons.download size={15} />
+							<span>导出</span>
+						</Button>
+						<Button variant="danger" onClick={handleClearAll} disabled={dictionary.length === 0}>
+							<Icons.trash2 size={15} />
+							<span>清空</span>
+						</Button>
+						<Button variant="primary" onClick={onClose}>
+							关闭
+						</Button>
+					</>
+				}
+			>
+				<div className="dict-body">
+					<div className="dict-section">
+						<div className="dict-section-label">说明</div>
+						<p className="ui-dialog-description">
 							管理小说《{novel?.name ?? "未知"}》的词典。忽略词在校对时跳过；替换词可一键应用到全文。
 						</p>
 					</div>
 
-					<div className="config-section">
-						<div className="section-label">添加词条</div>
-						<div className="word-add-row">
+					<div className="dict-section">
+						<div className="dict-section-label">添加词条</div>
+						<div className="dict-add-row">
 							<Select
 								value={wordType}
 								onChange={(v) => setWordType(v as DictionaryWord["type"])}
@@ -196,68 +232,66 @@ export function IgnoredWordsManager({ onClose }: IgnoredWordsManagerProps) {
 									{ value: "ignore", label: "忽略词" },
 									{ value: "replace", label: "替换词" },
 								]}
-								className="word-type-select"
+								className="dict-type-select"
 							/>
-							<input
+							<Input
 								ref={inputRef}
 								type="text"
 								value={newWord}
 								onChange={(e) => setNewWord(e.target.value)}
 								onKeyDown={handleKeyDown}
 								placeholder={wordType === "replace" ? "输入要替换的文本..." : "输入要忽略的单词..."}
-								className="config-input word-input-flex"
+								className="dict-add-input"
 							/>
 							{wordType === "replace" && (
-								<input
+								<Input
 									type="text"
 									value={replacement}
 									onChange={(e) => setReplacement(e.target.value)}
 									onKeyDown={handleKeyDown}
 									placeholder="替换为..."
-									className="config-input word-input-flex"
+									className="dict-add-input"
 								/>
 							)}
-							<button
+							<Button
+								variant="primary"
 								onClick={handleAddWord}
 								disabled={!newWord.trim() || (wordType === "replace" && !replacement.trim())}
-								className="btn"
 							>
 								<Icons.plus size={14} />添加
-							</button>
+							</Button>
 						</div>
 					</div>
 
 					{dictionary.length > 0 ? (
-						<div className="config-section">
-							<div className="section-header">
-								<div className="section-label">词条列表 ({dictionary.length})</div>
-							</div>
-							<div className="words-grid">
-							{dictionary.map((entry) => (
-								<div key={entry.word} className="word-tag">
-									<span
-										className={`word-type-badge ${entry.type === "replace" ? "word-type-badge--replace" : ""}`}
-										title={entry.type === "ignore" ? "校对时忽略" : "可替换到全文"}
-									>
-										{entry.type === "replace" ? "替换" : "忽略"}
-									</span>
-										<span className="word-text">
+						<div className="dict-section">
+							<div className="dict-section-label">词条列表 ({dictionary.length})</div>
+							<div className="dict-words-grid">
+								{dictionary.map((entry) => (
+									<div key={entry.word} className="dict-word-tag">
+										<span
+											className={`dict-type-badge${entry.type === "replace" ? " is-replace" : ""}`}
+											title={entry.type === "ignore" ? "校对时忽略" : "可替换到全文"}
+										>
+											{entry.type === "replace" ? "替换" : "忽略"}
+										</span>
+										<span className="dict-word-text">
 											{entry.word}
 											{entry.type === "replace" && entry.replacement ? ` → ${entry.replacement}` : ""}
 										</span>
-										<button
-											className="word-remove"
+										<IconButton
+											size="sm"
+											label="移除"
 											onClick={() => removeDictionaryWord(currentNovelId, entry.word)}
-											title="移除"
 										>
 											<Icons.x size={14} />
-										</button>
+										</IconButton>
 									</div>
 								))}
 							</div>
 						</div>
 					) : (
-						<div className="config-section">
+						<div className="dict-section">
 							<EmptyState
 								icon={<Icons.search size={24} />}
 								message="词典为空"
@@ -270,7 +304,7 @@ export function IgnoredWordsManager({ onClose }: IgnoredWordsManagerProps) {
 						ref={importInputRef}
 						type="file"
 						accept=".json"
-						className="hidden-file-input"
+						className="sr-only"
 						onChange={(e) => {
 							const file = e.target.files?.[0];
 							if (file) handleImportFile(file);
@@ -278,45 +312,18 @@ export function IgnoredWordsManager({ onClose }: IgnoredWordsManagerProps) {
 						}}
 					/>
 				</div>
+			</Modal>
 
-				<div className="character-actions-fab-wrapper">
-					<button
-						className="btn"
-						onClick={handleApplyReplacements}
-						disabled={replaceWords.length === 0}
-						title="将所有替换词应用到小说全文"
-					>
-						<Icons.checkAll size={18} />
-						<span>应用替换{replaceWords.length > 0 ? ` (${replaceWords.length})` : ""}</span>
-					</button>
-					<button className="btn" onClick={() => importInputRef.current?.click()} title="导入词典 JSON 文件">
-						<Icons.import size={18} />
-						<span>导入</span>
-					</button>
-					<button className="btn" onClick={handleExport} disabled={dictionary.length === 0} title="导出词典为 JSON 文件">
-						<Icons.download size={18} />
-						<span>导出</span>
-					</button>
-					<button className="btn" onClick={handleClearAll} disabled={dictionary.length === 0}>
-						<Icons.trash2 size={18} />
-						<span>清空</span>
-					</button>
-					<button className="btn" onClick={onClose}>
-						<Icons.x size={18} />
-						<span>关闭</span>
-					</button>
-				</div>
-
-				<ConfirmModal
-					show={confirmModal.show}
-					title={confirmModal.title}
-					message={confirmModal.message}
-					danger
-					confirmText="确定"
-					cancelText="取消"
-					onConfirm={confirmModal.onConfirm}
-					onCancel={() => setConfirmModal((prev) => ({ ...prev, show: false }))}
-				/>
-		</Modal>
+			<ConfirmModal
+				show={confirmModal.show}
+				title={confirmModal.title}
+				message={confirmModal.message}
+				danger
+				confirmText="确定"
+				cancelText="取消"
+				onConfirm={confirmModal.onConfirm}
+				onCancel={() => setConfirmModal((prev) => ({ ...prev, show: false }))}
+			/>
+		</>
 	);
 }

@@ -8,7 +8,18 @@ import { useUIStore } from "../stores/uiStore";
 import { useConfigStore } from "../stores/configStore";
 import type { CharacterInfo, CharacterRelationship, CharacterRole, NovelCategory, NovelWorldbuilding, RelationType, NovelEvent } from "../types";
 import { Icons } from "./Icons";
-import { Select } from "./Select";
+import {
+	Button,
+	Checkbox,
+	Dialog,
+	Field,
+	Input,
+	Segmented,
+	Select,
+	Switch,
+	Textarea,
+} from "./ui";
+import { cn } from "../utils/cn";
 import { logger } from "../utils/logger";
 import { ConfirmModal } from "./config/ConfirmModal";
 import { loadCharacterConfigFromStorage, getCharacterConfigFileName } from "../utils/characterConfigStorage";
@@ -22,17 +33,21 @@ import { NovelEventModal } from "./NovelEventModal";
 import { formatDateTime } from "../utils/formatters";
 import { sendTaskNotification } from "../utils/notifications";
 import { RELATION_TYPE_OPTIONS, GENDER_OPTIONS, ROLE_OPTIONS, makeRelationPairKey } from "../utils/characterRoles";
+import { DIALECT_LABELS } from "../utils/emotionLexicon";
 import { RelationshipGraph } from "./RelationshipGraph";
 import type { RelationshipGraphHandle, RelationshipGraphAIState } from "./RelationshipGraph";
 import { CharacterCard } from "./character-settings/CharacterCard";
 import { CharacterEditForm } from "./character-settings/CharacterEditForm";
 import { audioCache, synthesizeSpeechWithVoice } from "../utils/ttsService";
 import { isTauriRuntime, saveCharacterVoiceReference, synthesizeLocalSpeech } from "../utils/localTts";
-import { buildVoiceDesignInstruction, externalVoiceForGender } from "../utils/ttsVoice";
+import { buildVoiceDesignInstruction, externalVoiceForGender, MIMO_VOICE_OPTIONS } from "../utils/ttsVoice";
+import { encodeWav } from "../utils/audiobook";
 import { useElapsedTime } from "../hooks/useElapsedTime";
 import { formatElapsedTime } from "../utils/formatters";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { CharacterSortingSection } from "./CharacterSortingSection";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { writeTextFile as writeTextFileFs } from "@tauri-apps/plugin-fs";
 
 interface CharacterSettingsProps {
 	novelId: string;
@@ -44,6 +59,52 @@ interface VoiceReferenceDraft {
 	characterId: string;
 	audio: ArrayBuffer;
 	url: string;
+}
+
+/** 构建参考音频的试听文本与音色指令，强化性别与年龄约束 */
+function buildVoiceReferenceScript(input: {
+	name?: string;
+	gender?: CharacterInfo["gender"];
+	age?: string;
+	designPrompt: string;
+	dialect?: string;
+}): { sampleText: string; instructions: string } {
+	const identityParts: string[] = [];
+	if (input.gender === "male") identityParts.push("男性");
+	else if (input.gender === "female") identityParts.push("女性");
+	const age = input.age?.trim();
+	if (age) identityParts.push(`年龄${age}`);
+	const identityText = identityParts.join("，");
+	const instructions = identityText
+		? [
+			identityText,
+			"声音必须严格符合该角色的性别与年龄特征",
+			input.designPrompt,
+			...(input.dialect ? [`说${input.dialect}`] : []),
+		].join("，")
+		: (buildVoiceDesignInstruction({
+			gender: input.gender ?? "other",
+			age: input.age,
+			voiceDesignPrompt: input.designPrompt,
+			dialect: input.dialect,
+		}) ?? input.designPrompt);
+	const sampleText = identityText
+		? `你好，我是 ${input.name || "这个角色"}，${identityText}。这段声音用于试听我的音色。 我的声音是这样的：${input.designPrompt}`
+		: `你好，我是 ${input.name || "这个角色"}, 这段声音用于试听我的音色。 我的声音是这样的：${input.designPrompt}`;
+	return { sampleText, instructions };
+}
+
+/** 将任意格式音频（MiMo 返回 mp3）解码并转成 16-bit WAV，供 Base TTS 参考音频保存 */
+async function decodeAudioToWav(audio: ArrayBuffer): Promise<ArrayBuffer> {
+	const ctx = new AudioContext();
+	try {
+		const decoded = await ctx.decodeAudioData(audio.slice(0));
+		const left = decoded.getChannelData(0);
+		const right = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : left;
+		return encodeWav(left, right, decoded.sampleRate);
+	} finally {
+		void ctx.close();
+	}
 }
 
 // 手动整理关系项组件
@@ -140,73 +201,55 @@ function OrganizeRelationItem({ rel, characters, novelId, onAdded }: OrganizeRel
 	};
 
 	return (
-		<div className="organize-relation-item">
-			<div className="organize-relation-desc">
+		<div className="char-rel-item">
+			<div className="char-rel-desc">
 				<Icons.userRound size={14} />
 				<span>{rel.description || `${rel.sourceName || '未知'} -- ${rel.targetName || '未知'}`}</span>
 			</div>
-			<div className="organize-relation-form">
-				<div className="organize-relation-row">
-					<div className="organize-relation-field">
-							<label>源角色</label>
-							<Select
-								value={sourceId}
-								onChange={setSourceId}
-								placeholder="选择角色..."
-								options={characters.map((char) => ({ value: char.id, label: char.name }))}
-							/>
-						</div>
-						<div className="organize-relation-arrow">
-							<Icons.chevronRight size={16} />
-						</div>
-						<div className="organize-relation-field">
-							<label>目标角色</label>
-							<Select
-								value={targetId}
-								onChange={setTargetId}
-								placeholder="选择角色..."
-								options={characters.map((char) => ({ value: char.id, label: char.name }))}
-							/>
-						</div>
-				</div>
-				<div className="organize-relation-row">
-					<div className="organize-relation-field">
-							<label>关系类型</label>
-							<Select
-								value={relationType}
-								onChange={(v) => setRelationType(v as RelationType)}
-								options={RELATION_TYPE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
-							/>
-						</div>
-					<div className="organize-relation-field">
-						<label>源对目标的称呼</label>
-						<input
-							type="text"
+			<div className="char-rel-form">
+				<div className="char-form-grid">
+					<Field label="源角色">
+						<Select
+							value={sourceId}
+							onChange={setSourceId}
+							placeholder="选择角色…"
+							options={characters.map((char) => ({ value: char.id, label: char.name }))}
+						/>
+					</Field>
+					<Field label="目标角色">
+						<Select
+							value={targetId}
+							onChange={setTargetId}
+							placeholder="选择角色…"
+							options={characters.map((char) => ({ value: char.id, label: char.name }))}
+						/>
+					</Field>
+					<Field label="关系类型">
+						<Select
+							value={relationType}
+							onChange={(v) => setRelationType(v as RelationType)}
+							options={RELATION_TYPE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+						/>
+					</Field>
+					<Field label="源对目标的称呼">
+						<Input
 							value={sourceNickname}
 							onChange={(e) => setSourceNickname(e.target.value)}
 							placeholder="如：老公、妻子"
-							className="form-input"
 						/>
-					</div>
-					<div className="organize-relation-field">
-						<label>目标对源的称呼</label>
-						<input
-							type="text"
+					</Field>
+					<Field label="目标对源的称呼">
+						<Input
 							value={targetNickname}
 							onChange={(e) => setTargetNickname(e.target.value)}
 							placeholder="如：老婆、丈夫"
-							className="form-input"
 						/>
-					</div>
+					</Field>
 				</div>
-				<button
-					className="btn btn-sm"
-					onClick={handleAdd}
-					disabled={isAdded}
-				>
+				<Button size="sm" onClick={handleAdd} disabled={isAdded}>
 					{isAdded ? <Icons.check size={14} /> : <Icons.plus size={14} />}
-					{isAdded ? "已添加" : "添加关系"}
-				</button>
+					<span>{isAdded ? "已添加" : "添加关系"}</span>
+				</Button>
 			</div>
 		</div>
 	);
@@ -323,141 +366,109 @@ function MergeConfigPanel({ sourceChars, onExecute, onBack }: MergeConfigPanelPr
 	};
 
 	return (
-		<div className="merge-config-panel">
-			<div className="merge-source-info">
-				<span className="merge-source-label">合并来源：</span>
-				{sourceChars.map(c => c.name).join(", ")}
+		<div className="char-form">
+			<div className="char-merge-source">
+				<span className="char-merge-source-label">合并来源</span>
+				<span>{sourceChars.map(c => c.name).join("、")}</span>
 			</div>
 
-			<div className="merge-config-form">
-				<div className="form-field">
-					<label>角色名称</label>
-					<input
-						type="text"
-						className="config-input"
+			<div className="char-form-grid">
+				<Field label="角色名称" className="char-form-span">
+					<Input
 						value={mergedName}
 						onChange={(e) => setMergedName(e.target.value)}
 						placeholder="输入合并后的角色名称"
 					/>
-				</div>
-
-				<div className="grid grid-cols-2 gap-3">
-					<div className="form-field">
-						<label>性别</label>
-						<Select
-							value={mergedGender}
-							onChange={(v) => setMergedGender(v as "male" | "female" | "other")}
-							options={GENDER_OPTIONS}
-						/>
-					</div>
-					<div className="form-field">
-						<label>角色类型</label>
-						<Select
-							value={mergedRole || ""}
-							onChange={(v) => setMergedRole(v ? (v as CharacterRole) : undefined)}
-							options={ROLE_OPTIONS}
-						/>
-					</div>
-				</div>
-
-				<div className="form-field">
-					<label>音色</label>
+				</Field>
+				<Field label="性别">
+					<Select
+						value={mergedGender}
+						onChange={(v) => setMergedGender(v as "male" | "female" | "other")}
+						options={GENDER_OPTIONS}
+					/>
+				</Field>
+				<Field label="角色类型">
+					<Select
+						value={mergedRole || ""}
+						onChange={(v) => setMergedRole(v ? (v as CharacterRole) : undefined)}
+						options={ROLE_OPTIONS}
+					/>
+				</Field>
+				<Field label="音色">
 					<Select
 						value={mergedVoice || ""}
 						onChange={(v) => setMergedVoice(v as string)}
 						options={[
 							{ value: "", label: "默认" },
-							{ value: "冰糖", label: "冰糖 (女)" },
-							{ value: "茉莉", label: "茉莉 (女)" },
-							{ value: "苏打", label: "苏打 (男)" },
-							{ value: "白桦", label: "白桦 (男)" },
-							{ value: "Mia", label: "Mia (女)" },
-							{ value: "Chloe", label: "Chloe (女)" },
-							{ value: "Milo", label: "Milo (男)" },
-							{ value: "Dean", label: "Dean (男)" },
+							...MIMO_VOICE_OPTIONS,
 						]}
 					/>
-				</div>
-
-				{allNotes.length > 0 && (
-					<div className="form-field">
-						<label>保留的备注 ({selectedNotes.size}/{allNotes.length})</label>
-						<div className="merge-notes-list">
-							{allNotes.map(note => (
-								<label
-									key={note.id}
-									className={`merge-note-item ${selectedNotes.has(note.id) ? 'selected' : ''}`}
-								>
-									<input
-										type="checkbox"
-										checked={selectedNotes.has(note.id)}
-										onChange={() => toggleNote(note.id)}
-									/>
-									<div className="note-content">
-										<span className="note-author">{note.name}</span>
-										<p>{note.notes}</p>
-									</div>
-								</label>
-							))}
-						</div>
-					</div>
-				)}
-
-				<div className="form-field">
-					<label>自定义备注（追加到选中的备注后）</label>
-					<AutoResizeTextarea
-						className="config-input"
-						value={customNotes}
-						onChange={(e) => setCustomNotes(e.target.value)}
-						placeholder="输入额外的备注信息"
-						rows={3}
-					/>
-				</div>
-
-				{allAliases.length > 0 && (
-					<div className="form-field">
-						<label>保留的别名 ({selectedAliases.size}/{allAliases.length})</label>
-						<div className="merge-tags-grid">
-							{allAliases.map(alias => (
-								<label key={alias} className={`merge-tag-item ${selectedAliases.has(alias) ? 'selected' : ''}`}>
-									<input
-										type="checkbox"
-										checked={selectedAliases.has(alias)}
-										onChange={() => toggleAlias(alias)}
-									/>
-									<span>{alias}</span>
-								</label>
-							))}
-						</div>
-					</div>
-				)}
-
-				{allRelationTerms.length > 0 && (
-					<div className="form-field">
-						<label>保留的关系代称 ({selectedRelationTerms.size}/{allRelationTerms.length})</label>
-						<div className="merge-tags-grid">
-							{allRelationTerms.map(term => (
-								<label key={term} className={`merge-tag-item ${selectedRelationTerms.has(term) ? 'selected' : ''}`}>
-									<input
-										type="checkbox"
-										checked={selectedRelationTerms.has(term)}
-										onChange={() => toggleRelationTerm(term)}
-									/>
-									<span>{term}</span>
-								</label>
-							))}
-						</div>
-					</div>
-				)}
+				</Field>
 			</div>
 
-			<div className="modal-footer">
-				<button className="btn" onClick={onBack}>
-					上一步
-				</button>
-				<button className="btn" onClick={handleExecute}>
-					确认合并 ({sourceChars.length}个角色)
-				</button>
+			{allNotes.length > 0 && (
+				<Field label={`保留的备注 (${selectedNotes.size}/${allNotes.length})`}>
+					<div className="char-pick-list">
+						{allNotes.map(note => (
+							<label key={note.id} className={cn("char-pick-item", selectedNotes.has(note.id) && "char-pick-item--on")}>
+								<Checkbox
+									checked={selectedNotes.has(note.id)}
+									onCheckedChange={() => toggleNote(note.id)}
+								/>
+								<span className="char-pick-body">
+									<span className="char-pick-title">{note.name}</span>
+									<span className="char-pick-text">{note.notes}</span>
+								</span>
+							</label>
+						))}
+					</div>
+				</Field>
+			)}
+
+			<Field label="自定义备注" hint="追加到选中的备注之后">
+				<Textarea
+					value={customNotes}
+					onChange={(e) => setCustomNotes(e.target.value)}
+					placeholder="输入额外的备注信息"
+					rows={3}
+				/>
+			</Field>
+
+			{allAliases.length > 0 && (
+				<Field label={`保留的别名 (${selectedAliases.size}/${allAliases.length})`}>
+					<div className="char-pick-tags">
+						{allAliases.map(alias => (
+							<label key={alias} className={cn("char-pick-tag", selectedAliases.has(alias) && "char-pick-tag--on")}>
+								<Checkbox
+									checked={selectedAliases.has(alias)}
+									onCheckedChange={() => toggleAlias(alias)}
+								/>
+								<span>{alias}</span>
+							</label>
+						))}
+					</div>
+				</Field>
+			)}
+
+			{allRelationTerms.length > 0 && (
+				<Field label={`保留的关系代称 (${selectedRelationTerms.size}/${allRelationTerms.length})`}>
+					<div className="char-pick-tags">
+						{allRelationTerms.map(term => (
+							<label key={term} className={cn("char-pick-tag", selectedRelationTerms.has(term) && "char-pick-tag--on")}>
+								<Checkbox
+									checked={selectedRelationTerms.has(term)}
+									onCheckedChange={() => toggleRelationTerm(term)}
+								/>
+								<span>{term}</span>
+							</label>
+						))}
+					</div>
+				</Field>
+			)}
+
+			<div className="char-form-footer">
+				<Button variant="secondary" onClick={onBack}>上一步</Button>
+				<Button variant="primary" onClick={handleExecute}>确认合并 ({sourceChars.length} 个角色)</Button>
 			</div>
 		</div>
 	);
@@ -501,75 +512,62 @@ function WorldbuildingSection({
 
 	if (!hasContent && !editMode) {
 		return (
-			<div className="event-list-empty">
+			<div className="char-empty">
 				<Icons.globe size={24} />
-				<p>暂无世界观设定</p>
-				<p>使用下方「AI 分析」自动生成世界观，或点击「编辑」手动填写</p>
-				{analyzeError && (
-					<p className="text-red-400 text-sm mt-4">{analyzeError}</p>
-				)}
+				<p className="char-empty-title">暂无世界观设定</p>
+				<p className="char-empty-hint">使用下方「AI 分析」自动生成世界观，或点击「编辑」手动填写</p>
+				{analyzeError && <p className="char-error">{analyzeError}</p>}
 			</div>
 		);
 	}
 
 	return (
-		<div className="worldbuilding-section">
-			{analyzeError && (
-				<div className="text-red-400 text-sm">{analyzeError}</div>
-			)}
+		<div className="char-wb">
+			{analyzeError && <p className="char-error">{analyzeError}</p>}
 
-			<div className="worldbuilding-content">
-				{editMode ? (
-					<div className="space-y-3">
+			{editMode ? (
+				<div className="char-form">
+					<div className="char-form-grid">
 						{fields.map(({ key, label, hint }) => (
-							<div key={key} className="form-field">
-								<label>{label}</label>
-								<AutoResizeTextarea
-									className="config-textarea"
+							<Field key={key} label={label} className="char-form-span">
+								<Textarea
 									value={form[key]}
 									onChange={(e) => onFormChange({ ...form, [key]: e.target.value })}
 									placeholder={hint}
 									rows={2}
 								/>
-							</div>
+							</Field>
 						))}
-						<div className="form-field">
-							<label>完整世界观概述</label>
-							<AutoResizeTextarea
-								className="config-textarea"
-								value={form.description}
-								onChange={(e) => onFormChange({ ...form, description: e.target.value })}
-								placeholder="综合以上所有维度的完整世界观描述"
-								rows={4}
-								maxHeight={360}
-							/>
-						</div>
 					</div>
-				) : (
-					<div className="space-y-4">
-						{/* 字段展示 */}
-						<div className="grid grid-cols-1 gap-3">
-							{fields.map(({ key, label }) => {
-								const value = form[key];
-								if (!value) return null;
-								return (
-									<div key={key} className="worldbuilding-field">
-										<div className="worldbuilding-field-label">{label}</div>
-										<div className="worldbuilding-field-value">{value}</div>
-									</div>
-								);
-							})}
-						</div>
-						{/* 完整概述 */}
-						{form.description && (
-							<div className="worldbuilding-field worldbuilding-overview">
-								<div className="worldbuilding-field-label">世界观概述</div>
-								<div className="worldbuilding-field-value">{form.description}</div>
+					<Field label="完整世界观概述">
+						<Textarea
+							value={form.description}
+							onChange={(e) => onFormChange({ ...form, description: e.target.value })}
+							placeholder="综合以上所有维度的完整世界观描述"
+							rows={5}
+						/>
+					</Field>
+				</div>
+			) : (
+				<div className="char-wb-view">
+					{fields.map(({ key, label }) => {
+						const value = form[key];
+						if (!value) return null;
+						return (
+							<div key={key} className="char-wb-field">
+								<span className="char-detail-label">{label}</span>
+								<span className="char-wb-value">{value}</span>
 							</div>
-						)}
-					</div>
-				)}
-			</div>
+						);
+					})}
+					{form.description && (
+						<div className="char-wb-field char-wb-field--wide">
+							<span className="char-detail-label">世界观概述</span>
+							<span className="char-wb-value">{form.description}</span>
+						</div>
+					)}
+				</div>
+			)}
 		</div>
 	);
 }
@@ -596,6 +594,11 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 
 	// 拖拽排序模式
 	const [isDragMode, setIsDragMode] = useState(false);
+
+	// 工具条：搜索与筛选
+	const [searchQuery, setSearchQuery] = useState("");
+	const [genderFilter, setGenderFilter] = useState("");
+	const [roleFilter, setRoleFilter] = useState("");
 
 	// 关系图谱状态 - 在父组件中管理
 	const [graphFocusedId, setGraphFocusedId] = useState<string | null>(null);
@@ -1006,6 +1009,27 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			return next;
 		});
 	}, []);
+
+	// 列表展示用：搜索 / 筛选后保持编辑中的角色置顶
+	const visibleCharacters = useMemo(() => {
+		const keyword = searchQuery.trim().toLowerCase();
+		const list = sortedCharacters.filter((char) => {
+			if (genderFilter && char.gender !== genderFilter) return false;
+			if (roleFilter && (char.role ?? "") !== roleFilter) return false;
+			if (!keyword) return true;
+			return char.name.toLowerCase().includes(keyword)
+				|| (char.aliases || []).some((alias) => alias.toLowerCase().includes(keyword))
+				|| (char.identity || "").toLowerCase().includes(keyword);
+		});
+		if (editingId) {
+			const index = list.findIndex((char) => char.id === editingId);
+			if (index > 0) {
+				const [editing] = list.splice(index, 1);
+				list.unshift(editing);
+			}
+		}
+		return list;
+	}, [sortedCharacters, searchQuery, genderFilter, roleFilter, editingId]);
 	
 	// TTS 功能状态
 	const [playingNoteCharacterId, setPlayingNoteCharacterId] = useState<string | null>(null);
@@ -1016,6 +1040,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
 	const [voiceReferenceDraft, setVoiceReferenceDraft] = useState<VoiceReferenceDraft | null>(null);
 	const [isGeneratingVoiceReference, setIsGeneratingVoiceReference] = useState(false);
+	const [isGeneratingVoiceReferenceMimo, setIsGeneratingVoiceReferenceMimo] = useState(false);
 	const [isSavingVoiceReference, setIsSavingVoiceReference] = useState(false);
 	const voiceReferenceAbortRef = useRef<AbortController | null>(null);
 	const voiceReferencePreviewUrl = voiceReferenceDraft?.url ?? null;
@@ -1033,30 +1058,11 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		};
 	}, []);
 
-	const voiceOptions = [
-		{ value: "冰糖", label: "冰糖 (女)" },
-		{ value: "茉莉", label: "茉莉 (女)" },
-		{ value: "苏打", label: "苏打 (男)" },
-		{ value: "白桦", label: "白桦 (男)" },
-		{ value: "Mia", label: "Mia (女)" },
-		{ value: "Chloe", label: "Chloe (女)" },
-		{ value: "Milo", label: "Milo (男)" },
-		{ value: "Dean", label: "Dean (男)" },
-	];
+	const voiceOptions = MIMO_VOICE_OPTIONS;
 
 	const dialectOptions = [
 		{ value: "", label: "普通话（无方言）" },
-		{ value: "粤语", label: "粤语" },
-		{ value: "东北话", label: "东北话" },
-		{ value: "四川话", label: "四川话" },
-		{ value: "河南话", label: "河南话" },
-		{ value: "陕西话", label: "陕西话" },
-		{ value: "台湾腔", label: "台湾腔" },
-		{ value: "吴语", label: "吴语" },
-		{ value: "湘语", label: "湘语" },
-		{ value: "赣语", label: "赣语" },
-		{ value: "客家话", label: "客家话" },
-		{ value: "闽语", label: "闽语" },
+		...DIALECT_LABELS.map((dialect) => ({ value: dialect, label: dialect })),
 	];
 
 	const [confirmModal, setConfirmModal] = useState<{
@@ -1074,6 +1080,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		voiceReferenceAbortRef.current?.abort();
 		voiceReferenceAbortRef.current = null;
 		setIsGeneratingVoiceReference(false);
+		setIsGeneratingVoiceReferenceMimo(false);
 		clearVoiceReferenceDraft();
 		setEditingId(char.id);
 		setEditForm({ ...char });
@@ -1094,6 +1101,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			voiceReferenceAbortRef.current?.abort();
 			voiceReferenceAbortRef.current = null;
 			setIsGeneratingVoiceReference(false);
+			setIsGeneratingVoiceReferenceMimo(false);
 			clearVoiceReferenceDraft();
 			updateCharacter(novelId, editingId, editForm);
 			setEditingId(null);
@@ -1104,6 +1112,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		voiceReferenceAbortRef.current?.abort();
 		voiceReferenceAbortRef.current = null;
 		setIsGeneratingVoiceReference(false);
+		setIsGeneratingVoiceReferenceMimo(false);
 		clearVoiceReferenceDraft();
 		setEditingId(null);
 		setNewAlias("");
@@ -1344,37 +1353,15 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			return;
 		}
 
-		// Tauri 环境：优先用原生保存；如果动态 import 插件失败（开发服务器/权限问题）也回退到剪贴板
-		const dialogModule = await import("@tauri-apps/plugin-dialog").catch(() => null);
-		const fsModule = await import("@tauri-apps/plugin-fs").catch(() => null);
-		const importedSave = dialogModule?.save ?? null;
-		const importedWrite = fsModule?.writeTextFile ?? null;
-
-		if (importedSave && importedWrite) {
-			try {
-				const filePath = await importedSave({
-					defaultPath: fileName,
-					filters: [{ name: "JSON Files", extensions: ["json"] }],
-				});
-				if (filePath) {
-					await importedWrite(filePath, dataStr);
-					logger.file("小说设置导出成功:", filePath);
-					setExportModal({
-						show: true,
-						fileName,
-						dataStr,
-						characterCount: sortedCharacters.length,
-						relationshipCount: relationships.length,
-					});
-				}
-			} catch (e) {
-				logger.errorGeneric("CharacterSettings - Tauri保存文件失败:", e);
-				useUIStore.getState().showToast("导出失败，请重试", "error");
-			}
-		} else {
-			// Tauri 环境但插件不可用 → 回退到剪贴板
-			try {
-				await copyToClipboard(dataStr);
+		// Tauri 环境：使用原生保存对话框
+		try {
+			const filePath = await saveDialog({
+				defaultPath: fileName,
+				filters: [{ name: "JSON Files", extensions: ["json"] }],
+			});
+			if (filePath) {
+				await writeTextFileFs(filePath, dataStr);
+				logger.file("小说设置导出成功:", filePath);
 				setExportModal({
 					show: true,
 					fileName,
@@ -1382,10 +1369,10 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 					characterCount: sortedCharacters.length,
 					relationshipCount: relationships.length,
 				});
-			} catch (clipErr) {
-				logger.errorGeneric("CharacterSettings - Tauri环境下回退剪贴板失败:", clipErr);
-				useUIStore.getState().showToast("复制失败，请手动复制", "error");
 			}
+		} catch (e) {
+			logger.errorGeneric("CharacterSettings - Tauri保存文件失败:", e);
+			useUIStore.getState().showToast("导出失败，请重试", "error");
 		}
 	}, [sortedCharacters, relationships, novelName, novelId, nodePositions, ignoredWords, ignoredCharacterNames, novelCategory, setExportModal, getWorldbuilding, allEvents, copyToClipboard]);
 
@@ -1977,7 +1964,11 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 					return;
 				}
 				setDetectedCharacters(fresh);
-				setDetectedSelections({});
+				const initialSelections: Record<string, DetectedSelection> = {};
+				for (const char of fresh) {
+					initialSelections[char.name] = { selected: false, action: "new" };
+				}
+				setDetectedSelections(initialSelections);
 				setDetectSearchQuery("");
 				setShowDetectModal(true);
 			} finally {
@@ -2139,28 +2130,13 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		clearVoiceReferenceDraft();
 		setIsGeneratingVoiceReference(true);
 		// 强化性别与年龄约束：参考音频的文本与指令都要明确体现角色设定
-		const identityParts: string[] = [];
-		if (editForm.gender === "male") identityParts.push("男性");
-		else if (editForm.gender === "female") identityParts.push("女性");
-		const age = editForm.age?.trim();
-		if (age) identityParts.push(`年龄${age}`);
-		const identityText = identityParts.join("，");
-		const instructions = identityText
-			? [
-				identityText,
-				"声音必须严格符合该角色的性别与年龄特征",
-				designPrompt,
-				...(editForm.dialect ? [`说${editForm.dialect}`] : []),
-			].join("，")
-			: buildVoiceDesignInstruction({
-				gender: editForm.gender ?? "other",
-				age: editForm.age,
-				voiceDesignPrompt: designPrompt,
-				dialect: editForm.dialect,
-			});
-		const sampleText = identityText
-			? `你好，我是 ${editForm.name || "这个角色"}，${identityText}。这段声音用于试听我的音色。 我的声音是这样的：${designPrompt}`
-			: `你好，我是 ${editForm.name || "这个角色"}, 这段声音用于试听我的音色。 我的声音是这样的：${designPrompt}`;
+		const { sampleText, instructions } = buildVoiceReferenceScript({
+			name: editForm.name,
+			gender: editForm.gender,
+			age: editForm.age,
+			designPrompt,
+			dialect: editForm.dialect,
+		});
 		try {
 			const audio = await synthesizeLocalSpeech(
 				sampleText,
@@ -2183,6 +2159,56 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			}
 		}
 	}, [editingId, editForm.name, editForm.gender, editForm.age, editForm.voiceDesignPrompt, editForm.dialect, ttsConfig, clearVoiceReferenceDraft]);
+
+	/** 用 MiMo 云端音色设计生成同款试听音频，转成 WAV 后复用同一套保留流程 */
+	const handleGenerateVoiceReferenceMimo = useCallback(async () => {
+		const characterId = editingId;
+		const designPrompt = editForm.voiceDesignPrompt?.trim();
+		if (!characterId) return;
+		if (!designPrompt) {
+			useUIStore.getState().showToast("请先填写音色设计描述", "warning");
+			return;
+		}
+
+		voiceReferenceAbortRef.current?.abort();
+		const controller = new AbortController();
+		voiceReferenceAbortRef.current = controller;
+		clearVoiceReferenceDraft();
+		setIsGeneratingVoiceReferenceMimo(true);
+		const { sampleText, instructions } = buildVoiceReferenceScript({
+			name: editForm.name,
+			gender: editForm.gender,
+			age: editForm.age,
+			designPrompt,
+			dialect: editForm.dialect,
+		});
+		try {
+			const audio = await synthesizeSpeechWithVoice(
+				sampleText,
+				{ ...ttsConfig, provider: "cloud", cloudVoiceMode: "voicedesign" },
+				editForm.voice || ttsConfig.voice,
+				instructions,
+				undefined,
+				controller.signal,
+			);
+			if (controller.signal.aborted || voiceReferenceAbortRef.current !== controller) return;
+			// MiMo 返回 mp3，Base TTS 参考音频要求 WAV，先解码转码
+			const wav = await decodeAudioToWav(audio);
+			if (controller.signal.aborted || voiceReferenceAbortRef.current !== controller) return;
+			const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+			setVoiceReferenceDraft({ characterId, audio: wav, url });
+		} catch (error) {
+			if (controller.signal.aborted) return;
+			logger.errorGeneric("[CharacterSettings] MiMo 生成角色参考音频失败", { error });
+			const message = error instanceof Error ? error.message : String(error);
+			useUIStore.getState().showToast(`MiMo 生成参考音频失败：${message}`, "error");
+		} finally {
+			if (voiceReferenceAbortRef.current === controller) {
+				voiceReferenceAbortRef.current = null;
+				setIsGeneratingVoiceReferenceMimo(false);
+			}
+		}
+	}, [editingId, editForm.name, editForm.gender, editForm.age, editForm.voiceDesignPrompt, editForm.dialect, editForm.voice, ttsConfig, clearVoiceReferenceDraft]);
 
 	const handleKeepVoiceReference = useCallback(async () => {
 		const draft = voiceReferenceDraft;
@@ -2411,228 +2437,376 @@ ${JSON.stringify(existingInfo, null, 2)}
 	}, [playingNoteCharacterId, ttsConfig]);
 
 	return (<>
-		<div className="modal-overlay" onClick={onClose}>
-			<div className={`character-settings-modal ${isDragMode ? "drag-mode-full-height" : ""}`} onClick={(e) => e.stopPropagation()}>
-				<div className="config-header">
-					<div className="config-title">
-						<span className="title-icon"><Icons.user size={16} /></span>
-						<span>小说设置</span>
-						{novelName && <span className="title-novel-name">《{novelName}》</span>}
-					</div>
-					<button className="close-btn" onClick={onClose}>
-						<svg
-							width="16"
-							height="16"
-							viewBox="0 0 16 16"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="2"
-						>
-							<path d="M3 3L13 13M13 3L3 13" />
-						</svg>
-					</button>
-				</div>
-
-				<div className="config-tabs">
-					<button
-						className={`tab-btn ${activeTab === "list" ? "active" : ""}`}
-						onClick={() => setActiveTab("list")}
-					>
-						<Icons.list size={14} />
-						角色列表
-					</button>
-					<button
-					className={`tab-btn ${activeTab === "graph" ? "active" : ""}`}
-					onClick={() => setActiveTab("graph")}
-				>
-					<Icons.sparkle size={14} />
-					关系图谱
-				</button>
-				<button
-					className={`tab-btn ${activeTab === "worldbuilding" ? "active" : ""}`}
-					onClick={() => setActiveTab("worldbuilding")}
-				>
-					<Icons.globe size={14} />
-					世界观
-				</button>
-				</div>
-
-				<div className="config-body">
-					{activeTab === "graph" && !showAddForm && (
-						<RelationshipGraph
-							ref={graphRef}
-							novelId={novelId}
-							characters={characters}
-							externalFocusedId={graphFocusedId}
-							onFocusedChange={setGraphFocusedId}
-							externalScale={graphScale}
-							onScaleChange={setGraphScale}
-							onAIStateChange={setGraphAIState}
-						/>
+		<Dialog
+			open
+			onClose={onClose}
+			size="xl"
+			className="char-dialog"
+			bodyClassName="char-dialog-body"
+			icon={<Icons.user size={16} />}
+			title={
+				<>
+					<span>小说设置</span>
+					{novelName && <span className="char-dialog-novel">《{novelName}》</span>}
+				</>
+			}
+			footer={
+				<div className="char-actionbar">
+					{activeTab === "list" && !showAddForm && (
+						<div className="char-actionbar-right">
+							<Button size="sm" variant="ghost" onClick={() => setShowAddForm(true)}>
+								<Icons.userRoundPlus size={14} />
+								<span>添加角色</span>
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								className={cn(isDragMode && "char-btn-on")}
+								onClick={() => setIsDragMode(!isDragMode)}
+								aria-pressed={isDragMode}
+							>
+								<Icons.listOrdered size={14} />
+								<span>排序</span>
+							</Button>
+							<Button size="sm" variant="ghost" onClick={handleOpenMergeModal}>
+								<Icons.combine size={14} />
+								<span>合并</span>
+							</Button>
+							<Button size="sm" variant="ghost" onClick={() => setShowManageRelationsModal(true)}>
+								<Icons.userRoundPen size={14} />
+								<span>关系</span>
+							</Button>
+							<Button size="sm" variant="ghost" onClick={() => setShowEventModal(true)}>
+								<Icons.list size={14} />
+								<span>大事记</span>
+							</Button>
+							<Button size="sm" variant="ghost" onClick={handleExportCharacters} title="导出小说设置">
+								<Icons.save size={14} />
+								<span>导出</span>
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								onClick={handleImportCharacters}
+								disabled={isImporting}
+								title="导入小说设置"
+							>
+								{isImporting
+									? <Icons.loader2 size={14} className="animate-spin" />
+									: <Icons.import size={14} />}
+								<span>{isImporting ? "导入中" : "导入"}</span>
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								onClick={() => setShowAnalyzeModal(true)}
+								disabled={isAnalyzing}
+								title="AI 分析角色"
+							>
+								<Icons.sparkle size={14} />
+								<span>AI 分析</span>
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								onClick={handleDetectCharacters}
+								disabled={isDetecting}
+								title="自动检测小说中未收录的角色"
+							>
+								{isDetecting
+									? <Icons.loader2 size={14} className="animate-spin" />
+									: <Icons.search size={14} />}
+								<span>{isDetecting ? "检测中" : "检测"}</span>
+							</Button>
+						</div>
 					)}
-					{showAddForm && (
-						<div className="space-y-3">
-							<div className="form-field">
-								<label>角色名</label>
-								<div className="input-wrapper">
-									<input
-										type="text"
-										value={editForm.name}
-										onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-										placeholder="请输入角色名"
-										className="config-input"
-									/>
-								</div>
-							</div>
-							<div className="form-field">
-								<label>性别</label>
+
+					{activeTab === "graph" && !showAddForm && (
+						<div className="char-actionbar-right">
+							<Button
+								size="sm"
+								variant="secondary"
+								onClick={() => graphRef.current?.generateRelationships()}
+								disabled={graphAIState.isGeneratingRelationships || characters.length < 2}
+							>
+								<Icons.sparkle size={12} />
+								<span>
+									{graphAIState.isGeneratingRelationships
+										? `生成中… ${formatElapsedTime(graphAIState.generateElapsed)}`
+										: "AI 生成关系"}
+								</span>
+							</Button>
+							<Button
+								size="sm"
+								variant="secondary"
+								onClick={() => graphRef.current?.mergeRelationships()}
+								disabled={graphAIState.isMergingRelationships || relationships.length === 0}
+								title="将现有关系发给 AI 梳理合并，替换现有关系"
+							>
+								<Icons.combine size={12} />
+								<span>
+									{graphAIState.isMergingRelationships
+										? `梳理中… ${formatElapsedTime(graphAIState.mergeElapsed)}`
+										: "AI 梳理关系"}
+								</span>
+							</Button>
+							<Button
+								size="sm"
+								variant="secondary"
+								onClick={() => graphRef.current?.aiDrawNodePositions()}
+								disabled={graphAIState.isDrawingNodePositions || characters.length === 0}
+								title="以主角与反派为两大中心，让 AI 自动绘制节点布局"
+							>
+								{graphAIState.isDrawingNodePositions
+									? <Icons.loader2 size={12} className="animate-spin" />
+									: <Icons.network size={12} />}
+								<span>
+									{graphAIState.isDrawingNodePositions
+										? `绘制中… ${formatElapsedTime(graphAIState.drawElapsed)}`
+										: "AI 绘制关系布局"}
+								</span>
+							</Button>
+						</div>
+					)}
+
+					{activeTab === "worldbuilding" && !showAddForm && (
+						<div className="char-actionbar-right">
+							{wbEditMode ? (
+								<>
+									<Button size="sm" variant="ghost" onClick={() => { initWbForm(); setWbEditMode(false); }}>
+										<Icons.x size={14} />
+										<span>取消</span>
+									</Button>
+									<Button size="sm" variant="primary" onClick={handleWbSave}>
+										<Icons.saveIcon size={14} />
+										<span>保存</span>
+									</Button>
+								</>
+							) : (
+								<>
+									<Button size="sm" variant="secondary" onClick={handleWbAnalyze} disabled={wbIsAnalyzing}>
+										{wbIsAnalyzing
+											? <Icons.loader2 size={14} className="animate-spin" />
+											: <Icons.sparkle size={14} />}
+										<span>
+											{wbIsAnalyzing
+												? `分析中… ${formatElapsedTime(wbAnalyzeElapsed)}`
+												: "AI 分析"}
+										</span>
+									</Button>
+									<Button size="sm" variant="ghost" onClick={() => { initWbForm(); setWbEditMode(true); }}>
+										<Icons.edit size={14} />
+										<span>编辑</span>
+									</Button>
+								</>
+							)}
+						</div>
+					)}
+				</div>
+			}
+		>
+			<div className="char-tabbar">
+				<Segmented
+					value={activeTab}
+					onChange={(v) => setActiveTab(v as "list" | "graph" | "worldbuilding")}
+					options={[
+						{ value: "list", label: "角色列表", icon: <Icons.list size={14} /> },
+						{ value: "graph", label: "关系图谱", icon: <Icons.sparkle size={14} /> },
+						{ value: "worldbuilding", label: "世界观", icon: <Icons.globe size={14} /> },
+					]}
+				/>
+			</div>
+
+			{activeTab === "graph" && !showAddForm && (
+				<div className="char-graph-wrap">
+					<RelationshipGraph
+						ref={graphRef}
+						novelId={novelId}
+						characters={characters}
+						externalFocusedId={graphFocusedId}
+						onFocusedChange={setGraphFocusedId}
+						externalScale={graphScale}
+						onScaleChange={setGraphScale}
+						onAIStateChange={setGraphAIState}
+					/>
+				</div>
+			)}
+			{activeTab === "list" && showAddForm && (
+				<div className="char-panel">
+					<div className="char-panel-head">
+						<span className="char-panel-title">
+							<Icons.userRoundPlus size={14} />
+							新建角色
+						</span>
+					</div>
+
+					<div className="char-form">
+						<div className="char-form-grid">
+							<Field label="角色名">
+								<Input
+									value={editForm.name || ""}
+									onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+									placeholder="请输入角色名"
+								/>
+							</Field>
+							<Field label="性别">
 								<Select
 									value={editForm.gender || "other"}
 									onChange={(v) => setEditForm({ ...editForm, gender: v as "male" | "female" | "other" })}
 									options={GENDER_OPTIONS}
 								/>
-							</div>
-
-							<div className="form-field">
-								<label>角色类型</label>
+							</Field>
+							<Field label="角色类型">
 								<Select
 									value={editForm.role || ""}
 									onChange={(v) => setEditForm({ ...editForm, role: v ? (v as CharacterRole) : undefined })}
 									options={ROLE_OPTIONS}
 								/>
-							</div>
-
-							<div className="form-field">
-								<label>方言</label>
+							</Field>
+							<Field label="方言">
 								<Select
 									value={editForm.dialect || ""}
 									onChange={(v) => setEditForm({ ...editForm, dialect: v })}
 									options={dialectOptions}
 								/>
-							</div>
-
-							{/* 别称 */}
-							<div className="form-field">
-								<label>别称 <span className="text-xs text-neutral-500">(如：我、主角等)</span></label>
-								<div className="flex gap-2 mb-2">
-									<input
-										type="text"
-										value={newAlias}
-										onChange={(e) => setNewAlias(e.target.value)}
-										onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addAlias())}
-										placeholder="输入别称后按回车添加"
-										className="config-input flex-1"
-									/>
-									<button
-										type="button"
-										className="px-3 py-2 bg-blue-600 hover:bg-blue-500 rounded text-sm text-white transition-all"
-										onClick={addAlias}
-									>
-										<Icons.plus size={14} />
-									</button>
-								</div>
-								{(editForm.aliases || []).length > 0 && (
-									<div className="flex flex-wrap gap-2">
-										{(editForm.aliases || []).map((alias, index) => (
-											<span key={index} className="alias-tag">
-												{alias}
-												<button
-													type="button"
-													className="remove-btn"
-													onClick={() => removeAlias(index)}
-												>
-													×
-												</button>
-											</span>
-										))}
-									</div>
-								)}
-							</div>
-
-							{/* 关系代称 */}
-							<div className="form-field">
-								<label>关系代称 <span className="text-xs text-neutral-500">(如：老婆、老公等)</span></label>
-								<div className="flex gap-2 mb-2">
-									<input
-										type="text"
-										value={newRelationTerm}
-										onChange={(e) => setNewRelationTerm(e.target.value)}
-										onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addRelationTerm())}
-										placeholder="输入关系代称后按回车添加"
-										className="config-input flex-1"
-									/>
-									<button
-										type="button"
-										className="px-3 py-2 bg-purple-600 hover:bg-purple-500 rounded text-sm text-white transition-all"
-										onClick={addRelationTerm}
-									>
-										<Icons.plus size={14} />
-									</button>
-								</div>
-								{(editForm.relationTerms || []).length > 0 && (
-									<div className="flex flex-wrap gap-2">
-										{(editForm.relationTerms || []).map((term, index) => (
-											<span key={index} className="relation-tag">
-												{term}
-												<button
-													type="button"
-													className="remove-btn"
-													onClick={() => removeRelationTerm(index)}
-												>
-													×
-												</button>
-											</span>
-										))}
-									</div>
-								)}
-							</div>
-
-							<div className="form-field">
-								<label>指定音色</label>
-								<Select
-									value={editForm.voice || ""}
-									onChange={(v) => setEditForm({ ...editForm, voice: v })}
-									options={[{ value: "", label: "自动选择" }, ...voiceOptions]}
-								/>
-							</div>
-							<div className="form-field">
-								<label>备注</label>
-								<AutoResizeTextarea
-									value={editForm.notes || ""}
-									onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-									placeholder="可选的备注信息"
-									className="config-input character-notes-input"
-								/>
-							</div>
-							<div className="flex gap-2 pt-2">
-						<button
-							className="btn flex-1 justify-center"
-							onClick={handleAdd}
-						>
-							<Icons.plus size={14} />
-							添加
-						</button>
-						<button
-							className="btn"
-							onClick={() => {
-								setShowAddForm(false);
-								setEditForm({ name: "", gender: "other", role: undefined, notes: "", voice: "", aliases: [], relationTerms: [] });
-								setNewAlias("");
-								setNewRelationTerm("");
-							}}
-						>
-							取消
-						</button>
-					</div>
+							</Field>
 						</div>
-					)}
+
+						<Field label="别名" hint="小说中提到该角色的其他名字，如：我、主角">
+							<div className="char-tag-input-row">
+								<Input
+									value={newAlias}
+									onChange={(e) => setNewAlias(e.target.value)}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.preventDefault();
+											addAlias();
+										}
+									}}
+									placeholder="输入别称后按回车添加"
+								/>
+								<Button size="sm" onClick={addAlias} aria-label="添加别名">
+									<Icons.plus size={14} />
+								</Button>
+							</div>
+							{(editForm.aliases || []).length > 0 && (
+								<div className="char-tags">
+									{(editForm.aliases || []).map((alias, index) => (
+										<span key={`${alias}-${index}`} className="char-tag">
+											{alias}
+											<button
+												type="button"
+												className="char-tag-remove"
+												onClick={() => removeAlias(index)}
+												aria-label={`移除别名 ${alias}`}
+											>
+												<Icons.x size={12} />
+											</button>
+										</span>
+									))}
+								</div>
+							)}
+						</Field>
+
+						<Field label="关系称谓" hint="他人对该角色的称呼，如：老婆、师父">
+							<div className="char-tag-input-row">
+								<Input
+									value={newRelationTerm}
+									onChange={(e) => setNewRelationTerm(e.target.value)}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.preventDefault();
+											addRelationTerm();
+										}
+									}}
+									placeholder="输入关系代称后按回车添加"
+								/>
+								<Button size="sm" onClick={addRelationTerm} aria-label="添加关系称谓">
+									<Icons.plus size={14} />
+								</Button>
+							</div>
+							{(editForm.relationTerms || []).length > 0 && (
+								<div className="char-tags">
+									{(editForm.relationTerms || []).map((term, index) => (
+										<span key={`${term}-${index}`} className="char-tag char-tag--relation">
+											{term}
+											<button
+												type="button"
+												className="char-tag-remove"
+												onClick={() => removeRelationTerm(index)}
+												aria-label={`移除关系称谓 ${term}`}
+											>
+												<Icons.x size={12} />
+											</button>
+										</span>
+									))}
+								</div>
+							)}
+						</Field>
+
+						<Field label="指定音色">
+							<Select
+								value={editForm.voice || ""}
+								onChange={(v) => setEditForm({ ...editForm, voice: v })}
+								options={[{ value: "", label: "自动选择" }, ...voiceOptions]}
+							/>
+						</Field>
+
+						<Field label="备注">
+							<Textarea
+								value={editForm.notes || ""}
+								onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+								placeholder="可选的备注信息"
+								rows={3}
+							/>
+						</Field>
+
+						<div className="char-form-footer">
+							<Button variant="primary" onClick={handleAdd}>
+								<Icons.plus size={14} />
+								<span>添加</span>
+							</Button>
+							<Button
+								variant="ghost"
+								onClick={() => {
+									setShowAddForm(false);
+									setEditForm({ name: "", gender: "other", role: undefined, notes: "", voice: "", aliases: [], relationTerms: [] });
+									setNewAlias("");
+									setNewRelationTerm("");
+								}}
+							>
+								取消
+							</Button>
+						</div>
+					</div>
+				</div>
+			)}
 
 					{/* 角色列表 */}
 					{activeTab === "list" && characters.length > 0 && (
 						<div className="config-section">
 							<div className="section-label">
 								<Icons.user size={14} />
-								角色列表 ({characters.length})
+								角色列表 ({visibleCharacters.length})
+							</div>
+
+							<div className="char-toolbar">
+								<Input
+									value={searchQuery}
+									onChange={(e) => setSearchQuery(e.target.value)}
+									placeholder="搜索角色名 / 别名 / 身份"
+									aria-label="搜索角色"
+								/>
+								<Select
+									value={genderFilter}
+									onChange={setGenderFilter}
+									options={[{ value: "", label: "全部性别" }, ...GENDER_OPTIONS]}
+								/>
+								<Select
+									value={roleFilter}
+									onChange={setRoleFilter}
+									options={[{ value: "", label: "全部类型" }, ...ROLE_OPTIONS]}
+								/>
 							</div>
 
 							{isDragMode ? (
@@ -2643,7 +2817,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 								/>
 							) : (
 								<div>
-									{sortedCharacters.map((char) => {
+									{visibleCharacters.map((char) => {
 										const isExpanded = expandedCards.has(char.id);
 										const isEditing = editingId === char.id;
 										return (
@@ -2678,6 +2852,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 															newRelationTerm={newRelationTerm}
 															isGeneratingVoiceDesign={isGeneratingVoiceDesign}
 															isGeneratingVoiceReference={isGeneratingVoiceReference}
+															isGeneratingVoiceReferenceMimo={isGeneratingVoiceReferenceMimo}
 															isSavingVoiceReference={isSavingVoiceReference}
 															voiceReferencePreviewUrl={voiceReferencePreviewUrl}
 															isEnhancingCharacter={isEnhancingCharacter}
@@ -2694,6 +2869,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 															onCancel={cancelEdit}
 															onGenerateVoiceDesign={handleGenerateVoiceDesign}
 															onGenerateVoiceReference={handleGenerateVoiceReference}
+															onGenerateVoiceReferenceMimo={handleGenerateVoiceReferenceMimo}
 															onKeepVoiceReference={handleKeepVoiceReference}
 															onDiscardVoiceReference={handleDiscardVoiceReference}
 															onEnhanceCharacter={handleEnhanceCharacter}
@@ -2723,206 +2899,57 @@ ${JSON.stringify(existingInfo, null, 2)}
 
 				{/* 空状态 */}
 				{characters.length === 0 && !showAddForm && (
-						<div className="event-list-empty">
-							<Icons.user size={24} />
-							<p>还没有添加角色</p>
-							<p>点击下方「添加」创建第一个角色</p>
-						</div>
-					)}
-				</div>
-
-				{/* 底部操作按钮 */}
-				{activeTab === "list" && !showAddForm && (
-					<div className="character-actions-fab-wrapper">
-						<button
-							className="action-btn character-action"
-							onClick={() => setShowAddForm(true)}
-							title="添加角色"
-						>
-							<Icons.userRoundPlus size={18} />
-							<span>添加</span>
-						</button>
-						<button
-							className="action-btn character-action"
-							onClick={handleExportCharacters}
-							title="导出小说设置"
-						>
-							<Icons.save size={18} />
-							<span>导出</span>
-						</button>
-						<button
-							className="action-btn character-action"
-							onClick={handleImportCharacters}
-							title="导入小说设置"
-							disabled={isImporting}
-						>
-							{isImporting ? <Icons.loader2 size={18} className="animate-spin" /> : <Icons.import size={18} />}
-							<span>{isImporting ? "导入中" : "导入"}</span>
-						</button>
-						<button
-							className="action-btn character-action"
-							onClick={() => setShowAnalyzeModal(true)}
-							title="AI分析角色"
-							disabled={isAnalyzing}
-						>
-							<Icons.sparkle size={18} />
-							<span>{isAnalyzing ? "分析中" : "AI分析"}</span>
-						</button>
-						<button
-							className="action-btn character-action"
-							onClick={handleDetectCharacters}
-							title="自动检测小说中未收录的角色"
-							disabled={isDetecting}
-						>
-							{isDetecting ? <Icons.loader2 size={18} className="animate-spin" /> : <Icons.search size={18} />}
-							<span>{isDetecting ? "检测中" : "检测"}</span>
-						</button>
-						<button
-							className={`action-btn character-action ${isDragMode ? 'active' : ''}`}
-							onClick={() => setIsDragMode(!isDragMode)}
-							title="拖拽排序"
-						>
-							<Icons.listOrdered size={18} />
-							<span>排序</span>
-						</button>
-						<button
-							className="action-btn character-action"
-							onClick={handleOpenMergeModal}
-							title="合并角色"
-						>
-							<Icons.combine size={18} />
-							<span>合并</span>
-						</button>
-						<button
-							className="action-btn character-action"
-							onClick={() => setShowManageRelationsModal(true)}
-							title="管理关系"
-						>
-							<Icons.userRoundPen size={18} />
-							<span>关系</span>
-						</button>
-						<button
-							className="action-btn character-action"
-							onClick={() => setShowEventModal(true)}
-							title="小说大事记"
-						>
-							<Icons.list size={18} />
-							<span>大事记</span>
-						</button>
+					<div className="char-empty">
+						<Icons.user size={24} />
+						<p>还没有添加角色</p>
+						<p>点击下方「添加」创建第一个角色</p>
 					</div>
 				)}
-
-				{/* 关系图谱按钮区域 */}
-				{activeTab === "graph" && !showAddForm && (
-					<div className="character-actions-fab-wrapper">
-						<div className="graph-toolbar-actions">
-							<button
-								className={`btn ${graphAIState.isGeneratingRelationships ? "btn-loading" : ""}`}
-								onClick={() => graphRef.current?.generateRelationships()}
-								disabled={graphAIState.isGeneratingRelationships || characters.length < 2}
-							>
-								<Icons.sparkle size={12} />
-								<span>{graphAIState.isGeneratingRelationships ? `生成中... ${formatElapsedTime(graphAIState.generateElapsed)}` : "AI生成关系"}</span>
-							</button>
-							<button
-								className={`btn ${graphAIState.isMergingRelationships ? "btn-loading" : ""}`}
-								onClick={() => graphRef.current?.mergeRelationships()}
-								disabled={graphAIState.isMergingRelationships || relationships.length === 0}
-								title="将现有关系发给AI梳理合并，替换现有关系"
-							>
-								<Icons.combine size={12} />
-								<span>{graphAIState.isMergingRelationships ? `梳理中... ${formatElapsedTime(graphAIState.mergeElapsed)}` : "AI梳理关系"}</span>
-							</button>
-							<button
-								className={`btn ${graphAIState.isDrawingNodePositions ? "btn-loading" : ""}`}
-								onClick={() => graphRef.current?.aiDrawNodePositions()}
-								disabled={graphAIState.isDrawingNodePositions || characters.length === 0}
-								title="以主角与反派为两大中心，让AI自动绘制节点布局，实现最佳观看效果"
-							>
-								{graphAIState.isDrawingNodePositions ? (
-									<Icons.loader2 size={12} className="animate-spin" />
-								) : (
-									<Icons.network size={12} />
-								)}
-								<span>{graphAIState.isDrawingNodePositions ? `绘制中... ${formatElapsedTime(graphAIState.drawElapsed)}` : "AI 绘制关系布局"}</span>
-							</button>
-						</div>
-					</div>
-				)}
-
-				{/* 世界观按钮区域 */}
-				{activeTab === "worldbuilding" && !showAddForm && (
-					<div className="character-actions-fab-wrapper">
-						{wbEditMode ? (
-							<>
-								<button
-									className="btn"
-									onClick={() => { initWbForm(); setWbEditMode(false); }}
-								>
-									<Icons.x size={18} />
-									<span>取消</span>
-								</button>
-								<button className="btn" onClick={handleWbSave}>
-									<Icons.saveIcon size={18} />
-									<span>保存</span>
-								</button>
-							</>
-						) : (
-							<>
-								<button
-									className="btn"
-									onClick={handleWbAnalyze}
-									disabled={wbIsAnalyzing}
-								>
-									{wbIsAnalyzing ? <Icons.loader2 size={18} className="animate-spin" /> : <Icons.sparkle size={18} />}
-									<span>{wbIsAnalyzing ? `分析中... ${formatElapsedTime(wbAnalyzeElapsed)}` : "AI 分析"}</span>
-								</button>
-								<button
-									className="btn"
-									onClick={() => { initWbForm(); setWbEditMode(true); }}
-								>
-									<Icons.edit size={18} />
-									<span>编辑</span>
-								</button>
-							</>
-						)}
-					</div>
-				)}
-			</div>
-		</div>
+			</Dialog>
 
 		{/* 检测到的新角色弹窗 */}
 		{showDetectModal && (
-			<div className="modal-overlay" onClick={() => setShowDetectModal(false)}>
-				<div className="modal-content detect-characters-modal" onClick={e => e.stopPropagation()}>
-					<div className="config-header">
-						<div className="config-title">
-							<span className="title-icon"><Icons.user size={16} /></span>
-							检测到的角色
-						</div>
-						<div className="detect-search-wrapper">
-							<input
-								type="text"
-								className="detect-search-input"
-								placeholder="搜索角色名称..."
-								value={detectSearchQuery}
-								onChange={(e) => setDetectSearchQuery(e.target.value)}
-							/>
-							{detectSearchQuery && (
-								<button
-									className="detect-search-clear"
-									onClick={() => setDetectSearchQuery("")}
-								>
-									×
-								</button>
-							)}
-						</div>
-						<button className="close-btn" onClick={() => setShowDetectModal(false)}>
-							<Icons.close size={16} />
+		<Dialog
+			open
+			onClose={() => setShowDetectModal(false)}
+			size="lg"
+			icon={<Icons.user size={16} />}
+			title="检测到的角色"
+			headerExtra={
+				<div className="detect-search-wrapper">
+					<input
+						type="text"
+						className="detect-search-input"
+						placeholder="搜索角色名称..."
+						value={detectSearchQuery}
+						onChange={(e) => setDetectSearchQuery(e.target.value)}
+					/>
+					{detectSearchQuery && (
+						<button
+							className="detect-search-clear"
+							onClick={() => setDetectSearchQuery("")}
+						>
+							×
 						</button>
-					</div>
-					<div className="modal-body">
-						<div className="detection-header-row">
+					)}
+				</div>
+			}
+			footer={
+				<>
+					<Button variant="secondary" onClick={() => setShowDetectModal(false)}>
+						取消
+					</Button>
+					<Button
+						variant="primary"
+						onClick={handleAddSelectedCharacters}
+						disabled={Object.values(detectedSelections).filter(s => s.selected && (s.action === 'new' || !!s.mergeTargetId)).length === 0}
+					>
+						确认添加
+					</Button>
+				</>
+			}
+		>
+					<div className="detection-header-row">
 							<button
 								className="select-all-btn"
 								onClick={() => handleToggleAll(true)}
@@ -2935,7 +2962,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 							>
 								取消全选
 							</button>
-							<span className="text-sm text-neutral-400">
+							<span className="char-muted">
 								{(() => {
 									const filtered = detectedCharacters.filter(c => c.name.includes(detectSearchQuery));
 									return detectSearchQuery
@@ -3113,46 +3140,47 @@ ${JSON.stringify(existingInfo, null, 2)}
 								);
 							})}
 						</div>
-					</div>
-					<div className="modal-footer">
-						<button
-							className="btn"
-							onClick={() => setShowDetectModal(false)}
-						>
-							取消
-						</button>
-						<button
-							className="btn"
-							onClick={handleAddSelectedCharacters}
-							disabled={Object.values(detectedSelections).filter(s => s.selected && (s.action === 'new' || !!s.mergeTargetId)).length === 0}
-						>
-							确认添加
-						</button>
-					</div>
-				</div>
-			</div>
+		</Dialog>
 		)}
 
 		{/* AI分析角色弹窗 */}
 		{showAnalyzeModal && (
-			<div className="modal-overlay" onClick={() => !isAnalyzing && setShowAnalyzeModal(false)}>
-				<div className="config-modal detect-characters-modal" onClick={e => e.stopPropagation()}>
-					<div className="config-header">
-						<div className="config-title">
-							<span className="title-icon"><Icons.sparkles size={16} /></span>
-							AI 角色分析
-						</div>
-						{!isAnalyzing && (
-							<button className="close-btn" onClick={() => setShowAnalyzeModal(false)}>
-								<Icons.close size={16} />
-							</button>
-						)}
-					</div>
-					<div className="config-body">
+		<Dialog
+			open
+			onClose={() => !isAnalyzing && setShowAnalyzeModal(false)}
+			size="lg"
+			icon={<Icons.sparkles size={16} />}
+			title="AI 角色分析"
+			closeOnOverlayClick={!isAnalyzing}
+			footer={
+				isAnalyzing ? (
+					<Button
+						variant="secondary"
+						onClick={() => {
+							setIsAnalyzing(false);
+							setShowAnalyzeModal(false);
+						}}
+					>
+						取消分析
+					</Button>
+				) : (
+					<>
+						<Button variant="secondary" onClick={() => setShowAnalyzeModal(false)}>
+							<Icons.close size={16} />
+							关闭
+						</Button>
+						<Button variant="primary" onClick={handleAnalyzeCharacters}>
+							<Icons.sparkle size={16} />
+							开始分析
+						</Button>
+					</>
+				)
+			}
+		>
 						{analyzeError && (
-							<div className="text-red-400 mb-4 p-3 bg-red-900/20 rounded">
-								<p className="font-bold">分析失败</p>
-								<p className="text-sm">{analyzeError}</p>
+							<div className="char-alert-error">
+								<strong>分析失败</strong>
+								<p>{analyzeError}</p>
 							</div>
 						)}
 						{isAnalyzing ? (
@@ -3236,203 +3264,157 @@ ${JSON.stringify(existingInfo, null, 2)}
 								</div>
 							</div>
 						)}
-					</div>
-					<div className="config-footer">
-						{isAnalyzing ? (
-							<button
-								className="btn"
-								onClick={() => {
-									setIsAnalyzing(false);
-									setShowAnalyzeModal(false);
-								}}
-							>
-								取消分析
-							</button>
-						) : (
-							<>
-								<button
-									className="btn"
-									onClick={() => setShowAnalyzeModal(false)}
-								>
-									<Icons.close size={16} />
-									关闭
-								</button>
-								<button
-									className="btn"
-									onClick={handleAnalyzeCharacters}
-								>
-									<Icons.sparkle size={16} />
-									开始分析
-								</button>
-							</>
-						)}
-					</div>
-				</div>
-			</div>
+		</Dialog>
 		)}
 
 		{/* 角色合并弹窗 */}
 		{showMergeModal && (
-			<div className="modal-overlay" onClick={() => setShowMergeModal(false)}>
-				<div className="config-modal merge-characters-modal" onClick={e => e.stopPropagation()}>
-					<div className="config-header">
-						<div className="config-title">
-							<span className="title-icon"><Icons.combine size={16} /></span>
-							<span>{mergeMode === "select" ? "选择要合并的角色" : "配置合并结果"}</span>
-						</div>
-						<button className="close-btn" onClick={() => setShowMergeModal(false)}>
-							<Icons.x size={16} />
-						</button>
-					</div>
-					<div className="config-body">
-						{mergeMode === "select" ? (
-							<div className="merge-select-mode">
-								<p className="merge-hint">请选择至少2个角色进行合并：</p>
-								<div className="merge-character-list">
-									{sortedCharacters.map((char) => (
-										<label
-											key={char.id}
-											className={`merge-character-item ${selectedForMerge.includes(char.id) ? 'selected' : ''}`}
-										>
-											<input
-												type="checkbox"
-												checked={selectedForMerge.includes(char.id)}
-												onChange={() => handleToggleMergeSelection(char.id)}
-											/>
-											<span className="merge-char-name">{char.name}</span>
-											<span className="merge-char-role">
-												{char.role ? (
-													char.role === "protagonist" ? "男主" :
-													char.role === "heroine" ? "女主" :
-													char.role === "antagonist" ? "反派" :
-													char.role === "supportingMale" ? "男配" :
-													char.role === "supportingFemale" ? "女配" :
-													char.role === "mentor" ? "导师" :
-													char.role === "rival" ? "对手" :
-													char.role === "loveInterest" ? "爱慕对象" :
-													char.role === "family" ? "家人" :
-													char.role === "friend" ? "朋友" : "NPC"
-												) : "未设置"}
-											</span>
-										</label>
-									))}
-								</div>
+		<Dialog
+			open
+			onClose={() => setShowMergeModal(false)}
+			size="lg"
+			icon={<Icons.combine size={16} />}
+			title={mergeMode === "select" ? "选择要合并的角色" : "配置合并结果"}
+			footer={
+				mergeMode === "select" ? (
+					<>
+						<Button variant="secondary" onClick={() => setShowMergeModal(false)}>
+							取消
+						</Button>
+						<Button
+							variant="primary"
+							onClick={handleProceedToMergeConfig}
+							disabled={selectedForMerge.length < 2}
+						>
+							下一步 ({selectedForMerge.length}个)
+						</Button>
+					</>
+				) : undefined
+			}
+		>
+					{mergeMode === "select" ? (
+						<div className="merge-select-mode">
+							<p className="merge-hint">请选择至少2个角色进行合并：</p>
+							<div className="merge-character-list">
+								{sortedCharacters.map((char) => (
+									<label
+										key={char.id}
+										className={`merge-character-item ${selectedForMerge.includes(char.id) ? 'selected' : ''}`}
+									>
+										<input
+											type="checkbox"
+											checked={selectedForMerge.includes(char.id)}
+											onChange={() => handleToggleMergeSelection(char.id)}
+										/>
+										<span className="merge-char-name">{char.name}</span>
+										<span className="merge-char-role">
+											{char.role ? (
+												char.role === "protagonist" ? "男主" :
+												char.role === "heroine" ? "女主" :
+												char.role === "antagonist" ? "反派" :
+												char.role === "supportingMale" ? "男配" :
+												char.role === "supportingFemale" ? "女配" :
+												char.role === "mentor" ? "导师" :
+												char.role === "rival" ? "对手" :
+												char.role === "loveInterest" ? "爱慕对象" :
+												char.role === "family" ? "家人" :
+												char.role === "friend" ? "朋友" : "NPC"
+											) : "未设置"}
+										</span>
+									</label>
+								))}
 							</div>
-						) : (
-							<MergeConfigPanel
-								sourceChars={mergeSourceChars}
-								onExecute={handleExecuteMerge}
-								onBack={() => setMergeMode("select")}
-							/>
-						)}
-					</div>
-					{mergeMode === "select" && (
-						<div className="config-footer">
-							<button
-								className="btn"
-								onClick={() => setShowMergeModal(false)}
-							>
-								取消
-							</button>
-							<button
-								className="btn"
-								onClick={handleProceedToMergeConfig}
-								disabled={selectedForMerge.length < 2}
-							>
-								下一步 ({selectedForMerge.length}个)
-							</button>
 						</div>
+					) : (
+						<MergeConfigPanel
+							sourceChars={mergeSourceChars}
+							onExecute={handleExecuteMerge}
+							onBack={() => setMergeMode("select")}
+						/>
 					)}
-				</div>
-			</div>
+		</Dialog>
 		)}
 
 		{/* 手动整理关系弹窗 */}
 		{showOrganizeRelationsModal && (
-			<div className="modal-overlay" onClick={() => setShowOrganizeRelationsModal(false)}>
-				<div className="modal-content organize-relations-modal" onClick={e => e.stopPropagation()}>
-					<div className="modal-header">
-						<h3>手动整理关系</h3>
-						<button className="modal-close" onClick={() => setShowOrganizeRelationsModal(false)}>
-							<Icons.x size={18} />
-						</button>
-					</div>
-					<div className="modal-body">
-						{skippedRelationships.length === 0 ? (
-							<p className="text-neutral-400 text-center py-8">没有需要整理的关系</p>
-						) : (
-							<div className="organize-relations-list">
-								{skippedRelationships.map((rel) => (
-									<OrganizeRelationItem
-										key={rel.id}
-										rel={rel}
-										characters={characters}
-										novelId={novelId}
-										onAdded={() => {
-											setSkippedRelationships(prev => prev.filter((item) => item.id !== rel.id));
-										}}
-									/>
-								))}
-							</div>
-						)}
-					</div>
-					<div className="modal-footer">
-						<button
-							className="btn"
-							onClick={() => setShowOrganizeRelationsModal(false)}
-						>
-							关闭
-						</button>
-						<button
-							className="btn"
-							onClick={() => {
-								useUIStore.getState().showToast(`成功添加 ${skippedRelationships.length} 条关系`, "success");
-								setShowOrganizeRelationsModal(false);
-							}}
-							disabled={skippedRelationships.length === 0}
-						>
-							完成 ({skippedRelationships.length})
-						</button>
-					</div>
-				</div>
-			</div>
+		<Dialog
+			open
+			onClose={() => setShowOrganizeRelationsModal(false)}
+			size="lg"
+			icon={<Icons.list size={16} />}
+			title="手动整理关系"
+			footer={
+				<>
+					<Button variant="secondary" onClick={() => setShowOrganizeRelationsModal(false)}>
+						关闭
+					</Button>
+					<Button
+						variant="primary"
+						onClick={() => {
+							useUIStore.getState().showToast(`成功添加 ${skippedRelationships.length} 条关系`, "success");
+							setShowOrganizeRelationsModal(false);
+						}}
+						disabled={skippedRelationships.length === 0}
+					>
+						完成 ({skippedRelationships.length})
+					</Button>
+				</>
+			}
+		>
+					{skippedRelationships.length === 0 ? (
+						<p className="char-muted char-empty">没有需要整理的关系</p>
+					) : (
+						<div className="organize-relations-list">
+							{skippedRelationships.map((rel) => (
+								<OrganizeRelationItem
+									key={rel.id}
+									rel={rel}
+									characters={characters}
+									novelId={novelId}
+									onAdded={() => {
+										setSkippedRelationships(prev => prev.filter((item) => item.id !== rel.id));
+									}}
+								/>
+							))}
+						</div>
+					)}
+		</Dialog>
 		)}
 
 		{/* 关系管理弹窗 */}
 		{showManageRelationsModal && (
-			<div className="modal-overlay" onClick={() => setShowManageRelationsModal(false)}>
-				<div className="config-modal" onClick={e => e.stopPropagation()}>
-					<div className="config-header">
-						<div className="config-title">
-							<span className="title-icon"><Icons.combine size={16} /></span>
-							<span>管理关系</span>
-						</div>
-						<button className="close-btn" onClick={() => setShowManageRelationsModal(false)}>
-							<Icons.x size={16} />
-						</button>
-					</div>
-					<div className="config-body">
-						<div className="flex items-center gap-2 mb-4">
-							<label className="text-sm text-neutral-400">查看角色的关系：</label>
-							<Select
-								value={selectedCharacterForRelations || ""}
-								onChange={(v) => setSelectedCharacterForRelations(v || null)}
-								className="relation-filter-select"
-								options={[
-									{ value: "", label: "查看所有角色关系" },
-									...characters.map((char) => ({ value: char.id, label: char.name })),
-								]}
-							/>
-						</div>
-						<div className="flex items-center gap-2 justify-between mb-4">
-							<div className="flex items-center gap-2">
-								<label className="text-sm text-neutral-400">只显示未知角色关系</label>
-								<button
-									className={`w-11 h-6 rounded-full transition-colors ${showOnlyUnknown ? 'bg-(--accent)' : 'bg-neutral-600'}`}
-									onClick={() => setShowOnlyUnknown(!showOnlyUnknown)}
-								>
-									<div className={`w-4 h-4 rounded-full bg-white m-1 transition-transform ${showOnlyUnknown ? 'translate-x-5' : ''}`} />
-								</button>
+		<Dialog
+			open
+			onClose={() => setShowManageRelationsModal(false)}
+			size="lg"
+			icon={<Icons.combine size={16} />}
+			title="管理关系"
+			footer={
+				<Button variant="secondary" onClick={() => setShowManageRelationsModal(false)}>
+					关闭
+				</Button>
+			}
+		>
+						<div className="char-relation-toolbar">
+							<div className="char-relation-toolbar-row">
+								<label htmlFor="relation-filter-character">查看角色的关系</label>
+								<Select
+									value={selectedCharacterForRelations || ""}
+									onChange={(v) => setSelectedCharacterForRelations(v || null)}
+									className="relation-filter-select"
+									options={[
+										{ value: "", label: "查看所有角色关系" },
+										...characters.map((char) => ({ value: char.id, label: char.name })),
+									]}
+								/>
+							</div>
+							<div className="char-relation-toolbar-row">
+								<label htmlFor="only-unknown-rel">只显示未知角色关系</label>
+								<Switch
+									id="only-unknown-rel"
+									checked={showOnlyUnknown}
+									onCheckedChange={setShowOnlyUnknown}
+								/>
 							</div>
 						</div>
 						{(() => {
@@ -3451,7 +3433,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 							}
 							
 							return filteredRels.length === 0
-								? <p className="text-neutral-400 text-center py-8">暂无关系，请通过AI分析或关系图谱添加</p>
+								? <p className="char-muted char-empty">暂无关系，请通过AI分析或关系图谱添加</p>
 								: (
 									<div className="manage-relations-list">
 										{filteredRels.map((rel) => {
@@ -3584,30 +3566,116 @@ ${JSON.stringify(existingInfo, null, 2)}
 									</div>
 								);
 						})()}
-					</div>
-					<div className="config-footer">
-						<button
-							className="btn"
-							onClick={() => setShowManageRelationsModal(false)}
-						>
-							关闭
-						</button>
-					</div>
-				</div>
-			</div>
+		</Dialog>
 		)}
 
 		{/* 编辑关系弹窗 */}
 		{editingRelation && (
-			<div className="modal-overlay" onClick={() => setEditingRelation(null)}>
-				<div className="relation-edit-modal" onClick={e => e.stopPropagation()}>
-					<div className="modal-header">
-						<h3>编辑关系</h3>
-						<button className="modal-close" onClick={() => setEditingRelation(null)}>
-							<Icons.x size={18} />
-						</button>
+		<Dialog
+			open
+			onClose={() => setEditingRelation(null)}
+			size="lg"
+			icon={<Icons.edit size={16} />}
+			title="编辑关系"
+			footerAlign="between"
+			footer={
+				<>
+					<div className="char-footer-group">
+						{editingRelation && (
+							<Button
+								variant="danger"
+								onClick={() => {
+									setConfirmModal({
+										show: true,
+										title: "删除关系",
+										message: "确定要删除这条关系吗？",
+										danger: true,
+										onConfirm: () => {
+											removeRelationship(novelId, editingRelation.id);
+											setEditingRelation(null);
+											setConfirmModal(p => ({ ...p, show: false }));
+										},
+									});
+								}}
+							>
+								删除
+							</Button>
+						)}
+						{/* 合并角色：将其他角色的关系合并到当前源角色 */}
+						<Button
+							variant="secondary"
+							onClick={() => {
+								setMergeSourceId(relationForm.sourceId);
+								setShowMergeCharSelect(true);
+							}}
+							disabled={!relationForm.sourceId}
+							title="将另一个角色的所有关系合并到当前源角色，并删除该角色"
+						>
+							<Icons.combine size={14} />
+							合并角色
+						</Button>
 					</div>
-					<div className="modal-body">
+					<div className="char-footer-group">
+						<Button variant="secondary" onClick={() => setEditingRelation(null)}>
+							取消
+						</Button>
+						<Button
+							variant="primary"
+							onClick={() => {
+								if (!relationForm.sourceId || !relationForm.targetId) {
+									useUIStore.getState().showToast("请选择源角色和目标角色", "warning");
+									return;
+								}
+								if (relationForm.sourceId === relationForm.targetId) {
+									useUIStore.getState().showToast("源角色和目标角色不能相同", "warning");
+									return;
+								}
+								if (relationForm.relationType.length === 0) {
+									useUIStore.getState().showToast("请至少选择一种关系类型", "warning");
+									return;
+								}
+
+								const finalRelationType = relationForm.relationType.includes("other") && relationForm.customRelationType
+									? [...relationForm.relationType.filter(t => t !== "other"), relationForm.customRelationType as RelationType]
+									: relationForm.relationType;
+
+								const existingRels = getRelationshipsForNovel(novelId)?.filter(
+									r => r.sourceId === relationForm.sourceId &&
+									     r.targetId === relationForm.targetId &&
+									     r.id !== editingRelation?.id
+								) || [];
+
+								if (existingRels.length > 0) {
+									const mergedRelation = {
+										sourceId: relationForm.sourceId,
+										targetId: relationForm.targetId,
+										relationType: [...new Set(finalRelationType.concat(...existingRels.map(r => r.relationType || [])))],
+										sourceNickname: [...new Set(relationForm.sourceNickname.concat(...existingRels.flatMap(r => r.sourceNickname || [])))],
+										targetNickname: [...new Set(relationForm.targetNickname.concat(...existingRels.flatMap(r => r.targetNickname || [])))],
+									};
+
+									existingRels.forEach(r => removeRelationship(novelId, r.id));
+									updateRelationship(novelId, editingRelation!.id, mergedRelation);
+									useUIStore.getState().showToast(`已合并 ${existingRels.length + 1} 条关系`, "success");
+								} else {
+									updateRelationship(novelId, editingRelation!.id, {
+										sourceId: relationForm.sourceId,
+										targetId: relationForm.targetId,
+										relationType: finalRelationType,
+										sourceNickname: relationForm.sourceNickname,
+										targetNickname: relationForm.targetNickname,
+									});
+									useUIStore.getState().showToast("关系已更新", "success");
+								}
+								setEditingRelation(null);
+							}}
+						>
+							保存
+						</Button>
+					</div>
+				</>
+			}
+		>
 						<div className="relation-form-section">
 							<div className="form-field">
 								<label>源角色</label>
@@ -3626,9 +3694,8 @@ ${JSON.stringify(existingInfo, null, 2)}
 									{getCharacterById(relationForm.targetId)?.name || "目标角色"}的称呼
 								</label>
 								<div className="nickname-input-row">
-									<input
+									<Input
 										type="text"
-										className="config-input flex-1"
 										value={relationForm.newSourceNickname}
 										onChange={(e) =>
 											setRelationForm((prev) => ({
@@ -3716,7 +3783,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 								</div>
 								{relationForm.relationType.includes("other") && (
 									<AutoResizeTextarea
-										className="config-textarea"
+										className="ui-textarea"
 										placeholder="请输入自定义关系类型..."
 										value={relationForm.customRelationType}
 										onChange={(e) =>
@@ -3734,9 +3801,8 @@ ${JSON.stringify(existingInfo, null, 2)}
 									{getCharacterById(relationForm.sourceId)?.name || "源角色"}的称呼
 								</label>
 								<div className="nickname-input-row">
-									<input
+									<Input
 										type="text"
-										className="config-input flex-1"
 										value={relationForm.newTargetNickname}
 										onChange={(e) =>
 											setRelationForm((prev) => ({
@@ -3786,119 +3852,18 @@ ${JSON.stringify(existingInfo, null, 2)}
 								)}
 							</div>
 						</div>
-					</div>
-					<div className="modal-footer">
-						{editingRelation && (
-							<button
-								className="btn btn-danger"
-								onClick={() => {
-									setConfirmModal({
-										show: true,
-										title: "删除关系",
-										message: "确定要删除这条关系吗？",
-										danger: true,
-										onConfirm: () => {
-											removeRelationship(novelId, editingRelation.id);
-											setEditingRelation(null);
-											setConfirmModal(p => ({ ...p, show: false }));
-										},
-									});
-								}}
-							>
-								删除
-							</button>
-						)}
-						{/* 合并角色：将其他角色的关系合并到当前源角色 */}
-						<button
-							className="btn"
-							onClick={() => {
-								setMergeSourceId(relationForm.sourceId);
-								setShowMergeCharSelect(true);
-							}}
-							disabled={!relationForm.sourceId}
-							title="将另一个角色的所有关系合并到当前源角色，并删除该角色"
-						>
-							<Icons.combine size={14} />
-							合并角色
-						</button>
-						<button
-							className="btn"
-							onClick={() => setEditingRelation(null)}
-						>
-							取消
-						</button>
-						<button
-							className="btn"
-							onClick={() => {
-								if (!relationForm.sourceId || !relationForm.targetId) {
-									useUIStore.getState().showToast("请选择源角色和目标角色", "warning");
-									return;
-								}
-								if (relationForm.sourceId === relationForm.targetId) {
-									useUIStore.getState().showToast("源角色和目标角色不能相同", "warning");
-									return;
-								}
-								if (relationForm.relationType.length === 0) {
-									useUIStore.getState().showToast("请至少选择一种关系类型", "warning");
-									return;
-								}
-
-								const finalRelationType = relationForm.relationType.includes("other") && relationForm.customRelationType
-									? [...relationForm.relationType.filter(t => t !== "other"), relationForm.customRelationType as RelationType]
-									: relationForm.relationType;
-
-								const existingRels = getRelationshipsForNovel(novelId)?.filter(
-									r => r.sourceId === relationForm.sourceId && 
-									     r.targetId === relationForm.targetId &&
-									     r.id !== editingRelation?.id
-								) || [];
-
-								if (existingRels.length > 0) {
-									const mergedRelation = {
-										sourceId: relationForm.sourceId,
-										targetId: relationForm.targetId,
-										relationType: [...new Set(finalRelationType.concat(...existingRels.map(r => r.relationType || [])))],
-										sourceNickname: [...new Set(relationForm.sourceNickname.concat(...existingRels.flatMap(r => r.sourceNickname || [])))],
-										targetNickname: [...new Set(relationForm.targetNickname.concat(...existingRels.flatMap(r => r.targetNickname || [])))],
-									};
-
-									existingRels.forEach(r => removeRelationship(novelId, r.id));
-									updateRelationship(novelId, editingRelation!.id, mergedRelation);
-									useUIStore.getState().showToast(`已合并 ${existingRels.length + 1} 条关系`, "success");
-								} else {
-									updateRelationship(novelId, editingRelation!.id, {
-										sourceId: relationForm.sourceId,
-										targetId: relationForm.targetId,
-										relationType: finalRelationType,
-										sourceNickname: relationForm.sourceNickname,
-										targetNickname: relationForm.targetNickname,
-									});
-									useUIStore.getState().showToast("关系已更新", "success");
-								}
-								setEditingRelation(null);
-							}}
-						>
-							保存
-						</button>
-					</div>
-				</div>
-			</div>
+		</Dialog>
 		)}
 
 		{/* 合并角色选择弹窗 */}
 		{showMergeCharSelect && mergeSourceId && (
-			<div className="modal-overlay" onClick={() => { setShowMergeCharSelect(false); setMergeSourceId(null); }}>
-				<div className="config-modal character-merge-modal" onClick={e => e.stopPropagation()}>
-					<div className="config-header">
-						<div className="config-title">
-							<Icons.combine size={18} />
-							<span>合并角色关系</span>
-						</div>
-						<button className="close-btn" onClick={() => { setShowMergeCharSelect(false); setMergeSourceId(null); }}>
-							<Icons.x size={18} />
-						</button>
-					</div>
-					<div className="config-body">
+		<Dialog
+			open
+			onClose={() => { setShowMergeCharSelect(false); setMergeSourceId(null); }}
+			size="lg"
+			icon={<Icons.combine size={16} />}
+			title="合并角色关系"
+		>
 						<p className="character-merge-desc">
 							选择要合并到「<strong className="character-merge-target">{characters.find(c => c.id === mergeSourceId)?.name}</strong>」的角色。
 							该角色的所有关系将转移到目标角色，然后被删除。
@@ -3909,9 +3874,10 @@ ${JSON.stringify(existingInfo, null, 2)}
 									r => r.sourceId === c.id || r.targetId === c.id
 								).length;
 								return (
-									<button
+									<Button
 										key={c.id}
-										className="btn character-merge-option"
+										variant="secondary"
+										className="character-merge-option"
 										onClick={() => {
 											setConfirmModal({
 												show: true,
@@ -3940,86 +3906,88 @@ ${JSON.stringify(existingInfo, null, 2)}
 										<span className="character-merge-meta">
 											{relCount} 条关系
 										</span>
-									</button>
+									</Button>
 								);
 							})}
 						</div>
-					</div>
-				</div>
-			</div>
+		</Dialog>
 		)}
 
 		{/* 导出结果弹窗 */}
 		{exportModal.show && (
-			<div className="modal-overlay" onClick={() => setExportModal({ ...exportModal, show: false })}>
-				<div className="config-modal export-result-modal" onClick={(e) => e.stopPropagation()}>
-					<div className="config-header">
-						<div className="config-title">
-							<span className="result-icon success">
-								<Icons.checkCircle size={18} />
-							</span>
-							<span>保存成功</span>
-						</div>
-						<button className="close-btn" onClick={() => setExportModal({ ...exportModal, show: false })}>
-							<Icons.x size={16} />
-						</button>
-					</div>
-					<div className="config-body">
-						<div className="space-y-2">
+		<Dialog
+			open
+			onClose={() => setExportModal({ ...exportModal, show: false })}
+			size="lg"
+			icon={<Icons.checkCircle size={16} />}
+			title="保存成功"
+			footer={
+				<>
+					<Button
+						variant="secondary"
+						onClick={() => setExportModal({ ...exportModal, show: false })}
+					>
+						关闭
+					</Button>
+					<Button
+						variant="primary"
+						onClick={() => copyToClipboard(exportModal.dataStr)}
+					>
+						<Icons.copy size={16} />
+						复制JSON数据
+					</Button>
+				</>
+			}
+		>
+						<div className="char-export-info">
 							<p><strong>文件名:</strong> <span className="copyable" onClick={() => copyToClipboard(exportModal.fileName)} title="点击复制文件名">{exportModal.fileName}</span></p>
-							<p><strong>保存位置:</strong> <span className="text-break">Android/data/cn.helilab.proofreader/documents/characters/</span></p>
+							<p><strong>保存位置:</strong> <span className="char-break">Android/data/cn.helilab.proofreader/documents/characters/</span></p>
 							<p><strong>角色数量:</strong> {exportModal.characterCount}个</p>
 							<p><strong>关系数量:</strong> {exportModal.relationshipCount || 0}条</p>
 						</div>
-					</div>
-					<div className="config-footer">
-						<button
-							className="btn"
-							onClick={() => setExportModal({ ...exportModal, show: false })}
-						>
-							关闭
-						</button>
-						<button
-							className="btn"
-							onClick={() => copyToClipboard(exportModal.dataStr)}
-						>
-							<Icons.copy size={16} />
-							复制JSON数据
-						</button>
-					</div>
-				</div>
-			</div>
+		</Dialog>
 		)}
 
 		{/* 重新分析角色小传弹窗 */}
 		{showReanalyzeModal && (
-			<div className="modal-overlay" onClick={handleCloseReanalyzeModal}>
-				<div className="config-modal reanalyze-modal" onClick={(e) => e.stopPropagation()}>
-					<div className="config-header">
-						<div className="config-title">
-							<span className="title-icon"><Icons.refreshCw size={16} /></span>
-							<span>重新分析角色小传</span>
-						</div>
-						<button className="close-btn" onClick={handleCloseReanalyzeModal}>
-							<Icons.x size={16} />
-						</button>
-					</div>
-					<div className="config-body">
+		<Dialog
+			open
+			onClose={handleCloseReanalyzeModal}
+			size="lg"
+			icon={<Icons.refreshCw size={16} />}
+			title="重新分析角色小传"
+			footer={
+				!isReanalyzing && !reanalyzeError ? (
+					<>
+						<Button variant="secondary" onClick={handleCloseReanalyzeModal}>
+							取消
+						</Button>
+						<Button
+							variant="primary"
+							onClick={handleReplaceBiography}
+							disabled={!newBiography}
+						>
+							替换小传
+						</Button>
+					</>
+				) : undefined
+			}
+		>
 						{isReanalyzing ? (
-							<div className="flex flex-col items-center justify-center py-8">
+							<div className="char-status-center">
 								<span className="spinner large"></span>
-								<p className="mt-4 text-neutral-300">正在重新分析角色小传...</p>
-								<p className="mt-2 text-sm text-neutral-500">
+								<p className="char-muted-strong">正在重新分析角色小传...</p>
+								<p className="char-muted">
 									已耗时 {formatElapsedTime(reanalyzeElapsed)}
 								</p>
 							</div>
 						) : reanalyzeError ? (
-							<div className="text-center py-8">
-								<Icons.alertCircle size={32} className="text-red-400 mx-auto mb-4" />
-								<p className="text-red-400">{reanalyzeError}</p>
+							<div className="char-status-center">
+								<Icons.alertCircle size={32} className="char-text-danger" />
+								<p className="char-text-danger">{reanalyzeError}</p>
 							</div>
 						) : (
-							<div className="space-y-6">
+							<div className="char-reanalyze-sections">
 								{/* 原小传 */}
 								<div className="biography-section">
 									<div className="biography-label">
@@ -4027,15 +3995,15 @@ ${JSON.stringify(existingInfo, null, 2)}
 										<span>原角色小传</span>
 									</div>
 									<div className="biography-content">
-										{oldBiography || <span className="text-neutral-500 italic">暂无小传</span>}
+										{oldBiography || <span className="char-muted italic">暂无小传</span>}
 									</div>
 								</div>
 
 								{/* 分隔线 */}
-								<div className="flex items-center gap-4">
-									<div className="flex-1 h-px bg-neutral-700"></div>
-									<Icons.chevronRight size={16} className="text-neutral-500" />
-									<div className="flex-1 h-px bg-neutral-700"></div>
+								<div className="char-reanalyze-arrow">
+									<div className="char-divider"></div>
+									<Icons.chevronRight size={16} className="char-muted" />
+									<div className="char-divider"></div>
 								</div>
 
 								{/* 新小传 */}
@@ -4050,26 +4018,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 								</div>
 							</div>
 						)}
-					</div>
-					{!isReanalyzing && !reanalyzeError && (
-						<div className="modal-footer">
-							<button
-								className="btn"
-								onClick={handleCloseReanalyzeModal}
-							>
-								取消
-							</button>
-							<button
-								className="btn"
-								onClick={handleReplaceBiography}
-								disabled={!newBiography}
-							>
-								替换小传
-							</button>
-						</div>
-					)}
-				</div>
-			</div>
+		</Dialog>
 		)}
 
 		<ConfirmModal

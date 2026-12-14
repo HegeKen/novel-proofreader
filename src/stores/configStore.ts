@@ -22,6 +22,8 @@ const DEFAULT_TTS_CONFIG: TTSConfig = {
 	volume: 5,
 	apiKey: "",
 	baseUrl: "https://api.xiaomimimo.com/v1",
+	cloudVoiceMode: "preset",
+	cloudCloneRefPath: "",
 	characterVoices: {},
 	audioCacheEnabled: true,
 	audioCachePersistent: false,

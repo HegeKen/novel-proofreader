@@ -1,0 +1,693 @@
+/* ============================================================
+   音效库 —— 目录浏览 / 来源面板 / 素材库管理弹窗
+   ============================================================ */
+
+/* ── 音效库状态条 ─────────────────────────────────────────── */
+.audiobook-sfx-library-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	padding: var(--sp-4) var(--sp-5);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	min-width: 0;
+}
+
+.audiobook-sfx-library-info {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-3);
+	min-width: 0;
+	color: var(--fg-3);
+}
+
+.audiobook-sfx-library-info > svg {
+	margin-top: 2px;
+	flex: none;
+}
+
+.audiobook-sfx-library-info > div {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+	min-width: 0;
+}
+
+.audiobook-sfx-library-info strong {
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.audiobook-sfx-library-info span {
+	font-size: var(--fs-xs);
+	color: var(--fg-2);
+	line-height: 1.5;
+}
+
+.audiobook-sfx-library-info em {
+	font-style: normal;
+	font-size: var(--fs-xs);
+	color: var(--red);
+	line-height: 1.5;
+}
+
+.audiobook-sfx-library-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-wrap: wrap;
+	font-size: var(--fs-xs);
+	color: var(--accent);
+}
+
+.audiobook-sfx-library-tag .audiobook-link-btn.ui-btn {
+	min-height: 22px;
+	padding: 0 var(--sp-2);
+	font-size: var(--fs-xs);
+}
+
+.audiobook-sfx-library-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	flex: none;
+}
+
+/* ── sounddino 目录浏览 ──────────────────────────────────── */
+.audiobook-sfx-library {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+	min-width: 0;
+}
+
+.audiobook-sfx-categories {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+	max-height: 132px;
+	overflow-y: auto;
+	padding-right: var(--sp-2);
+	scrollbar-width: thin;
+	scrollbar-color: var(--line-strong) transparent;
+}
+
+.audiobook-sfx-categories::-webkit-scrollbar {
+	width: 6px;
+}
+
+.audiobook-sfx-categories::-webkit-scrollbar-thumb {
+	background: var(--line-strong);
+	border-radius: var(--r-full);
+}
+
+.audiobook-sfx-category.ui-btn {
+	height: var(--control-h-sm);
+	padding: 0 var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	background: var(--surface);
+	color: var(--fg-2);
+	font-size: var(--fs-sm);
+	font-weight: 500;
+	gap: var(--sp-2);
+}
+
+.audiobook-sfx-category.ui-btn:hover:not(:disabled) {
+	border-color: var(--line-strong);
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+.audiobook-sfx-category.ui-btn.active {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.audiobook-sfx-category em {
+	font-style: normal;
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+}
+
+.audiobook-sfx-category.active em {
+	color: var(--accent);
+}
+
+.audiobook-sfx-search.ui-input {
+	width: 100%;
+	height: var(--control-h-md);
+	background: var(--surface-2);
+}
+
+.audiobook-sfx-count {
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.audiobook-sfx-empty {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--sp-3);
+	padding: var(--sp-8) var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	font-size: var(--fs-sm);
+	color: var(--fg-2);
+	text-align: center;
+	line-height: 1.6;
+}
+
+.audiobook-sfx-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+	max-height: 420px;
+	overflow-y: auto;
+	padding-right: var(--sp-2);
+	scrollbar-width: thin;
+	scrollbar-color: var(--line-strong) transparent;
+}
+
+.audiobook-sfx-list::-webkit-scrollbar {
+	width: 8px;
+}
+
+.audiobook-sfx-list::-webkit-scrollbar-thumb {
+	background: var(--line-strong);
+	border-radius: var(--r-full);
+}
+
+.audiobook-sfx-list::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.audiobook-sfx-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	padding: var(--sp-3) var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface);
+	transition:
+		border-color var(--duration) var(--ease),
+		background var(--duration) var(--ease);
+}
+
+.audiobook-sfx-item:hover {
+	border-color: var(--line-strong);
+	background: var(--surface-2);
+}
+
+.audiobook-sfx-item.added,
+.audiobook-sfx-item.is-added {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+}
+
+.audiobook-sfx-item-main {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+	min-width: 0;
+	flex: 1;
+}
+
+.audiobook-sfx-item-main strong {
+	font-size: var(--fs-base);
+	font-weight: 500;
+	color: var(--fg);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.audiobook-sfx-item-main > span {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.audiobook-sfx-downloads {
+	color: var(--fg-3);
+}
+
+.audiobook-sfx-badge {
+	font-style: normal;
+	padding: 1px var(--sp-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	font-size: var(--fs-2xs);
+	line-height: 1.6;
+	color: var(--fg-2);
+	white-space: nowrap;
+}
+
+.audiobook-sfx-badge-license {
+	border-color: color-mix(in srgb, var(--green) 40%, transparent);
+	color: var(--green);
+}
+
+.audiobook-sfx-item-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex: none;
+}
+
+.audiobook-sfx-item-actions .audiobook-link-btn.ui-btn {
+	height: var(--control-h-sm);
+	padding: 0 var(--sp-3);
+	border-color: var(--line);
+	background: var(--surface-2);
+	color: var(--fg-2);
+}
+
+.audiobook-sfx-item-actions .audiobook-link-btn.ui-btn:hover:not(:disabled) {
+	border-color: var(--line-strong);
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+.audiobook-sfx-more.ui-btn {
+	align-self: center;
+	height: var(--control-h-sm);
+	padding: 0 var(--sp-10);
+	border-radius: var(--r-full);
+	font-size: var(--fs-sm);
+}
+
+/* ── 音效来源面板（外链 / 本地 / Freesound）───────────────── */
+.audiobook-sfx-source-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+	min-width: 0;
+}
+
+.audiobook-sfx-source-note {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-3);
+	padding: var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	color: var(--fg-3);
+}
+
+.audiobook-sfx-source-note > svg {
+	margin-top: 2px;
+	flex: none;
+}
+
+.audiobook-sfx-source-note > div {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+	min-width: 0;
+}
+
+.audiobook-sfx-source-note strong {
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.audiobook-sfx-source-note p {
+	margin: 0;
+	font-size: var(--fs-sm);
+	line-height: 1.6;
+	color: var(--fg-2);
+}
+
+.audiobook-sfx-source-note .audiobook-sfx-source-hint {
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.audiobook-sfx-source-links {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+}
+
+.audiobook-sfx-source-hint {
+	margin: 0;
+	font-size: var(--fs-xs);
+	line-height: 1.6;
+	color: var(--fg-3);
+}
+
+.audiobook-sfx-source-error {
+	margin: 0;
+	padding: var(--sp-3) var(--sp-4);
+	border-radius: var(--r-md);
+	background: var(--red-soft);
+	font-size: var(--fs-sm);
+	color: var(--red);
+	line-height: 1.5;
+}
+
+.audiobook-sfx-search-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+}
+
+.audiobook-sfx-search-row .audiobook-sfx-search.ui-input {
+	flex: 1;
+	min-width: 180px;
+	width: auto;
+}
+
+/* ── 音效素材库管理弹窗 ──────────────────────────────────── */
+.sfx-manager.ui-dialog {
+	width: min(var(--modal-w-lg), calc(100vw - 32px));
+}
+
+.sfx-manager-body.ui-dialog-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-5);
+	padding: var(--sp-5);
+}
+
+.sfx-manager-stats {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: var(--sp-3);
+}
+
+.sfx-manager-stat {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+	padding: var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	min-width: 0;
+}
+
+.sfx-manager-stat > span {
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.sfx-manager-stat > strong {
+	font-size: var(--fs-lg);
+	font-weight: 600;
+	color: var(--fg);
+	line-height: 1.3;
+}
+
+.sfx-manager-stat > em {
+	font-style: normal;
+	font-size: var(--fs-xs);
+	color: var(--fg-2);
+	line-height: 1.5;
+}
+
+.sfx-manager-error {
+	margin: 0;
+	padding: var(--sp-3) var(--sp-4);
+	border-radius: var(--r-md);
+	background: var(--red-soft);
+	font-size: var(--fs-sm);
+	color: var(--red);
+	line-height: 1.5;
+}
+
+.sfx-manager-section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+	padding: var(--sp-5);
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--surface);
+	min-width: 0;
+}
+
+.sfx-manager-section > header {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	color: var(--fg);
+}
+
+.sfx-manager-section > header > svg {
+	flex: none;
+	color: var(--fg-2);
+}
+
+.sfx-manager-section > header h4 {
+	margin: 0;
+	font-size: var(--fs-md);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.sfx-manager-section > header > span {
+	margin-left: auto;
+	font-size: var(--fs-xs);
+	font-weight: 400;
+	color: var(--fg-3);
+}
+
+.sfx-manager-desc {
+	margin: 0;
+	font-size: var(--fs-sm);
+	line-height: 1.6;
+	color: var(--fg-2);
+}
+
+.sfx-manager-progress-row {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+}
+
+.sfx-manager-progress.ui-progress {
+	flex: 1;
+	min-width: 0;
+}
+
+.sfx-manager-progress-row > em {
+	font-style: normal;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	white-space: nowrap;
+}
+
+.sfx-manager-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+}
+
+.sfx-manager-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+}
+
+.sfx-manager-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: 2px var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	background: var(--surface-2);
+	font-size: var(--fs-xs);
+	line-height: 1.6;
+	color: var(--fg-2);
+}
+
+.sfx-manager-chip > em {
+	font-style: normal;
+	color: var(--accent);
+}
+
+.sfx-manager-hint {
+	margin: 0;
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	line-height: 1.5;
+}
+
+.sfx-manager-empty {
+	margin: 0;
+	padding: var(--sp-5) var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	text-align: center;
+	font-size: var(--fs-sm);
+	color: var(--fg-3);
+}
+
+.sfx-manager-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+	max-height: 180px;
+	overflow-y: auto;
+	padding-right: var(--sp-2);
+	scrollbar-width: thin;
+	scrollbar-color: var(--line-strong) transparent;
+}
+
+.sfx-manager-list::-webkit-scrollbar {
+	width: 8px;
+}
+
+.sfx-manager-list::-webkit-scrollbar-thumb {
+	background: var(--line-strong);
+	border-radius: var(--r-full);
+}
+
+.sfx-manager-item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	padding: var(--sp-2) var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.sfx-manager-item > svg {
+	flex: none;
+	color: var(--fg-3);
+}
+
+.sfx-manager-item > strong {
+	flex: 1;
+	min-width: 0;
+	font-size: var(--fs-sm);
+	font-weight: 500;
+	color: var(--fg);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sfx-manager-item > span {
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	white-space: nowrap;
+}
+
+.sfx-manager-danger {
+	border-color: color-mix(in srgb, var(--red) 36%, var(--line));
+}
+
+.sfx-manager-danger > header,
+.sfx-manager-danger > header > svg {
+	color: var(--red);
+}
+
+.sfx-manager-confirm {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-3);
+	padding: var(--sp-3) var(--sp-4);
+	border: 1px solid color-mix(in srgb, var(--red) 36%, var(--line));
+	border-radius: var(--r-md);
+	background: var(--red-soft);
+	font-size: var(--fs-sm);
+	color: var(--red);
+}
+
+.sfx-manager-confirm .audiobook-link-btn.ui-btn {
+	color: var(--fg-2);
+}
+
+/* ── 响应式（≤960px 移动端）───────────────────────────────── */
+@media (max-width: 960px) {
+	.audiobook-sfx-library-bar {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--sp-3);
+		padding: var(--sp-3) var(--sp-4);
+	}
+
+	.audiobook-sfx-library-actions {
+		justify-content: flex-end;
+	}
+
+	.audiobook-sfx-categories {
+		max-height: 112px;
+	}
+
+	.audiobook-sfx-list {
+		max-height: 340px;
+		padding-right: 0;
+	}
+
+	.audiobook-sfx-item {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--sp-2);
+		padding: var(--sp-3);
+	}
+
+	.audiobook-sfx-item-actions {
+		justify-content: flex-end;
+		flex-wrap: wrap;
+	}
+
+	.audiobook-sfx-search.ui-input {
+		font-size: var(--fs-md);
+	}
+
+	.audiobook-sfx-search-row .audiobook-sfx-search.ui-input {
+		flex: 1 1 100%;
+		min-width: 0;
+	}
+
+	.sfx-manager.ui-dialog {
+		width: calc(100vw - 12px);
+	}
+
+	.sfx-manager-body.ui-dialog-body {
+		padding: var(--sp-4);
+		gap: var(--sp-4);
+	}
+
+	.sfx-manager-stats {
+		grid-template-columns: 1fr;
+	}
+
+	.sfx-manager-section {
+		padding: var(--sp-4);
+		border-radius: var(--r-md);
+	}
+
+	.sfx-manager-actions .ui-btn {
+		flex: 1;
+		min-width: 120px;
+	}
+
+	.sfx-manager-list {
+		max-height: 150px;
+	}
+}

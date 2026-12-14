@@ -84,11 +84,11 @@ function getCharacterInitial(name: string): string {
 function getGenderClass(gender?: string): string {
 	switch (gender) {
 		case "male":
-			return "gender-male";
+			return "script-gender-male";
 		case "female":
-			return "gender-female";
+			return "script-gender-female";
 		default:
-			return "gender-other";
+			return "script-gender-other";
 	}
 }
 
@@ -147,15 +147,13 @@ export function ScriptRenderer({ content, currentDialogueIndex = -1, onDialogueC
 						onClick={() => onDialogueClick?.(dIdx)}
 						data-dialogue-index={dIdx}
 					>
-						<div className="script-dialogue-avatar">
-							<span className={`dialogue-avatar-circle ${genderCls}`}>{initial}</span>
-						</div>
+						<span className={`script-dialogue-avatar ${genderCls}`}>{initial}</span>
 						<div className="script-dialogue-content">
 							<div className="script-dialogue-header">
 								<span className={`script-character-name ${genderCls}`}>
 									{block.character}
 									{hasVoiceDesign && (
-										<span className="voice-design-badge" title="已设置音色设计">
+										<span className="script-voice-badge" title="已设置音色设计">
 											<Icons.sparkles size={10} />
 										</span>
 									)}
@@ -166,7 +164,7 @@ export function ScriptRenderer({ content, currentDialogueIndex = -1, onDialogueC
 										{block.emotion}{block.emotion && block.tone ? "," : ""}{block.tone}
 									</span>
 								)}
-								<span className="dialogue-index-badge">{dIdx + 1}/{dialogueCount}</span>
+								<span className="script-dialogue-index">{dIdx + 1}/{dialogueCount}</span>
 							</div>
 							<div className="script-dialogue-text">{block.text.replace(/^'(.*)'$/, '$1')}</div>
 						</div>
@@ -195,7 +193,7 @@ export function ScriptRenderer({ content, currentDialogueIndex = -1, onDialogueC
 								return (
 									<span key={j} className={`script-character-tag ${genderCls}`}>
 										{charInfo && (
-											<span className={`tag-avatar-dot ${genderCls}`}></span>
+											<span className={`script-character-dot ${genderCls}`}></span>
 										)}
 										{c}
 									</span>
@@ -222,7 +220,7 @@ export function ScriptRenderer({ content, currentDialogueIndex = -1, onDialogueC
 			} else if (block.type === "narration") {
 				currentScene.children.push(
 					<div key={key} className="script-narration">
-						<span className="narration-prefix">◆</span>
+						<span className="script-narration-prefix">◆</span>
 						{block.text}
 					</div>,
 				);
@@ -267,14 +265,14 @@ export function ScriptRenderer({ content, currentDialogueIndex = -1, onDialogueC
 				return (
 					<div key={si} className="script-scene-card">
 						<div className="script-scene-card-header">
-							<div className="scene-header-left">
+							<div className="script-scene-header-left">
 								{sceneNum && <span className="script-scene-badge">场景 {sceneNum}</span>}
 								<span className="script-scene-card-title">{sceneTitle}</span>
 							</div>
 						</div>
 						<div className="script-scene-card-body">
 							{sceneMeta && (
-								<div className="script-scene-meta-table">
+								<div className="script-scene-meta">
 									<div className="script-scene-meta-row">
 										<div className="script-scene-meta-label">
 											<Icons.clock size={10} /> 时间

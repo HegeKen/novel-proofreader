@@ -1,9 +1,10 @@
 // ============================================================
-// 通用确认弹窗 — 基于 Modal 外壳，替代原生 window.confirm
+// 通用确认弹窗 — 基于 Dialog 原语，替代原生 window.confirm
 // ============================================================
 import React from "react";
 import { Icons } from "../Icons";
-import { Modal } from "../Modal";
+import { Dialog } from "../ui/dialog";
+import { Button } from "../ui/button";
 
 interface ConfirmModalProps {
 	show: boolean;
@@ -27,24 +28,26 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 	onCancel,
 }) => {
 	return (
-		<Modal
+		<Dialog
 			open={show}
 			onClose={onCancel}
 			title={title}
-			icon={danger ? <Icons.alertTriangle size={16} /> : <Icons.circle size={16} />}
+			icon={danger ? <Icons.alertTriangle size={16} /> : <Icons.info size={16} />}
 			size="sm"
 			footer={
 				<>
-					<button className="btn" onClick={onCancel}>
+					<Button variant="secondary" onClick={onCancel}>
 						{cancelText}
-					</button>
-					<button className={`btn ${danger ? "btn-danger" : ""}`} onClick={onConfirm}>
+					</Button>
+					<Button variant={danger ? "danger" : "primary"} onClick={onConfirm}>
 						{confirmText}
-					</button>
+					</Button>
 				</>
 			}
 		>
-			<p className="modal-message-text">{message}</p>
-		</Modal>
+			<p className="ui-dialog-description" style={{ whiteSpace: "pre-line" }}>
+				{message}
+			</p>
+		</Dialog>
 	);
 };
