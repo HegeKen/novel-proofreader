@@ -156,6 +156,13 @@ fn generate_token() -> String {
 }
 
 /// 枚举本机网卡 IPv4 地址（过滤回环 / 链路本地 / 未启用接口）
+/// Windows 无 getifaddrs，返回空由 local_addresses 的 UDP 默认路由兜底
+#[cfg(not(unix))]
+fn interface_ipv4_addresses() -> Vec<(String, std::net::Ipv4Addr)> {
+    Vec::new()
+}
+
+#[cfg(unix)]
 fn interface_ipv4_addresses() -> Vec<(String, std::net::Ipv4Addr)> {
     let mut list = Vec::new();
     unsafe {

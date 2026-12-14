@@ -131,7 +131,8 @@ jobs:
         if: matrix.android
         run: |
           sudo apt-get update
-          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev
+          # cmake 供 llama.cpp / CrispASR 交叉编译使用
+          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev cmake
 
       # --frozen-lockfile：依赖版本必须由 pnpm-lock.yaml 唯一确定，否则产物不可复现
       - name: Install frontend dependencies
@@ -161,6 +162,10 @@ jobs:
           apple-api-key: ${{ secrets.APPLE_API_KEY }}
           apple-api-issuer: ${{ secrets.APPLE_API_ISSUER }}
           apple-api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
+
+      - name: Prepare arm64 TTS native runtimes
+        if: matrix.android && matrix.android_arch == 'aarch64'
+        run: bash scripts/prepare-android-tts.sh
 
       - name: Build Tauri app for Android
         if: matrix.android
