@@ -85,6 +85,7 @@ export function WordReplacementModal({ open, onClose }: Props) {
 				onClose={onClose}
 				title="敏感词替换"
 				icon={<Icons.punctuation size={16} />}
+				size="md"
 				footer={
 					<>
 						{replacements.length > 0 && (
@@ -137,10 +138,11 @@ export function WordReplacementModal({ open, onClose }: Props) {
 							/>
 							<Button
 								variant="primary"
+								icon={<Icons.plus size={14} />}
 								onClick={handleAdd}
 								disabled={!newOriginal || !newReplacement}
 							>
-								<Icons.plus size={14} />添加
+								添加
 							</Button>
 						</div>
 					</div>

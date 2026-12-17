@@ -11,6 +11,7 @@ import { playAudio } from "../../utils/ttsService";
 import { Button, Field, IconButton, Input, Select, Switch, Textarea } from "../ui";
 import { Icons } from "../Icons";
 import { TTS_LANGUAGE_OPTIONS } from "./ttsLanguageOptions";
+import { logger } from "../../utils/logger";
 
 function errText(err: unknown): string {
 	if (err instanceof Error) return err.message;
@@ -43,6 +44,7 @@ export function ExternalTTSConfigSection() {
 			});
 			showToast("外部 TTS 服务连接正常", "success");
 		} catch (err) {
+			logger.errorGeneric("[TTS]", "外部 TTS 服务测试失败:", err);
 			const msg = errText(err);
 			setError(msg);
 			showToast(msg, "error", 8000);

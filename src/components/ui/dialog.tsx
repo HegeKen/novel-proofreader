@@ -2,10 +2,15 @@
 // 基础弹窗 — Radix Dialog 封装
 // 提供焦点陷阱 / Esc 关闭 / 滚动锁 / ARIA 语义；视觉为 .ui-dialog
 // ============================================================
+import { createContext } from "react";
 import type { ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Icons } from "../Icons";
 import { cn } from "../../utils/cn";
+
+/** 弹窗底部操作栏上下文：底部按钮在移动端也需保留文字（见设计稿画板⑥④） */
+// eslint-disable-next-line react-refresh/only-export-components -- 与 Dialog 成对使用的上下文
+export const DialogFooterContext = createContext(false);
 
 /** 统一关闭按钮 */
 export function CloseButton({
@@ -53,6 +58,8 @@ export interface DialogProps {
 	closeOnOverlayClick?: boolean;
 	/** 标题右侧、关闭按钮之前的额外内容 */
 	headerExtra?: ReactNode;
+	/** 内联为页面级面板：不带传送门 / 遮罩 / 焦点陷阱，用于移动端 tab */
+	inline?: boolean;
 }
 
 export function Dialog({
@@ -70,43 +77,59 @@ export function Dialog({
 	hideHeader,
 	closeOnOverlayClick = true,
 	headerExtra,
+	inline = false,
 }: DialogProps) {
 	const content = (
-		<DialogPrimitive.Portal>
-			<DialogPrimitive.Overlay className={cn("ui-overlay", overlayClassName)}>
-				<DialogPrimitive.Content
-					className={cn("ui-dialog", `ui-dialog--${size}`, className)}
-					aria-describedby={undefined}
-					onPointerDownOutside={(event) => {
-						if (!closeOnOverlayClick) event.preventDefault();
-					}}
-				>
-					{hideHeader ? (
-						<DialogPrimitive.Title className="sr-only">
-							{typeof title === "string" ? title : "对话框"}
-						</DialogPrimitive.Title>
-					) : (
-						<div className="ui-dialog-header">
-							<DialogPrimitive.Title asChild>
-								<div className="ui-dialog-title">
-									{icon && <span className="ui-dialog-title-icon">{icon}</span>}
-									<span className="truncate">{title}</span>
-								</div>
-							</DialogPrimitive.Title>
-							{headerExtra}
-							<CloseButton onClick={onClose} />
+		<DialogPrimitive.Content
+			className={cn("ui-dialog", `ui-dialog--${size}`, inline && "ui-dialog--inline", className)}
+			aria-describedby={undefined}
+			onOpenAutoFocus={inline ? (event) => event.preventDefault() : undefined}
+			onPointerDownOutside={(event) => {
+				if (inline || !closeOnOverlayClick) event.preventDefault();
+			}}
+			onFocusOutside={(event) => {
+				if (inline) event.preventDefault();
+			}}
+		>
+			{hideHeader ? (
+				<DialogPrimitive.Title className="sr-only">
+					{typeof title === "string" ? title : "对话框"}
+				</DialogPrimitive.Title>
+			) : (
+				<div className="ui-dialog-header">
+					<DialogPrimitive.Title asChild>
+						<div className="ui-dialog-title">
+							{icon && <span className="ui-dialog-title-icon">{icon}</span>}
+							<span className="truncate">{title}</span>
 						</div>
-					)}
-					<div className={cn("ui-dialog-body", bodyClassName)}>{children}</div>
-					{footer && (
-						<div className={cn("ui-dialog-footer", footerAlign === "between" && "ui-dialog-footer--split")}>
-							{footer}
-						</div>
-					)}
-				</DialogPrimitive.Content>
-			</DialogPrimitive.Overlay>
-		</DialogPrimitive.Portal>
+					</DialogPrimitive.Title>
+					{headerExtra}
+					<CloseButton onClick={onClose} />
+				</div>
+			)}
+			<div className={cn("ui-dialog-body", bodyClassName)}>{children}</div>
+			{footer && (
+				<div className={cn("ui-dialog-footer", footerAlign === "between" && "ui-dialog-footer--split")}>
+					<DialogFooterContext.Provider value={true}>{footer}</DialogFooterContext.Provider>
+				</div>
+			)}
+		</DialogPrimitive.Content>
 	);
+
+	// 内联模式：作为页面级 tab 内容渲染，不带 Portal / Overlay / 焦点陷阱 / 滚动锁
+	if (inline) {
+		return (
+			<DialogPrimitive.Root
+				open={open}
+				modal={false}
+				onOpenChange={(next) => {
+					if (!next) onClose();
+				}}
+			>
+				{content}
+			</DialogPrimitive.Root>
+		);
+	}
 
 	return (
 		<DialogPrimitive.Root
@@ -115,7 +138,11 @@ export function Dialog({
 				if (!next) onClose();
 			}}
 		>
-			{content}
+			<DialogPrimitive.Portal>
+				<DialogPrimitive.Overlay className={cn("ui-overlay", overlayClassName)}>
+					{content}
+				</DialogPrimitive.Overlay>
+			</DialogPrimitive.Portal>
 		</DialogPrimitive.Root>
 	);
 }

@@ -149,7 +149,7 @@ export function CJKVariantsModal({ open, onClose }: Props) {
 			onClose={onClose}
 			title="变体字 & 繁体字检查"
 			icon={<Icons.search size={16} />}
-			size="lg"
+			size="md"
 			bodyClassName="ui-dialog-body--flush"
 			footer={
 				<>

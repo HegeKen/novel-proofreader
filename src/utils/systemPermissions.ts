@@ -2,11 +2,11 @@
 // macOS 系统权限引导
 // ============================================================
 import { invoke } from "@tauri-apps/api/core";
+import { getBuildTarget } from "../lib/backend/runtime";
 
-/** 是否 macOS 桌面端 */
+/** 是否 macOS 桌面端（Web 端按目标平台判定为 web，不展示桌面权限引导） */
 export function isMacOSPlatform(): boolean {
-	if (typeof navigator === "undefined") return false;
-	return /Mac/i.test(navigator.userAgent) && !/iPhone|iPad|iPod/i.test(navigator.userAgent);
+	return getBuildTarget() === "macos";
 }
 
 /** 打开「隐私与安全性 → 完全磁盘访问权限」设置面板 */

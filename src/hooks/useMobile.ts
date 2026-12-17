@@ -7,8 +7,9 @@ import { isMobileDevice, isTabletDevice, getDeviceType } from "../utils/mobile";
 
 /**
  * 自定义 Hook：管理移动端状态
- * @returns isMobile - 是否为移动端（≤768px）
- * @returns isTablet - 是否为平板（769-1280px）
+ * 断点统一取自 utils/mobile.ts 的 BREAKPOINTS（sm=640 / md=960 / lg=1280）
+ * @returns isMobile - 是否为移动端（≤960px）
+ * @returns isTablet - 是否为平板（961-1280px）
  * @returns deviceType - 设备类型
  * @returns checkMobile - 手动检查移动端状态
  */

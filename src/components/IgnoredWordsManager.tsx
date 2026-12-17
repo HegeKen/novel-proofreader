@@ -180,6 +180,7 @@ export function IgnoredWordsManager({ onClose }: IgnoredWordsManagerProps) {
 				onClose={onClose}
 				title="词典管理"
 				icon={<Icons.settings size={16} />}
+				size="lg"
 				footer={
 					<>
 						<Button
@@ -255,10 +256,11 @@ export function IgnoredWordsManager({ onClose }: IgnoredWordsManagerProps) {
 							)}
 							<Button
 								variant="primary"
+								icon={<Icons.plus size={14} />}
 								onClick={handleAddWord}
 								disabled={!newWord.trim() || (wordType === "replace" && !replacement.trim())}
 							>
-								<Icons.plus size={14} />添加
+								添加
 							</Button>
 						</div>
 					</div>

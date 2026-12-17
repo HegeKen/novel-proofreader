@@ -45,6 +45,8 @@ pub fn run() {
             if let Ok(app_data) = app.path().app_data_dir() {
                 llm::model_manager::set_models_dir(app_data);
             }
+            // 分块导出会话状态（大文件经 IPC 分块写入）
+            app.manage(std::sync::Arc::new(sfx::ExportSessions::new()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -110,7 +112,10 @@ pub fn run() {
             emotion::emotion_local_unload,
             // 有声书音效代理（Rust 侧请求 sounddino，绕过 WebView CORS）
             sfx::audiobook_fetch_sfx,
-            sfx::audiobook_export_project,
+            sfx::sfx_cache_list,
+            sfx::export_file_open,
+            sfx::export_file_write,
+            sfx::export_file_close,
             // 本地音效库（用户点击后按需抓取并保存到本地数据目录）
             sfx::sfx_library_status,
             sfx::sfx_library_read,

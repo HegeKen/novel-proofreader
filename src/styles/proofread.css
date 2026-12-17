@@ -318,25 +318,62 @@
 }
 
 .proof-error {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	gap: var(--sp-2);
 	padding: var(--sp-2) var(--sp-3);
 	border: 1px solid var(--line);
-	border-radius: var(--r-md);
-	background: var(--surface);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
 	transition:
 		background var(--duration) var(--ease),
 		border-color var(--duration) var(--ease);
 }
 
+/* 左侧色条标类型：与标题共用同一语义色 */
+.proof-error::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: var(--sp-2);
+	bottom: var(--sp-2);
+	width: 2px;
+	border-radius: var(--r-full);
+	background: var(--error-color, var(--fg-3));
+}
+
 .proof-error:hover {
-	background: var(--surface-2);
+	background: var(--surface-3);
 	border-color: var(--line-strong);
 }
 
 .proof-error.is-applied {
 	border-color: var(--line);
+}
+
+.proof-error.is-typo {
+	--error-color: var(--error-typo);
+}
+
+.proof-error.is-format {
+	--error-color: var(--error-format);
+}
+
+.proof-error.is-grammar {
+	--error-color: var(--error-grammar);
+}
+
+.proof-error.is-punctuation {
+	--error-color: var(--error-punctuation);
+}
+
+.proof-error.is-variant {
+	--error-color: var(--error-variant);
+}
+
+.proof-error.is-network {
+	--error-color: var(--error-network);
 }
 
 .proof-error.is-applied .proof-error-original {
@@ -356,31 +393,7 @@
 
 .proof-error-badge {
 	flex: none;
-	color: var(--fg-2);
-}
-
-.proof-error-badge.is-typo svg {
-	color: var(--error-typo);
-}
-
-.proof-error-badge.is-format svg {
-	color: var(--error-format);
-}
-
-.proof-error-badge.is-grammar svg {
-	color: var(--error-grammar);
-}
-
-.proof-error-badge.is-punctuation svg {
-	color: var(--error-punctuation);
-}
-
-.proof-error-badge.is-variant svg {
-	color: var(--error-variant);
-}
-
-.proof-error-badge.is-network svg {
-	color: var(--error-network);
+	color: var(--error-color, var(--fg-2));
 }
 
 .proof-error-loc {

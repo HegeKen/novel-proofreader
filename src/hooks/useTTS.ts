@@ -440,7 +440,7 @@ export function useTTS() {
 			if (ttsPlayerRef.current) {
 				ttsPlayerRef.current.pause();
 				setTtsPlaying(false);
-				stopTtsService().catch(() => {});
+				stopTtsService().catch((err) => logger.warn("[TTS]", "停止朗读服务失败:", err));
 			}
 		} else if (isStreamTTSPlaying) {
 			if (scriptTTSRef.current) {
@@ -470,22 +470,22 @@ export function useTTS() {
 				ttsPlayerRef.current.setOnComplete(() => {
 					setTtsPlaying(false);
 					setTtsHighlightedPara(-1);
-					stopTtsService().catch(() => {});
+					stopTtsService().catch((err) => logger.warn("[TTS]", "停止朗读服务失败:", err));
 				});
 				ttsPlayerRef.current.loadText(paragraphs);
 				ttsPlayerRef.current.play();
 				setTtsPlaying(true);
-				startTtsService().catch(() => {});
+				startTtsService().catch((err) => logger.warn("[TTS]", "启动朗读服务失败:", err));
 			} else if (ttsPlayerRef.current.getPaused()) {
 				ttsPlayerRef.current.resume();
 				setTtsPlaying(true);
-				startTtsService().catch(() => {});
+				startTtsService().catch((err) => logger.warn("[TTS]", "启动朗读服务失败:", err));
 			} else {
 				ttsPlayerRef.current.updateConfig(ttsConfig);
 				ttsPlayerRef.current.loadText(paragraphs);
 				ttsPlayerRef.current.play();
 				setTtsPlaying(true);
-				startTtsService().catch(() => {});
+				startTtsService().catch((err) => logger.warn("[TTS]", "启动朗读服务失败:", err));
 			}
 		}
 	}, [ttsPlaying, ttsConfig, paragraphs, isStreamTTSWaitingForStart, isBatchTTSWaitingForStart, isStreamTTSPlaying, warmUpLocalTts]);
@@ -512,7 +512,7 @@ export function useTTS() {
 		setIsBatchTTSWaitingForStart(false);
 		setBatchTTSPreparing(false);
 		setCurrentPlayingCharacter(undefined);
-		stopTtsService().catch(() => {});
+		stopTtsService().catch((err) => logger.warn("[TTS]", "停止朗读服务失败:", err));
 	}, []);
 
 	const startTTSFromParagraph = useCallback((startParaIndex: number) => {
@@ -523,13 +523,13 @@ export function useTTS() {
 				setTtsSentences(sentences);
 				if (ttsPlayerRef.current) setTtsHighlightedPara(ttsPlayerRef.current.getCurrentParagraphIndex());
 			});
-			ttsPlayerRef.current.setOnComplete(() => { setTtsPlaying(false); setTtsHighlightedPara(-1); stopTtsService().catch(() => {}); });
+			ttsPlayerRef.current.setOnComplete(() => { setTtsPlaying(false); setTtsHighlightedPara(-1); stopTtsService().catch((err) => logger.warn("[TTS]", "停止朗读服务失败:", err)); });
 		}
 		ttsPlayerRef.current.updateConfig(ttsConfig);
 		ttsPlayerRef.current.loadText(paragraphs, startParaIndex);
 		ttsPlayerRef.current.play();
 		setTtsPlaying(true);
-		startTtsService().catch(() => {});
+		startTtsService().catch((err) => logger.warn("[TTS]", "启动朗读服务失败:", err));
 	}, [ttsConfig, paragraphs, warmUpLocalTts]);
 
 	const handleEnterStreamTTSSelectionMode = useCallback(() => {
@@ -743,7 +743,8 @@ export function useTTS() {
 					logger.tts(`检测到 ${newChars.length} 个新角色`);
 				}
 			}
-		} catch {
+		} catch (err) {
+			logger.errorGeneric("[TTS]", "批量情感朗读失败:", err);
 			isStreamActiveRef.current = false;
 			setIsStreamTTSPlaying(false);
 			setBatchTTSPreparing(false);
@@ -871,7 +872,8 @@ export function useTTS() {
 					logger.tts(`检测到 ${newChars.length} 个新角色`);
 				}
 			}
-		} catch {
+		} catch (err) {
+			logger.errorGeneric("[TTS]", "增强情感朗读失败:", err);
 			isStreamActiveRef.current = false;
 			setIsStreamTTSPlaying(false);
 			setEnhancedTTSPreparing(false);

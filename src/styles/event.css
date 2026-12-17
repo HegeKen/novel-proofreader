@@ -13,8 +13,8 @@
 .event-dialog-body {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sp-6);
-	padding: var(--sp-6) var(--modal-pad-x);
+	gap: var(--sp-5);
+	padding: var(--sp-5) var(--modal-pad-x);
 	overflow-y: auto;
 }
 
@@ -162,6 +162,65 @@
 	white-space: nowrap;
 }
 
+.event-update-banner {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-3);
+	padding: var(--sp-3) var(--sp-12) var(--sp-3) var(--sp-4);
+	border: 1px solid var(--yellow);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.event-update-banner-close {
+	position: absolute;
+	top: var(--sp-1);
+	right: var(--sp-1);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--sp-12);
+	height: var(--sp-12);
+	padding: 0;
+	border: none;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--fg-3);
+	cursor: pointer;
+}
+
+.event-update-banner-close:hover {
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+@media (max-width: 640px) {
+	.event-update-banner-close {
+		width: 44px;
+		height: 44px;
+	}
+}
+
+.event-update-banner-text {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	min-width: 0;
+	font-size: var(--fs-sm);
+	color: var(--yellow);
+}
+
+.event-complete-update-tag {
+	margin-left: var(--sp-2);
+	padding: 0 var(--sp-1);
+	border-radius: var(--r-xs);
+	border: 1px solid var(--yellow);
+	font-size: var(--fs-2xs);
+	color: var(--yellow);
+}
+
 .event-complete-list {
 	display: flex;
 	flex-direction: column;
@@ -239,7 +298,7 @@
 .event-list {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sp-5);
+	gap: var(--sp-4);
 }
 
 .event-list-header {
@@ -286,8 +345,8 @@
 .event-item {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sp-4);
-	padding: var(--sp-5) var(--sp-6);
+	gap: var(--sp-3);
+	padding: var(--sp-4) var(--sp-5);
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
 	background: var(--surface-2);
@@ -301,7 +360,7 @@
 .event-item-header {
 	display: flex;
 	align-items: center;
-	gap: var(--sp-4);
+	gap: var(--sp-3);
 	flex-wrap: wrap;
 }
 
@@ -310,8 +369,8 @@
 	align-items: center;
 	justify-content: center;
 	flex-shrink: 0;
-	min-width: 22px;
-	height: 22px;
+	min-width: 20px;
+	height: 20px;
 	padding: 0 var(--sp-2);
 	border-radius: var(--r-full);
 	background: var(--surface-3);
@@ -327,7 +386,7 @@
 	font-size: var(--fs-base);
 	font-weight: 600;
 	color: var(--fg);
-	line-height: 1.5;
+	line-height: 1.4;
 	word-break: break-word;
 }
 
@@ -351,14 +410,14 @@
 .event-item-body {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sp-3);
+	gap: var(--sp-2);
 	min-width: 0;
 }
 
 .event-item-meta {
 	display: flex;
 	align-items: center;
-	gap: var(--sp-4);
+	gap: var(--sp-3);
 	flex-wrap: wrap;
 	font-size: var(--fs-xs);
 	color: var(--fg-3);
@@ -369,13 +428,13 @@
 	display: inline-flex;
 	align-items: center;
 	gap: var(--sp-1);
-	line-height: 1.5;
+	line-height: 1.4;
 }
 
 .event-item-desc {
 	font-size: var(--fs-sm);
 	color: var(--fg-2);
-	line-height: 1.7;
+	line-height: 1.55;
 	white-space: pre-wrap;
 	word-break: break-word;
 }
@@ -383,7 +442,7 @@
 .event-item-characters {
 	display: flex;
 	align-items: center;
-	gap: var(--sp-3);
+	gap: var(--sp-2);
 	flex-wrap: wrap;
 	font-size: var(--fs-xs);
 	color: var(--fg-3);
@@ -392,13 +451,13 @@
 .event-item-character-tag {
 	display: inline-flex;
 	align-items: center;
-	padding: 1px var(--sp-3);
+	padding: 0 var(--sp-2);
 	border: 1px solid var(--line);
 	border-radius: var(--r-badge);
 	background: var(--surface-3);
 	color: var(--fg-2);
 	font-size: var(--fs-2xs);
-	line-height: 1.6;
+	line-height: 1.4;
 }
 
 .event-delete-confirm {
@@ -496,6 +555,9 @@
 	cursor: grab;
 	touch-action: none;
 	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-user-drag: none;
 }
 
 .graph-viewport.is-dragging {
@@ -508,7 +570,7 @@
 	left: 0;
 	width: 100%;
 	height: 100%;
-	transform-origin: 0 0;
+	transform-origin: center center;
 }
 
 .graph-svg {
@@ -923,11 +985,32 @@
 @media (max-width: 640px) {
 	.event-dialog-body,
 	.graph-relation-body {
-		padding: var(--sp-5) var(--sp-6);
+		padding: var(--sp-4) var(--sp-5);
 	}
 
 	.event-item {
-		padding: var(--sp-5);
+		padding: var(--sp-4);
+	}
+
+	/* 底部操作栏：横向排列，按设计约定仅显示图标（触控区 48px） */
+	.event-dialog .ui-dialog-footer {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--sp-2);
+		padding: var(--sp-3) var(--sp-4);
+		min-height: 0;
+	}
+
+	.event-dialog .ui-dialog-footer > .ui-btn {
+		width: 48px;
+		height: 48px;
+		padding: 0;
+		flex: none;
+	}
+
+	.event-dialog .ui-dialog-footer .ui-btn-label {
+		display: none;
 	}
 
 	.graph-toolbar {

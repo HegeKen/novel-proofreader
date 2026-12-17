@@ -264,6 +264,16 @@
 	color: var(--green);
 }
 
+.audiobook-chip-button {
+	font-family: inherit;
+	cursor: pointer;
+	transition: border-color var(--duration) var(--ease), background var(--duration) var(--ease);
+}
+
+.audiobook-chip-button:hover {
+	border-color: currentColor;
+}
+
 .audiobook-section {
 	display: flex;
 	flex-direction: column;
@@ -729,6 +739,18 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--sp-2);
+}
+
+/* 音效候选 + 替换按钮 行布局 */
+.audiobook-sfx-candidate-row {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	flex-wrap: wrap;
+}
+
+.audiobook-sfx-replace-btn {
+	flex: none;
 }
 
 .audiobook-sfx-candidates-label {
@@ -1450,14 +1472,36 @@
 }
 
 /* ── 弹窗：环境音替换 / 插入 ─────────────────────────────── */
-.audiobook-ambience-dialog.ui-dialog {
-	width: min(880px, calc(100vw - 32px));
-}
-
 .audiobook-ambience-body.ui-dialog-body {
 	display: flex;
 	flex-direction: column;
 	gap: var(--sp-4);
+}
+
+.audiobook-ambience-paragraph {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+	padding: var(--sp-3) var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+
+.audiobook-ambience-paragraph > span {
+	font-size: var(--fs-xs);
+	font-weight: 600;
+	color: var(--fg-3);
+}
+
+.audiobook-ambience-paragraph p {
+	margin: 0;
+	max-height: 132px;
+	overflow-y: auto;
+	font-size: var(--fs-sm);
+	color: var(--fg);
+	line-height: 1.65;
+	white-space: pre-wrap;
 }
 
 .audiobook-ambience-current {
@@ -1532,10 +1576,6 @@
 }
 
 /* ── 弹窗：草稿箱 ─────────────────────────────────────────── */
-.audiobook-draft-dialog.ui-dialog {
-	width: min(720px, calc(100vw - 32px));
-}
-
 .audiobook-draft-settings {
 	display: flex;
 	align-items: center;
@@ -1934,11 +1974,6 @@
 		height: 56px;
 	}
 
-	.audiobook-ambience-dialog.ui-dialog,
-	.audiobook-draft-dialog.ui-dialog {
-		width: calc(100vw - 12px);
-	}
-
 	.audiobook-search-input.ui-input,
 	.audiobook-ambience-candidate-search .audiobook-search-input.ui-input {
 		font-size: var(--fs-md);
@@ -2021,6 +2056,12 @@
 	font-size: var(--fs-xs);
 	color: var(--fg-3);
 	font-variant-numeric: tabular-nums;
+}
+
+.audiobook-paragraph-reanalyze.ui-btn {
+	flex: none;
+	font-size: var(--fs-xs);
+	color: var(--fg-2);
 }
 
 .audiobook-scene-select.ui-select {
@@ -2268,6 +2309,7 @@
 	border: 1px solid var(--line);
 	border-radius: var(--r-full);
 	background: var(--surface);
+	font-family: inherit;
 	font-size: var(--fs-2xs);
 	line-height: 1.7;
 	color: var(--fg-2);
@@ -2275,6 +2317,13 @@
 	max-width: 260px;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	cursor: pointer;
+	transition: border-color var(--duration) var(--ease), background var(--duration) var(--ease);
+}
+
+.audiobook-sfx-tag:hover {
+	border-color: var(--accent);
+	background: var(--accent-soft);
 }
 
 .audiobook-sfx-tag > span {
@@ -2305,21 +2354,35 @@
 		box-shadow var(--duration) var(--ease);
 }
 
-.audiobook-generate-row.status-generating {
-	border-color: var(--accent-line);
-}
-
-.audiobook-generate-row.status-done {
-	border-color: color-mix(in srgb, var(--green) 28%, var(--line));
+/* 仅当前正在生成或正在播放的段落带外缘高光 */
+.audiobook-generate-row.is-active {
+	border-color: var(--accent);
+	box-shadow: var(--shadow-glow);
 }
 
 .audiobook-generate-row.status-error {
 	border-color: color-mix(in srgb, var(--red) 45%, var(--line));
 }
 
-.audiobook-generate-row.locate-highlight {
-	border-color: var(--accent);
-	box-shadow: var(--shadow-glow);
+/* 时长异常（偏短/偏长）段落边框提示 */
+.audiobook-generate-row.has-duration-short,
+.audiobook-generate-row.has-duration-long {
+	border-color: color-mix(in srgb, var(--yellow) 45%, var(--line));
+}
+
+/* 快速定位异常段落时的短暂高亮 */
+.audiobook-generate-row.is-located {
+	animation: audiobook-locate-flash 1.2s var(--ease);
+}
+
+@keyframes audiobook-locate-flash {
+	0%,
+	100% {
+		background: var(--surface);
+	}
+	35% {
+		background: var(--yellow-soft);
+	}
 }
 
 .audiobook-generate-index {
@@ -2394,6 +2457,17 @@
 	white-space: nowrap;
 }
 
+.audiobook-duration-anomaly {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	padding: 1px var(--sp-3);
+	border-radius: var(--r-full);
+	background: var(--yellow-soft);
+	color: var(--yellow);
+	font-weight: 600;
+}
+
 .audiobook-generate-text {
 	margin: 0;
 	font-size: var(--fs-sm);
@@ -2401,6 +2475,76 @@
 	color: var(--fg-2);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+
+/* 单段按词跳过敏感词替换 */
+.audiobook-sensitive-skip {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.audiobook-sensitive-skip-label {
+	flex: none;
+}
+
+.audiobook-sensitive-skip-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	min-height: 26px;
+	padding: 2px var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	background: var(--surface-2);
+	color: var(--fg-2);
+	font: inherit;
+	cursor: pointer;
+	transition: border-color var(--duration) var(--ease), background var(--duration) var(--ease);
+}
+
+.audiobook-sensitive-skip-chip:hover {
+	border-color: var(--line-strong);
+	color: var(--fg);
+}
+
+.audiobook-sensitive-skip-chip.is-active {
+	background: var(--accent-soft);
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+	color: var(--accent);
+}
+
+.audiobook-sensitive-skip-box {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 14px;
+	height: 14px;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-xs);
+	background: var(--surface);
+	color: var(--surface);
+	flex: none;
+}
+
+.audiobook-sensitive-skip-chip.is-active .audiobook-sensitive-skip-box {
+	background: var(--accent);
+	border-color: var(--accent);
+}
+
+.audiobook-sensitive-skip-word {
+	font-weight: 500;
+}
+
+.audiobook-sensitive-skip-state {
+	color: var(--fg-3);
+}
+
+.audiobook-sensitive-skip-chip.is-active .audiobook-sensitive-skip-state {
+	color: var(--accent);
 }
 
 .audiobook-error-text {
@@ -2456,6 +2600,51 @@
 .audiobook-section-title > svg {
 	flex: none;
 	color: var(--fg-2);
+}
+
+/* 音效与导出页：可折叠区块 */
+.audiobook-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-3);
+}
+
+.audiobook-collapse-toggle {
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	user-select: none;
+}
+
+.audiobook-collapse-toggle:hover {
+	color: var(--accent);
+}
+
+.audiobook-collapse-toggle:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+	border-radius: var(--r-sm);
+}
+
+.audiobook-section-title > .audiobook-collapse-arrow {
+	flex: none;
+	color: var(--fg-3);
+	transition: transform var(--duration) var(--ease);
+}
+
+.audiobook-section-title > .audiobook-collapse-arrow.open {
+	transform: rotate(90deg);
+}
+
+.audiobook-collapse-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-4);
+	min-width: 0;
 }
 
 .audiobook-stage-footer {
@@ -2544,6 +2733,30 @@
 	width: auto;
 }
 
+/* 音轨开始 / 结束时间滑块：整行展示，开始与结束各占一半 */
+.audiobook-track-time-range {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--sp-2) var(--sp-5);
+	flex: 1 1 100%;
+	min-width: 0;
+}
+
+.audiobook-track-time-range .audiobook-field {
+	flex: 1 1 220px;
+	min-width: 0;
+}
+
+.audiobook-track-time-range .ui-slider {
+	flex: 1;
+	min-width: 90px;
+}
+
+.audiobook-track-time-range .audiobook-link-btn {
+	flex: 0 0 auto;
+}
+
 .audiobook-position-select.ui-select {
 	min-width: 112px;
 	height: var(--control-h-sm);
@@ -2568,6 +2781,26 @@
 .audiobook-track-note > svg {
 	flex: none;
 	color: var(--fg-3);
+}
+
+/* 段落中音效超出配音时长：高亮音轨并提示用户关注 */
+.audiobook-track.has-sfx-overflow {
+	border-color: color-mix(in srgb, var(--yellow) 55%, var(--line));
+	background: color-mix(in srgb, var(--yellow-soft) 35%, var(--surface));
+}
+
+.audiobook-track-warning {
+	align-items: flex-start;
+	padding: var(--sp-2) var(--sp-3);
+	border-radius: var(--r-sm);
+	background: var(--yellow-soft);
+	color: var(--yellow);
+	font-weight: 500;
+}
+
+.audiobook-track-warning > svg {
+	margin-top: 2px;
+	color: var(--yellow);
 }
 
 /* ── 成品与工程导出 ──────────────────────────────────────── */
@@ -2698,6 +2931,10 @@
 	.audiobook-generate-actions {
 		flex: 1 1 100%;
 		justify-content: flex-end;
+	}
+
+	.audiobook-sensitive-skip-chip {
+		min-height: 44px;
 	}
 
 	.audiobook-track-placement {

@@ -330,7 +330,7 @@ export function SfxLibraryManagerModal({ open, onClose, onChange }: Props) {
 			onClose={onClose}
 			title="音效素材库管理"
 			icon={<Icons.library size={16} />}
-			size="lg"
+			size="xl"
 			className="sfx-manager"
 			bodyClassName="sfx-manager-body"
 		>

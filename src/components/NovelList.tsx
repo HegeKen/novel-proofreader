@@ -4,23 +4,41 @@
 import { useNovelStore } from "../stores/novelStore";
 import { useUIStore } from "../stores/uiStore";
 import { useReadingProgressStore } from "../stores/readingProgressStore";
-import { useState, useRef, useCallback, useEffect } from "react";
-import { saveNovelToStorage, deleteNovelFromStorage, loadNovelContent } from "../utils/fileExport";
+import { useState, useRef } from "react";
+import {
+	saveNovelToStorage,
+	deleteNovelFromStorage,
+	loadNovelContent,
+	exportToFile,
+	exportBinaryToFile,
+} from "../utils/fileExport";
 import { createCharacterTemplate } from "../utils/characterConfigStorage";
 import { loadNovelText, saveNovelText, deleteNovelText, getNovelStorageKey } from "../utils/novelStorage";
-import { splitChapters } from "../utils/chapterSplit";
+import { splitChapters, getChapterDisplayTitle } from "../utils/chapterSplit";
 import { decodeTextBuffer } from "../utils/decodeText";
 import { prepareNovelText } from "../utils/language";
-import { parseEpub } from "../utils/epub";
+import { parseEpub, buildEpub } from "../utils/epub";
 import { logger } from "../utils/logger";
 import { formatTextSize, formatDateTime } from "../utils/formatters";
 import { EmptyState } from "./EmptyState";
 import { Icons } from "./Icons";import { ConfirmModal } from "./config/ConfirmModal";
 import { requestServerSelection } from "../stores/filePickerStore";
 import { readServerFile } from "../lib/backend/serverFiles";
-import { IconButton } from "./ui/button";
+import { IconButton, Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
-import type { Novel } from "../types";
+import { Dialog } from "./ui/dialog";
+import { DropdownMenu, type MenuItem } from "./ui/menu";
+import { useCharacterStore } from "../stores/characterStore";
+import { getRoleName, RELATION_TYPE_OPTIONS } from "../utils/characterRoles";
+import { computeChapterDiff, createNovelUpdateMark, findChaptersByTitles } from "../utils/novelUpdate";
+import type { Novel, Chapter, CharacterInfo, NovelEvent } from "../types";
+
+interface UpdatePreview {
+	novel: Novel;
+	newFullText: string;
+	newChapters: Chapter[];
+	diff: ReturnType<typeof computeChapterDiff>;
+}
 
 export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}) {
 	const novels = useNovelStore((s) => s.novels);
@@ -33,19 +51,21 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 	const setShowCharacterSettings = useUIStore((s) => s.setShowCharacterSettings);
 	const getReadingProgress = useReadingProgressStore((s) => s.getReadingProgress);
 	const setCurrentChapterIndex = useNovelStore((s) => s.setCurrentChapterIndex);
-	const [contextMenu, setContextMenu] = useState<{
-		x: number;
-		y: number;
-		novel: Novel;
-	} | null>(null);
+	const replaceNovelContent = useNovelStore((s) => s.replaceNovelContent);
+	const updateMarks = useNovelStore((s) => s.novelUpdateMarks);
+	const [updatePreview, setUpdatePreview] = useState<UpdatePreview | null>(null);
 	const longPressTriggered = useRef(false);
 
 	const [confirmModal, setConfirmModal] = useState<{
 		show: boolean;
+		title: string;
 		message: string;
+		confirmText: string;
+		danger: boolean;
 		onConfirm: () => void;
-	}>({ show: false, message: "", onConfirm: () => {} });
-	const importNovelData = async (fileName: string, buffer: ArrayBuffer, isEpub: boolean) => {
+	}>({ show: false, title: "删除小说", message: "", confirmText: "确定", danger: false, onConfirm: () => {} });
+	/** 解析导入的小说文件，返回处理后的正文与语言信息 */
+	const parseNovelFile = async (fileName: string, buffer: ArrayBuffer, isEpub: boolean) => {
 		let text: string;
 		let novelName: string;
 		if (isEpub) {
@@ -56,7 +76,7 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 			} catch (err) {
 				logger.errorGeneric("[NovelList]", "EPUB 解析失败:", err);
 				useUIStore.getState().showToast("EPUB 解析失败，请确认文件有效", "error");
-				return;
+				return null;
 			}
 		} else {
 			text = decodeTextBuffer(buffer);
@@ -64,12 +84,19 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		}
 		// 统一换行符、检测语言，并对英文 txt 清理缩进符/重排软换行
 		const prepared = prepareNovelText(text, { reflow: !isEpub });
-		text = prepared.text;
+		return { text: prepared.text, language: prepared.language, novelName };
+	};
+
+	const importNovelData = async (fileName: string, buffer: ArrayBuffer, isEpub: boolean) => {
+		const parsed = await parseNovelFile(fileName, buffer, isEpub);
+		if (!parsed) return;
+		const text = parsed.text;
+		const novelName = parsed.novelName;
 		const novel: Novel = {
 			id: `novel-${Date.now()}`,
 			name: novelName,
 			fullText: text,
-			language: prepared.language,
+			language: parsed.language,
 			importedAt: Date.now(),
 			chapters: [], // 添加空的章节数组以满足类型定义
 		};
@@ -123,6 +150,253 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		}
 	};
 
+	/** 用新版本文本与旧版比对章节差异，弹出更新确认框 */
+	const prepareNovelUpdate = async (novel: Novel, fileName: string, buffer: ArrayBuffer) => {
+		const isEpub = fileName.toLowerCase().endsWith(".epub");
+		const parsed = await parseNovelFile(fileName, buffer, isEpub);
+		if (!parsed) return;
+
+		// 读取旧版本全文（未选中小说的 fullText 未常驻内存，需从存储恢复）
+		let oldFullText = novel.fullText;
+		if (!oldFullText) {
+			const stored = await loadNovelContent(`${novel.name}.txt`);
+			oldFullText = stored || (await loadNovelText(getNovelStorageKey(novel.name))) || "";
+		}
+		if (!oldFullText) {
+			useUIStore.getState().showToast("无法读取旧版本小说内容，无法比对章节变更", "error");
+			return;
+		}
+
+		const oldChapters = splitChapters(oldFullText);
+		const newChapters = splitChapters(parsed.text);
+		const diff = computeChapterDiff(oldChapters, newChapters);
+		if (diff.added.length === 0 && diff.modified.length === 0 && diff.removed.length === 0) {
+			useUIStore.getState().showToast("新版本内容与当前版本一致，无需更新", "info");
+			return;
+		}
+		setUpdatePreview({ novel, newFullText: parsed.text, newChapters, diff });
+	};
+
+	const handleUpdateNovel = (novel: Novel) => {
+		if (__PROOFREADER_WEB__) {
+			void handleServerNovelUpdate(novel);
+			return;
+		}
+		const input = document.createElement("input");
+		input.type = "file";
+		input.accept = ".txt,.epub";
+		input.onchange = async (ev) => {
+			const file = (ev.target as HTMLInputElement).files?.[0];
+			if (!file) return;
+			const buffer = await file.arrayBuffer();
+			await prepareNovelUpdate(novel, file.name, buffer);
+		};
+		input.click();
+	};
+
+	// Web 版：从服务端目录选择新版本小说文件
+	const handleServerNovelUpdate = async (novel: Novel) => {
+		try {
+			const selected = await requestServerSelection({
+				title: "选择新版小说文件",
+				filters: [{ name: "小说文件", extensions: ["txt", "epub"] }],
+			});
+			const path = typeof selected === "string" ? selected : null;
+			if (!path) return;
+			const buffer = await readServerFile(path);
+			const fileName = path.split(/[\\/]/).pop() || "novel.txt";
+			await prepareNovelUpdate(novel, fileName, buffer);
+		} catch (err) {
+			logger.errorGeneric("[NovelList] 选择新版小说文件失败:", err);
+			useUIStore.getState().showToast(
+				err instanceof Error ? err.message : "选择新版小说文件失败",
+				"error",
+			);
+		}
+	};
+
+	/** 确认更新：原位替换文本并保留已有分析数据，写入待分析标记 */
+	const handleConfirmUpdate = () => {
+		if (!updatePreview) return;
+		const { novel, newFullText, newChapters, diff } = updatePreview;
+		const mark = createNovelUpdateMark(diff);
+		// 连续更新时保留上次尚未分析的章节（仍存在于新版本中的部分）
+		const prevMark = updateMarks[novel.id];
+		if (prevMark) {
+			const retainedEventTitles = findChaptersByTitles(newChapters, prevMark.pendingEventChapters).map((c) => c.title);
+			const retainedCharacterTitles = findChaptersByTitles(newChapters, prevMark.pendingCharacterChapters).map((c) => c.title);
+			mark.pendingEventChapters = Array.from(new Set([...retainedEventTitles, ...mark.pendingEventChapters]));
+			mark.pendingCharacterChapters = Array.from(new Set([...retainedCharacterTitles, ...mark.pendingCharacterChapters]));
+		}
+		const isCurrent = currentNovelId === novel.id;
+		replaceNovelContent(novel.id, newFullText, newChapters, mark);
+		setUpdatePreview(null);
+		// 当前小说若章节减少导致阅读进度越界，收敛到最后一章
+		if (isCurrent) {
+			const progress = getReadingProgress(novel.id);
+			if (progress && progress.currentChapterIndex >= newChapters.length) {
+				setCurrentChapterIndex(Math.max(0, newChapters.length - 1));
+			}
+		}
+		useUIStore.getState().showToast(
+			`已更新《${novel.name}》：新增 ${mark.addedChapterTitles.length} 章、变更 ${mark.modifiedChapterTitles.length} 章，已标记待分析`,
+			"success",
+		);
+	};
+
+	/** 读取小说全文（非当前小说的 fullText 不在内存中，需要从存储恢复） */
+	const resolveNovelText = async (novel: Novel): Promise<string | null> => {
+		if (novel.fullText) return novel.fullText;
+		const stored =
+			(await loadNovelContent(`${novel.name}.txt`)) ||
+			(await loadNovelText(getNovelStorageKey(novel.name)));
+		if (!stored) {
+			useUIStore.getState().showToast("无法读取小说内容，请重新导入", "error");
+			return null;
+		}
+		return stored;
+	};
+
+	/** 导出小说为 TXT 文件 */
+	const handleExportNovel = async (novel: Novel) => {
+		const text = await resolveNovelText(novel);
+		if (text === null) return;
+		try {
+			const result = await exportToFile(text, `${novel.name}.txt`);
+			if (result === "success") {
+				useUIStore.getState().showToast("文件已导出", "success");
+			} else if (result === "fallback") {
+				useUIStore.getState().showToast("文件已下载！", "success");
+			}
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			logger.errorGeneric("[NovelList]", "导出小说失败:", error);
+			useUIStore.getState().showToast(`导出失败：${message}`, "error");
+		}
+	};
+
+	/** 覆盖原文件：确认后导出 TXT 并由用户选择目标文件 */
+	const handleOverwriteNovel = (novel: Novel) => {
+		setConfirmModal({
+			show: true,
+			title: "覆盖原文件",
+			message: `确定要覆盖原文件 "${novel.name}" 吗？此操作不可撤销。`,
+			confirmText: "确定覆盖",
+			danger: true,
+			onConfirm: async () => {
+				setConfirmModal((prev) => ({ ...prev, show: false }));
+				const text = await resolveNovelText(novel);
+				if (text === null) return;
+				try {
+					const result = await exportToFile(text, `${novel.name}.txt`);
+					if (result === "success") {
+						useUIStore.getState().showToast("文件已成功保存！", "success");
+					} else if (result === "fallback") {
+						useUIStore.getState().showToast("文件已下载！请手动覆盖原文件。", "success");
+					}
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					logger.errorGeneric("[NovelList]", "覆盖原文件失败:", error);
+					useUIStore.getState().showToast(`保存失败：${message}`, "error");
+				}
+			},
+		});
+	};
+
+	/** 导出小说为 EPUB（含角色、大事记与关系附录） */
+	const handleExportEpub = async (novel: Novel) => {
+		const text = await resolveNovelText(novel);
+		if (text === null) return;
+		const chapters = splitChapters(text).map((ch, i) => ({
+			title: getChapterDisplayTitle(ch, i, novel.language),
+			content: ch.content,
+		}));
+		const epubChapters = chapters.length > 0 ? chapters : [{ title: novel.name, content: text }];
+		const charState = useCharacterStore.getState();
+		const rawCharacters = charState.novelCharacters[novel.id] ?? [];
+		const rawEvents = charState.novelEvents[novel.id] ?? [];
+		const rawRelationships = charState.characterRelationships[novel.id] ?? [];
+		const appendix = {
+			characters: rawCharacters.map((c: CharacterInfo) => ({
+				name: c.name,
+				gender: c.gender === "male" ? "男" : c.gender === "female" ? "女" : "其他",
+				role: c.role ? getRoleName(c.role) : undefined,
+				age: c.age,
+				identity: c.identity,
+				personality: c.personality,
+				appearance: c.appearance,
+				background: c.background,
+				notes: c.notes,
+			})),
+			events: rawEvents.map((e: NovelEvent) => ({
+				title: e.title,
+				description: e.description,
+				timeInfo: e.timeInfo,
+				chapter: e.chapter,
+				volume: e.volume,
+			})),
+			relationships: rawRelationships.map((r) => {
+				const source = rawCharacters.find((c) => c.id === r.sourceId);
+				const target = rawCharacters.find((c) => c.id === r.targetId);
+				const relationLabels = (r.relationType ?? []).map(
+					(type) => RELATION_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type,
+				);
+				return {
+					sourceName: source?.name ?? "未知角色",
+					targetName: target?.name ?? "未知角色",
+					relationTypes: r.customRelationType ? [...relationLabels, r.customRelationType] : relationLabels,
+					sourceNicknames: r.sourceNickname,
+					targetNicknames: r.targetNickname,
+				};
+			}),
+		};
+
+		const data = buildEpub(novel.name, epubChapters, appendix, novel.language);
+		try {
+			const result = await exportBinaryToFile(data, `${novel.name}.epub`, "EPUB Files", "epub");
+			if (result === "success") {
+				useUIStore.getState().showToast("EPUB 已导出", "success");
+			} else if (result === "fallback") {
+				useUIStore.getState().showToast("EPUB 已下载！", "success");
+			}
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			logger.errorGeneric("[NovelList]", "EPUB 导出失败:", error);
+			useUIStore.getState().showToast(`EPUB 导出失败：${message}`, "error");
+		}
+	};
+
+	/** 小说管理菜单项 */
+	const getManageMenuItems = (novel: Novel): MenuItem[] => [
+		{
+			label: "导出",
+			icon: <Icons.download size={14} />,
+			onSelect: () => void handleExportNovel(novel),
+		},
+		{
+			label: "覆盖",
+			icon: <Icons.saveOriginal size={14} />,
+			onSelect: () => handleOverwriteNovel(novel),
+		},
+		{
+			label: "导出为 EPUB",
+			icon: <Icons.book size={14} />,
+			onSelect: () => void handleExportEpub(novel),
+		},
+		{
+			label: "更新",
+			icon: <Icons.upload size={14} />,
+			onSelect: () => handleUpdateNovel(novel),
+		},
+		{
+			label: "删除",
+			icon: <Icons.trash2 size={14} />,
+			danger: true,
+			separatorBefore: true,
+			onSelect: () => void handleRemove(novel.id),
+		},
+	];
+
 	const handleSelect = async (novel: Novel) => {
 		if (longPressTriggered.current) {
 			longPressTriggered.current = false;
@@ -153,21 +427,22 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		setChapters(chapters);
 
 		const progress = getReadingProgress(novel.id);
-		if (progress) {
-			setCurrentChapterIndex(progress.currentChapterIndex);
-		}
+		// 无阅读进度时重置到第一章，避免沿用上一本小说停留在的章节
+		setCurrentChapterIndex(progress ? progress.currentChapterIndex : 0);
 
 		if (onNovelSelect) {
 			onNovelSelect();
 		}
 	};
 
-	const handleRemove = async (e: React.MouseEvent, id: string) => {
-		e.stopPropagation();
+	const handleRemove = async (id: string) => {
 		const novel = novels.find((n) => n.id === id);
 		setConfirmModal({
 			show: true,
+			title: "删除小说",
 			message: "删除小说前请确认：校对后的小说是否已导出保存？\n\n点击「确定」删除，点击「取消」保留。",
+			confirmText: "确定",
+			danger: true,
 			onConfirm: async () => {
 				if (novel) {
 					await deleteNovelFromStorage(`${novel.name}.txt`);
@@ -178,17 +453,6 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 			},
 		});
 	};
-
-	const handleCloseContextMenu = useCallback(() => {
-		setContextMenu(null);
-	}, []);
-
-	useEffect(() => {
-		if (contextMenu) {
-			document.addEventListener("click", handleCloseContextMenu);
-			return () => document.removeEventListener("click", handleCloseContextMenu);
-		}
-	}, [contextMenu, handleCloseContextMenu]);
 
 	return (
 		<div className="novel-panel">
@@ -232,11 +496,27 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 							className={`novel-card${currentNovelId === novel.id ? " is-active" : ""}`}
 							onClick={() => handleSelect(novel)}
 						>
+							{novel.cover && (
+								<img className="novel-card-cover" src={novel.cover} alt="" />
+							)}
 							<div className="novel-card-main">
-								<div className="novel-card-name" title={novel.name}>
-									{novel.name}
+								<div className="novel-card-title-row">
+									<div className="novel-card-name" title={novel.name}>
+										{novel.name}
+									</div>
+									<span
+										className={`novel-card-status${novel.status === "completed" ? " is-completed" : ""}`}
+									>
+										{novel.status === "completed" ? "已完结" : "连载中"}
+									</span>
 								</div>
 								<div className="novel-card-meta">
+									{novel.author && (
+										<span className="novel-card-meta-item" title={`作者：${novel.author}`}>
+											<Icons.user size={11} />
+											{novel.author}
+										</span>
+									)}
 									<span className="novel-card-meta-item">
 										<Icons.file size={11} />
 										{formatTextSize(novel.fullText)}
@@ -251,6 +531,21 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 											{formatDateTime(novel.lastCacheSaveTime)}
 										</span>
 									)}
+									{(() => {
+										const mark = updateMarks[novel.id];
+										if (!mark) return null;
+										const pendingCount = mark.pendingEventChapters.length + mark.pendingCharacterChapters.length;
+										if (pendingCount === 0) return null;
+										const tips: string[] = [];
+										if (mark.pendingEventChapters.length > 0) tips.push(`待分析大事记 ${mark.pendingEventChapters.length} 章`);
+										if (mark.pendingCharacterChapters.length > 0) tips.push(`待分析角色 ${mark.pendingCharacterChapters.length} 章`);
+										return (
+											<span className="novel-card-meta-item novel-card-update-mark" title={tips.join("、")}>
+												<Icons.sparkle size={11} />
+												待分析
+											</span>
+										);
+									})()}
 								</div>
 							</div>
 							<div className="novel-card-actions">
@@ -265,13 +560,21 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 								>
 									<Icons.settings size={14} />
 								</IconButton>
-								<IconButton
-									size="sm"
-									label="删除"
-									onClick={(e) => handleRemove(e, novel.id)}
-								>
-									<Icons.close size={14} />
-								</IconButton>
+								<DropdownMenu
+									align="end"
+									items={getManageMenuItems(novel)}
+									trigger={
+										<button
+											type="button"
+											className="ui-icon-btn ui-icon-btn--sm"
+											aria-label="小说管理"
+											title="小说管理"
+											onClick={(e) => e.stopPropagation()}
+										>
+											<Icons.moreHorizontal size={14} />
+										</button>
+									}
+								/>
 							</div>
 						</div>
 					))
@@ -280,14 +583,69 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 
 			<ConfirmModal
 				show={confirmModal.show}
-				title="删除小说"
+				title={confirmModal.title}
 				message={confirmModal.message}
-				danger
-				confirmText="确定"
+				danger={confirmModal.danger}
+				confirmText={confirmModal.confirmText}
 				cancelText="取消"
 				onConfirm={confirmModal.onConfirm}
 				onCancel={() => setConfirmModal((prev) => ({ ...prev, show: false }))}
 			/>
+
+			<Dialog
+				open={!!updatePreview}
+				onClose={() => setUpdatePreview(null)}
+				title="更新小说"
+				icon={<Icons.upload size={16} />}
+				size="md"
+				footer={
+					<>
+						<Button variant="secondary" onClick={() => setUpdatePreview(null)}>
+							取消
+						</Button>
+						<Button variant="primary" onClick={handleConfirmUpdate}>
+							确认更新
+						</Button>
+					</>
+				}
+			>
+				{updatePreview && (() => {
+					const { novel, diff } = updatePreview;
+					const prevCount = diff.modified.length + diff.unchanged.length + diff.removed.length;
+					const newCount = diff.added.length + diff.modified.length + diff.unchanged.length;
+					const renderTitles = (label: string, titles: string[], cls: string) => {
+						if (titles.length === 0) return null;
+						return (
+							<div className={`novel-update-group ${cls}`}>
+								<div className="novel-update-group-title">
+									{label}（{titles.length} 章）
+								</div>
+								<ul className="novel-update-group-list">
+									{titles.map((title) => (
+										<li key={title} title={title}>{title}</li>
+									))}
+								</ul>
+							</div>
+						);
+					};
+					return (
+						<div className="novel-update-preview">
+							<p className="ui-dialog-description">
+								《{novel.name}》将从 {prevCount} 章更新为 {newCount} 章。现有角色、大事记与阅读进度会保留，
+								新增与变更章节会被标记为「待分析大事记」与「待分析角色」。
+							</p>
+							<div className="novel-update-stats">
+								<span className="novel-update-stat is-added">新增 {diff.added.length} 章</span>
+								<span className="novel-update-stat is-modified">变更 {diff.modified.length} 章</span>
+								<span className="novel-update-stat is-removed">移除 {diff.removed.length} 章</span>
+							</div>
+							{renderTitles("新增章节", diff.added.map((c) => c.title), "is-added")}
+							{renderTitles("变更章节", diff.modified.map((c) => c.title), "is-modified")}
+							{renderTitles("移除章节", diff.removed.map((c) => c.title), "is-removed")}
+						</div>
+					);
+				})()}
+			</Dialog>
 		</div>
 	);
 }

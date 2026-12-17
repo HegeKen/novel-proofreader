@@ -47,6 +47,7 @@ export function DataManagementSection() {
 			await openFullDiskAccessSettings();
 			showToast("请在系统设置中把 Proof Reader 添加到「完全磁盘访问权限」", "info", 6000);
 		} catch (err) {
+			logger.errorGeneric("[Permissions]", "打开完全磁盘访问权限设置失败:", err);
 			showToast(err instanceof Error ? err.message : String(err), "error");
 		}
 	};

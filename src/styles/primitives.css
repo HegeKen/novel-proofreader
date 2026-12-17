@@ -375,12 +375,12 @@
 	width: min(var(--modal-w-lg), calc(100vw - 32px));
 	max-height: min(86vh, 900px, calc(100vh - var(--safe-top) - var(--safe-bottom) - 32px));
 	transform: translate(-50%, -50%);
-	border-radius: var(--r-xl);
-	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	border: 1px solid var(--line-strong);
 	background: var(--surface);
 	box-shadow: var(--shadow-lg);
 	overflow: hidden;
-	animation: rise-in var(--duration-slow) var(--ease);
+	animation: dialog-in var(--duration-slow) var(--ease);
 }
 
 .ui-dialog--sm {
@@ -402,6 +402,27 @@
 .ui-dialog--full {
 	width: calc(100vw - 32px);
 	max-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 32px);
+}
+
+/* 内联模式：作为页面级 tab 面板嵌入工作区，铺满父容器而非固定浮层 */
+div.ui-dialog.ui-dialog--inline {
+	position: static;
+	z-index: auto;
+	inset: auto;
+	top: auto;
+	right: auto;
+	bottom: auto;
+	left: auto;
+	transform: none;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	border: none;
+	border-radius: 0;
+	box-shadow: none;
+	animation: none;
 }
 
 .ui-dialog-header {
@@ -477,6 +498,7 @@
 	justify-content: flex-end;
 	gap: var(--sp-2);
 	flex: none;
+	min-height: 60px;
 	padding: var(--sp-3) var(--sp-4);
 	border-top: 1px solid var(--line);
 	background: var(--surface);
@@ -760,6 +782,66 @@
 	pointer-events: none;
 }
 
+/* ── 移动端触控与弹窗适配（≤640px，见设计稿画板⑥④、画板⑦） ── */
+@media (max-width: 640px) {
+	.ui-btn--icon,
+	.ui-btn--icon.ui-btn--sm,
+	.ui-btn--icon.ui-btn--lg {
+		width: 48px;
+		height: 48px;
+		flex: none;
+	}
+
+	.ui-icon-btn,
+	.ui-icon-btn--sm {
+		width: 44px;
+		height: 44px;
+	}
+
+	.ui-dialog-close {
+		width: 44px;
+		height: 44px;
+		margin-right: calc(var(--sp-2) * -1);
+	}
+
+	/* 底部操作按钮占满整行、主操作在上 */
+	.ui-dialog-footer {
+		flex-direction: column-reverse;
+		align-items: stretch;
+		justify-content: flex-start;
+		gap: var(--sp-4);
+		padding: var(--sp-4);
+	}
+
+	/* 空分组不占高度，避免按钮少时撑出底部异常留白 */
+	.ui-dialog-footer > :empty {
+		display: none;
+	}
+
+	/* 直接子按钮占满整行并保证触控高度 */
+	.ui-dialog-footer > .ui-btn,
+	.ui-dialog-footer > button {
+		width: 100%;
+		min-height: var(--touch-min);
+	}
+
+	/* 分组容器按内容自适应，组内按钮纵向占满整行 */
+	.ui-dialog-footer > :not(.ui-btn):not(button) {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--sp-2);
+		width: 100%;
+		flex: none;
+	}
+
+	.ui-dialog-footer > :not(.ui-btn):not(button) > .ui-btn,
+	.ui-dialog-footer > :not(.ui-btn):not(button) > button {
+		width: 100%;
+		min-height: var(--touch-min);
+	}
+}
+
 .ui-menu-item--danger {
 	color: var(--red);
 }
@@ -811,7 +893,7 @@
 .ui-toast-icon {
 	flex: none;
 	margin-top: 1px;
-	color: var(--toast-color, var(--accent));
+	color: var(--toast-accent, var(--accent));
 }
 
 .ui-toast-body {

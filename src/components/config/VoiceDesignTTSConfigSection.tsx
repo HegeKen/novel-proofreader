@@ -25,6 +25,7 @@ import { VOICE_DESIGN_PRESETS } from "../../utils/ttsVoice";
 import { Button, Field, Input, Progress, Select, Textarea } from "../ui";
 import { Icons } from "../Icons";
 import { TTS_LANGUAGE_OPTIONS } from "./ttsLanguageOptions";
+import { logger } from "../../utils/logger";
 
 type BusyAction = "start" | "stop" | "talker" | "codec" | "runtime" | "test" | null;
 
@@ -136,6 +137,7 @@ export function VoiceDesignTTSConfigSection() {
 			try {
 				await fn();
 			} catch (err) {
+				logger.errorGeneric("[VoiceDesign]", "音色设计模型操作失败:", err);
 				const msg = errText(err);
 				setActionError(msg);
 				showToast(msg, "error", 8000);
@@ -160,7 +162,8 @@ export function VoiceDesignTTSConfigSection() {
 					...(extensions.length > 0 ? { filters: [{ name, extensions }] } : {}),
 				});
 				if (typeof selected === "string") await onSelected(selected);
-			} catch {
+			} catch (err) {
+				logger.errorGeneric("[VoiceDesign]", "打开文件选择器失败:", err);
 				showToast("无法打开文件选择器", "error");
 			}
 		},

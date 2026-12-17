@@ -9,11 +9,13 @@ import { strToU8, zipSync } from "fflate";
 import {
 	AUDIOBOOK_SAMPLE_RATE,
 	AUDIOBOOK_SAME_SPEAKER_GAP_RATIO,
+	AUDIOBOOK_TITLE_EXTRA_GAP_SECONDS,
 	layoutAudiobookTimeline,
 	type AmbienceTrack,
 	type AudiobookSegment,
 	type AudiobookTimeline,
 } from "./audiobook";
+import { writeBinaryFileViaRust } from "./fileExport";
 import { logger } from "./logger";
 
 /** 工程时间轴帧率（PR / 达芬奇通用，非 NTSC） */
@@ -354,16 +356,6 @@ function sanitizeFilePart(value: string): string {
 	return value.replace(/[\\/:*?"<>|]/g, "_").trim() || "音频";
 }
 
-/** 大字节数组转 base64（分块避免展开运算符撑爆调用栈） */
-function uint8ToBase64(bytes: Uint8Array): string {
-	const chunkSize = 0x8000;
-	let binary = "";
-	for (let i = 0; i < bytes.length; i += chunkSize) {
-		binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-	}
-	return btoa(binary);
-}
-
 function isTauriRuntime(): boolean {
 	return (
 		typeof window !== "undefined" &&
@@ -380,6 +372,8 @@ export interface ExportAudiobookProjectOptions {
 	/** 已展开场景轨道的环境音列表（与混音输入一致） */
 	ambience: AmbienceTrack[];
 	gapMs: number;
+	/** 章节标题所在段落序号，朗读结束后使用更长停顿 */
+	titleParagraphIndex?: number;
 	getAudio: (segment: AudiobookSegment) => Promise<ArrayBuffer | null>;
 	onProgress?: (label: string) => void;
 }
@@ -409,7 +403,7 @@ interface PendingMedia {
 export async function exportAudiobookProject(
 	options: ExportAudiobookProjectOptions,
 ): Promise<ExportAudiobookProjectResult> {
-	const { projectName, segments, ambience, gapMs, getAudio, onProgress } = options;
+	const { projectName, segments, ambience, gapMs, titleParagraphIndex, getAudio, onProgress } = options;
 	if (segments.length === 0) throw new Error("没有可导出的配音片段");
 	const missing = segments.filter((s) => s.status !== "done");
 	if (missing.length > 0) throw new Error(`还有 ${missing.length} 段未生成，请先完成逐段生成`);
@@ -482,6 +476,8 @@ export async function exportAudiobookProject(
 		{
 			speakers: segments.map((s) => s.speaker),
 			sameSpeakerGapFrames: Math.round(gapFrames * AUDIOBOOK_SAME_SPEAKER_GAP_RATIO),
+			titleParagraphIndex,
+			titleExtraGapFrames: Math.round(AUDIOBOOK_SAMPLE_RATE * AUDIOBOOK_TITLE_EXTRA_GAP_SECONDS),
 		},
 	);
 
@@ -527,7 +523,7 @@ export async function exportAudiobookProject(
 		});
 		if (!filePath) return { status: "cancelled", skippedAmbience, target: "" };
 		onProgress?.("写入工程 ZIP");
-		await invoke("audiobook_export_project", { path: filePath, dataBase64: uint8ToBase64(zipped) });
+		await writeBinaryFileViaRust(filePath, zipped);
 		logger.info("[Audiobook]", `剪辑工程已导出: ${filePath}`);
 		return { status: "success", skippedAmbience, target: filePath };
 	}

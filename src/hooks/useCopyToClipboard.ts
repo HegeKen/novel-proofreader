@@ -2,6 +2,7 @@
 // 复制到剪贴板 Hook — 统一管理"已复制"状态
 // ============================================================
 import { useState, useCallback, useRef, useEffect } from "react";
+import { logger } from "../utils/logger";
 
 /**
  * 复制文本到剪贴板，自动管理"已复制"状态
@@ -26,7 +27,7 @@ export function useCopyToClipboard() {
 			timerRef.current = setTimeout(() => setCopiedId(null), 2000);
 			return true;
 		} catch (err) {
-			console.error("复制失败:", err);
+			logger.errorGeneric("[UI]", "复制失败:", err);
 			return false;
 		}
 	}, []);

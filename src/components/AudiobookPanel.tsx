@@ -8,6 +8,7 @@ import { useConfigStore } from "../stores/configStore";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useUIStore } from "../stores/uiStore";
 import { useAudiobookStore } from "../stores/audiobookStore";
+import { useWordReplacementStore } from "../stores/wordReplacementStore";
 import { useMobile } from "../hooks/useMobile";
 import { Icons } from "./Icons";
 import { Button } from "./Button";
@@ -48,10 +49,13 @@ import { playAudio, synthesizeSpeechWithVoice } from "../utils/ttsService";
 import {
 	AMBIENCE_POSITION_LABELS,
 	AMBIENCE_POSITION_OPTIONS,
+	AUDIOBOOK_TITLE_EXTRA_GAP_SECONDS,
 	NARRATOR_NAME,
 	SPEED_OPTIONS,
 	applyDialectLabel,
 	applyEmotionTag,
+	assessAudiobookSegmentDuration,
+	assessParagraphSfxOverflow,
 	audiobookAudioKey,
 	audiobookProjectKey,
 	buildAudiobookSegments,
@@ -60,23 +64,29 @@ import {
 	canonicalSpeaker,
 	chunkParagraphsForAI,
 	estimateChapterSeconds,
+	findChapterTitleParagraphIndex,
+	findNarratorCharacter,
 	formatClock,
 	getAudioDuration,
 	hasSpeakableContent,
 	isAbortError,
 	renderAudiobookMix,
+	resolveTrackTrimRange,
 	resolveSceneTracks,
 	resolveSegmentVoice,
+	sanitizeTrackTrim,
 	sceneParagraphRanges,
 	shiftAnalysisIndexes,
 	type AmbiencePosition,
 	type AmbienceTrack,
 	type AudiobookAmbienceCandidate,
+	type AudiobookDurationAssessment,
 	type AudiobookMixResult,
 	type AudiobookProject,
 	type AudiobookScene,
 	type AudiobookSegment,
 	type AudiobookSfxCandidate,
+	type ParagraphSfxOverflowAssessment,
 	type SegmentVoicePlan,
 } from "../utils/audiobook";
 import {
@@ -86,11 +96,17 @@ import {
 	saveSegmentAudio,
 } from "../utils/audiobookAudioStore";
 import { saveAudiobookDraft, type AudiobookDraft } from "../utils/audiobookDraftStore";
+import { findWordReplacementMatches } from "../utils/textReplace";
 import {
 	loadRemoteSfxSamples,
+	getRemoteSfxDuration,
+	MIN_SFX_DURATION,
 	loadSfxCategory,
 	loadSfxIndex,
+	resolveSfxDownload,
 	searchSfx,
+	useSfxDownloadVersion,
+	isSfxLibraryMissing,
 	type SfxCategoryMeta,
 	type SfxSound,
 } from "../utils/sfxLibrary";
@@ -102,6 +118,8 @@ interface Props {
 	novelId: string;
 	novelName: string;
 	onClose: () => void;
+	/** 作为移动端页面级 tab 内联渲染（无遮罩浮层） */
+	inline?: boolean;
 }
 
 function sanitizeFileName(value: string): string {
@@ -194,16 +212,127 @@ function formatSceneRanges(ranges: Array<{ start: number; end: number }>): strin
 		.join("、");
 }
 
+/** 时间轴时间戳：分:秒（保留一位小数），用于音轨开始 / 结束时间展示 */
+function formatTrackTime(seconds: number): string {
+	const safe = Math.max(0, Math.round(seconds * 10) / 10);
+	const minutes = Math.floor(safe / 60);
+	const remainder = safe - minutes * 60;
+	return `${String(minutes).padStart(2, "0")}:${remainder.toFixed(1).padStart(4, "0")}`;
+}
+
+/** 按音轨裁剪区间截取试听采样（秒换算为帧） */
+function sliceTrackSamples(
+	samples: Float32Array,
+	sampleRate: number,
+	track: Pick<AmbienceTrack, "trimStart" | "trimEnd">,
+): Float32Array {
+	if (samples.length === 0) return samples;
+	const { start, end } = resolveTrackTrimRange(samples.length / sampleRate, track.trimStart, track.trimEnd);
+	const startIndex = Math.min(samples.length - 1, Math.max(0, Math.round(start * sampleRate)));
+	const endIndex = Math.min(samples.length, Math.max(startIndex + 1, Math.round(end * sampleRate)));
+	return samples.slice(startIndex, endIndex);
+}
+
+/** 音效素材裁剪滑块：从合并音效素材中截取需要播放的片段 */
+function TrackTimeRangeFields({
+	duration,
+	url,
+	trimStart,
+	trimEnd,
+	onChange,
+	onReset,
+	onDurationMeasured,
+}: {
+	/** 素材原始总时长（秒，来自元数据，可能不准确） */
+	duration: number;
+	/** 素材地址，用于解码取得真实时长作为滑块尺度 */
+	url?: string;
+	trimStart?: number;
+	trimEnd?: number;
+	onChange: (start: number, end: number) => void;
+	onReset: () => void;
+	onDurationMeasured?: (duration: number) => void;
+}) {
+	// 测量结果与素材地址绑定，地址变化时自动失效回退到元数据
+	const [measured, setMeasured] = useState<{ url: string; value: number } | null>(null);
+	const onMeasuredRef = useRef(onDurationMeasured);
+	useEffect(() => {
+		onMeasuredRef.current = onDurationMeasured;
+	});
+	useEffect(() => {
+		if (!url) return;
+		let cancelled = false;
+		getRemoteSfxDuration(url)
+			.then((value) => {
+				if (cancelled || !Number.isFinite(value) || value <= 0.2) return;
+				setMeasured({ url, value });
+				onMeasuredRef.current?.(value);
+			})
+			.catch(() => undefined);
+		return () => {
+			cancelled = true;
+		};
+	}, [url]);
+
+	// 以解码得到的真实时长为准，元数据仅作加载前的兜底
+	const measuredDuration = measured && measured.url === url ? measured.value : null;
+	const scaleDuration = measuredDuration ?? duration;
+	if (!Number.isFinite(scaleDuration) || scaleDuration <= 0.2) return null;
+	/** 滑块最小粒度与最短区间（秒） */
+	const minSpan = Math.min(0.2, scaleDuration);
+	const max = Math.max(minSpan, Math.round(scaleDuration * 10) / 10);
+	const sanitized = sanitizeTrackTrim(scaleDuration, trimStart, trimEnd);
+	const { start, end } = resolveTrackTrimRange(scaleDuration, sanitized.trimStart, sanitized.trimEnd);
+	const overridden = sanitized.trimStart !== undefined || sanitized.trimEnd !== undefined;
+	return (
+		<div className="audiobook-track-time-range">
+			<label className="audiobook-field">
+				<span>开始</span>
+				<Slider
+					min={0}
+					max={max}
+					step={0.1}
+					value={[start]}
+					onValueChange={([value]) => onChange(Math.min(value, Math.max(0, end - minSpan)), end)}
+					aria-label="音效素材开始时间"
+				/>
+				<em>{formatTrackTime(start)}</em>
+			</label>
+			<label className="audiobook-field">
+				<span>结束</span>
+				<Slider
+					min={0}
+					max={max}
+					step={0.1}
+					value={[end]}
+					onValueChange={([value]) => onChange(start, Math.min(max, Math.max(start + minSpan, value)))}
+					aria-label="音效素材结束时间"
+				/>
+				<em>{formatTrackTime(end)}</em>
+			</label>
+			{overridden && (
+				<UiButton variant="ghost" className="audiobook-link-btn" onClick={onReset}>
+					<Icons.refreshCw size={13} />
+					恢复默认
+				</UiButton>
+			)}
+		</div>
+	);
+}
+
 /** 「全部」分类标识：选中后聚合所有分类音效，支持跨分类搜索 */
 const ALL_SFX_CATEGORY_ID = "__all__";
 
-export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
+export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: Props) {
 	const { isMobile } = useMobile();
+	useSfxDownloadVersion();
 	const chapters = useNovelStore((s) => s.chapters);
 	const currentChapterIndex = useNovelStore((s) => s.currentChapterIndex);
 	const novelCharactersMap = useCharacterStore((s) => s.novelCharacters);
 	const ttsConfig = useConfigStore((s) => s.ttsConfig);
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
+	const wordReplacementEnabled = useWordReplacementStore((s) => s.enabled);
+	const wordReplacements = useWordReplacementStore((s) => s.replacements);
 
 	const projects = useAudiobookStore((s) => s.projects);
 	const setProject = useAudiobookStore((s) => s.setProject);
@@ -231,6 +360,19 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	const [speakerFilter, setSpeakerFilter] = useState<string | null>(null);
 	/** 正在插入环境音的段落序号，null 表示未打开插入弹窗 */
 	const [ambienceInsertFor, setAmbienceInsertFor] = useState<number | null>(null);
+	/** 文本与角色页正在替换的音效候选（片段 id + 候选序号） */
+	const [sfxCandidateEditor, setSfxCandidateEditor] = useState<{
+		segmentId: string;
+		candidateIndex: number;
+	} | null>(null);
+	/** 音效与导出页各区块折叠状态，缺省为展开 */
+	const [collapsedSfxSections, setCollapsedSfxSections] = useState<Record<string, boolean>>({});
+	const toggleSfxSection = useCallback((id: string) => {
+		setCollapsedSfxSections((prev) => ({ ...prev, [id]: !prev[id] }));
+	}, []);
+	const expandSfxSection = useCallback((id: string) => {
+		setCollapsedSfxSections((prev) => (prev[id] ? { ...prev, [id]: false } : prev));
+	}, []);
 
 	/** 当前章节的草稿保存状态：最近保存时间 / 自动草稿 id */
 	const draftStateRef = useRef({
@@ -244,9 +386,19 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	const key = audiobookProjectKey(novelId, chapterIndex);
 	const project = projects[key];
 	const chapter = chapters[chapterIndex];
+	/** 非空段落原文：paragraphIndex 与这里的下标一一对应 */
+	const paragraphs = useMemo(
+		() => (chapter ? getNonEmptyParagraphs(chapter.content) : []),
+		[chapter],
+	);
 	const characters = useMemo(
 		() => novelCharactersMap[novelId] ?? [],
 		[novelCharactersMap, novelId],
+	);
+	/** 角色信息中配置的旁白角色名，用于首次进入时自动带入旁白指定 */
+	const configuredNarratorName = useMemo(
+		() => findNarratorCharacter(characters)?.name ?? "",
+		[characters],
 	);
 
 	// 纯标点片段（省略号、破折号等）不展示也不参与配音
@@ -268,6 +420,26 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 		() => ambience.find((track) => track.id === ambienceEditorId) ?? null,
 		[ambience, ambienceEditorId],
 	);
+	/** 文本与角色页当前正在替换的音效候选及其所属片段 */
+	const editingSfxCandidate = useMemo(() => {
+		if (!sfxCandidateEditor) return null;
+		const segment = segments.find((item) => item.id === sfxCandidateEditor.segmentId);
+		const candidate = segment?.sfxCandidates?.[sfxCandidateEditor.candidateIndex];
+		if (!segment || !candidate) return null;
+		return { segment, candidate };
+	}, [sfxCandidateEditor, segments]);
+	/** 当前候选已加入音轨时对应的音轨（用于试听当前音效与原地替换） */
+	const editingSfxCandidateTrack = useMemo(() => {
+		if (!editingSfxCandidate || !project) return null;
+		const { segment, candidate } = editingSfxCandidate;
+		if (!candidate.remote) return null;
+		const position = candidate.position ?? "during";
+		return project.ambience.find((track) =>
+			track.remote?.id === candidate.remote?.id
+			&& track.paragraphIndex === segment.paragraphIndex
+			&& (track.position ?? "chapter") === position
+		) ?? null;
+	}, [editingSfxCandidate, project]);
 	const sceneOptions = useMemo(
 		() => [
 			{ value: "", label: "未归入场景" },
@@ -279,6 +451,23 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	/** 旁白指定角色（空字符串表示使用默认旁白音色） */
 	const narratorCharacter = project?.narratorCharacter ?? "";
 	const gapMs = project?.gapMs ?? 300;
+	/** 章节标题所在段落序号：标题朗读结束后使用更长停顿 */
+	const titleParagraphIndex = useMemo(
+		() => findChapterTitleParagraphIndex(
+			paragraphs,
+			project?.chapterTitle || getChapterDisplayTitle(chapter, chapterIndex),
+		),
+		[paragraphs, project?.chapterTitle, chapter, chapterIndex],
+	);
+	/** 段落中音效超出配音时长的评估结果（键为音轨 id），用于在音效与导出页高亮提示 */
+	const sfxOverflowById = useMemo(() => {
+		const map = new Map<string, ParagraphSfxOverflowAssessment>();
+		for (const track of globalAmbience) {
+			const result = assessParagraphSfxOverflow(track, segments, gapMs);
+			if (result?.overflow) map.set(track.id, result);
+		}
+		return map;
+	}, [globalAmbience, segments, gapMs]);
 
 	// ── 音频缓存与播放状态 ──
 	const audioCacheRef = useRef<Map<string, ArrayBuffer>>(new Map());
@@ -292,11 +481,17 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	const [generating, setGenerating] = useState(false);
 	const [generateLabel, setGenerateLabel] = useState("");
 	// ── 生成进度悬浮球 / 失败段落定位 ──
-	const highlightTimerRef = useRef<number | null>(null);
 	/** 失败段落定位游标：每次点击悬浮球后移到下一段 */
 	const failedCursorRef = useRef(0);
-	const [highlightSegmentId, setHighlightSegmentId] = useState<string | null>(null);
+	/** 时长异常段落定位游标：每次点击后移到下一段 */
+	const anomalyCursorRef = useRef(0);
+	/** 最近一次定位的时长异常段落 id，用于短暂高亮 */
+	const [locatedSegmentId, setLocatedSegmentId] = useState<string | null>(null);
 	const [analyzingEmotion, setAnalyzingEmotion] = useState(false);
+	/** AI 智能切分方式选择弹窗（取消 / 整章分析 / 开始切分） */
+	const [aiSegmentConfirmOpen, setAiSegmentConfirmOpen] = useState(false);
+	/** 正在重新分析单个段落的段落序号 */
+	const [reanalyzingParagraph, setReanalyzingParagraph] = useState<number | null>(null);
 	/** 是否正在补充缺失的情绪/语调标注（用于区分按钮文案） */
 	const [fillingEmotion, setFillingEmotion] = useState(false);
 	const [emotionLabel, setEmotionLabel] = useState("");
@@ -341,6 +536,8 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 				if (list.length > 0) setSfxLoading(true);
 			})
 			.catch((error) => {
+				// 音效库尚未获取属于正常初始状态，不作为错误上报
+				if (isSfxLibraryMissing(error)) return;
 				logger.errorGeneric("[Audiobook]", "音效分类加载失败:", error);
 			});
 		return () => {
@@ -371,6 +568,10 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	// Android 返回键：优先关闭草稿箱，其次回退编排步骤，步骤 1 时交给 App 关闭面板
 	useEffect(() => {
 		return registerBackHandler(() => {
+			if (aiSegmentConfirmOpen) {
+				setAiSegmentConfirmOpen(false);
+				return true;
+			}
 			if (draftModalOpen) {
 				setDraftModalOpen(false);
 				return true;
@@ -383,7 +584,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			setStep(step === 3 ? 2 : 1);
 			return true;
 		});
-	}, [step, draftModalOpen, ambienceEditorId]);
+	}, [step, draftModalOpen, ambienceEditorId, aiSegmentConfirmOpen]);
 
 	const [mixResult, setMixResult] = useState<AudiobookMixResult | null>(null);
 	const [mixUrl, setMixUrl] = useState<string | null>(null);
@@ -620,9 +821,17 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			ambience: [],
 			gapMs: 300,
 			confirmed: false,
+			narratorCharacter: configuredNarratorName || undefined,
 			updatedAt: Date.now(),
 		});
-	}, [project, chapter, chapterIndex, characters, key, novelId, setProject]);
+	}, [project, chapter, chapterIndex, characters, configuredNarratorName, key, novelId, setProject]);
+
+	// 小说角色中配置了旁白时，自动带入旁白指定；用户手动选择过（含默认音色）后不再覆盖
+	useEffect(() => {
+		if (!project || !configuredNarratorName) return;
+		if (project.narratorCharacter !== undefined) return;
+		updateProject(key, { narratorCharacter: configuredNarratorName });
+	}, [project, configuredNarratorName, key, updateProject]);
 
 	// 卸载清理（章节切换的清理在 chapterChanged 中处理）
 	useEffect(() => {
@@ -741,21 +950,11 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 		failedCursorRef.current = 0;
 	}, [failedSegments.length]);
 
-	useEffect(() => () => {
-		if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
-	}, []);
-
-	/** 滚动到指定段落并短暂高亮 */
+	/** 滚动到指定段落 */
 	const focusSegmentRow = useCallback((segmentId: string) => {
 		const node = document.getElementById(`audiobook-segment-${segmentId}`);
 		if (!node) return;
 		node.scrollIntoView({ behavior: "smooth", block: "center" });
-		setHighlightSegmentId(segmentId);
-		if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
-		highlightTimerRef.current = window.setTimeout(() => {
-			setHighlightSegmentId(null);
-			highlightTimerRef.current = null;
-		}, 1800);
 	}, []);
 
 	/** 悬浮球点击：生成中定位当前段落，结束后依次定位失败段落 */
@@ -778,9 +977,40 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	}, [generating, step, segments, failedSegments, focusSegmentRow]);
 
 	const estimatedSeconds = useMemo(
-		() => estimateChapterSeconds(segments, gapMs),
-		[segments, gapMs],
+		() => estimateChapterSeconds(segments, gapMs, { titleParagraphIndex }),
+		[segments, gapMs, titleParagraphIndex],
 	);
+	/** 每段时长评估：按文本字数预估并对比实际生成时长，识别异常偏短/偏长 */
+	const durationAssessments = useMemo(() => {
+		const map = new Map<string, AudiobookDurationAssessment>();
+		for (const segment of segments) {
+			map.set(segment.id, assessAudiobookSegmentDuration(segment));
+		}
+		return map;
+	}, [segments]);
+	/** 时长异常段落列表（保持当前段落顺序） */
+	const durationAnomalySegments = useMemo(
+		() => segments.filter((segment) => durationAssessments.get(segment.id)?.anomaly),
+		[segments, durationAssessments],
+	);
+	/** 异常数量变化时，定位游标重置到第一个异常段落 */
+	useEffect(() => {
+		anomalyCursorRef.current = 0;
+	}, [durationAnomalySegments.length]);
+	/** 定位高亮短暂展示后自动清除 */
+	useEffect(() => {
+		if (!locatedSegmentId) return;
+		const timer = window.setTimeout(() => setLocatedSegmentId(null), 2000);
+		return () => window.clearTimeout(timer);
+	}, [locatedSegmentId]);
+	/** 依次定位时长异常段落，并短暂高亮当前定位行 */
+	const handleLocateDurationAnomaly = useCallback(() => {
+		if (durationAnomalySegments.length === 0) return;
+		const target = durationAnomalySegments[anomalyCursorRef.current % durationAnomalySegments.length];
+		anomalyCursorRef.current = (anomalyCursorRef.current + 1) % durationAnomalySegments.length;
+		focusSegmentRow(target.id);
+		setLocatedSegmentId(target.id);
+	}, [durationAnomalySegments, focusSegmentRow]);
 	const speakerStats = useMemo(() => {
 		const genderByName = new Map(characters.map((character) => [character.name, character.gender] as const));
 		const stats = new Map<
@@ -949,12 +1179,13 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	const handleNarratorChange = useCallback(
 		(value: string) => {
 			if (generating) return;
-			const next = value.trim() || undefined;
-			if ((project?.narratorCharacter || undefined) === next) return;
+			const next = value.trim();
+			const prev = project?.narratorCharacter ?? "";
+			if (prev === next && project?.narratorCharacter !== undefined) return;
 			const narrationIds = segments
 				.filter((segment) => segment.speaker === NARRATOR_NAME)
 				.map((segment) => segment.id);
-			if (narrationIds.length > 0) {
+			if ((project?.narratorCharacter || undefined) !== (next || undefined) && narrationIds.length > 0) {
 				stopPlayback();
 				const idSet = new Set(narrationIds);
 				for (const id of narrationIds) audioCacheRef.current.delete(id);
@@ -999,6 +1230,25 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 		[key, updateSegment, updateProject, invalidateSegment],
 	);
 
+	/** 切换单段某个敏感词是否跳过替换：重置该段已生成音频，确保重新请求 TTS 时按新策略朗读 */
+	const handleToggleSkippedWordReplacement = useCallback(
+		(segment: AudiobookSegment, word: string) => {
+			const current = segment.skippedWordReplacementWords ?? [];
+			const next = current.includes(word)
+				? current.filter((item) => item !== word)
+				: [...current, word];
+			updateSegment(key, segment.id, {
+				skippedWordReplacementWords: next,
+				status: "pending",
+				duration: undefined,
+				error: undefined,
+			});
+			updateProject(key, { confirmed: false });
+			invalidateSegment(segment.id);
+		},
+		[key, updateSegment, updateProject, invalidateSegment],
+	);
+
 	const handleReanalyze = useCallback(() => {
 		if (!chapter) return;
 		if (!window.confirm("将重新识别全部段落角色，当前手动修改会丢失，是否继续？")) return;
@@ -1012,7 +1262,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	}, [chapter, segments, key, characters, setSegments, updateProject, clearMix, showToast]);
 
 	// ── AI 智能切分（按段落内容拆多人对话，并标注情绪；用户可再手动更正） ──
-	const handleAiSegment = useCallback(async () => {
+	const handleAiSegment = useCallback(() => {
 		if (!chapter || analyzingEmotion) return;
 		if (segments.length === 0) {
 			showToast("本章节没有可分析的文本", "warning");
@@ -1025,10 +1275,15 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			showToast("请先在设置中配置 AI 模型，用于智能切分段落", "warning");
 			return;
 		}
-		if (!window.confirm("将使用大模型按段落内容重新切分全部对话，并标注情绪、匹配音效、识别场景，当前角色 / 情绪 / 文本 / 场景标注会被重新生成，是否继续？")) {
-			return;
-		}
+		setAiSegmentConfirmOpen(true);
+	}, [chapter, segments, analyzingEmotion, aiConfig, showToast]);
 
+	/** 执行 AI 智能切分；wholeChapter 为 true 时不切片，整章一次性分析并匹配 */
+	const runAiSegment = useCallback(async (wholeChapter: boolean) => {
+		if (!chapter || analyzingEmotion) return;
+		const provider = detectProvider(aiConfig.baseURL);
+		const effectiveKey = aiConfig.apiKey
+			|| useAIConfigStore.getState().getApiKeyForProvider(provider);
 		const controller = new AbortController();
 		emotionAbortRef.current = controller;
 		setAnalyzingEmotion(true);
@@ -1045,8 +1300,10 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			}));
 			// 音效库未获取时降级为无分类目录，仍可完成切分与情绪标注
 			const sfxCategories = await loadSfxIndex().catch(() => []);
-			// 长章节按字数 / 段数分批请求，避免一次性超出模型上下文被截断
-			const batches = chunkParagraphsForAI(paragraphs);
+			// 长章节默认按字数 / 段数分批切片请求；整章分析不切片，一次性发送全部段落
+			const batches = wholeChapter
+				? [{ start: 0, end: paragraphs.length }]
+				: chunkParagraphsForAI(paragraphs);
 			const parsed = new Map<number, ParagraphEmotionResult>();
 			// 后续批次沿用前面批次识别出的角色，保证跨批次的说话人一致
 			const knownCharacters = [...configuredCharacters];
@@ -1055,9 +1312,11 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 				if (controller.signal.aborted) return;
 				const { start, end } = batches[i];
 				setEmotionLabel(
-					batches.length > 1
-						? `大模型正在按内容切分第 ${i + 1}/${batches.length} 批段落（${start + 1}-${end}）…`
-						: "大模型正在按内容切分对话并匹配音效…",
+					wholeChapter
+						? "大模型正在整章分析并匹配音效…"
+						: batches.length > 1
+							? `大模型正在按内容切分第 ${i + 1}/${batches.length} 批段落（${start + 1}-${end}）…`
+							: "大模型正在按内容切分对话并匹配音效…",
 				);
 				const messages: ChatMessage[] = [
 					{ role: "system", content: AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT },
@@ -1151,8 +1410,9 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 							duration: sound.duration,
 						};
 						matchedSfx += 1;
-					} catch {
+					} catch (error) {
 						// 检索失败仅保留检索词，可稍后手动添加
+						logger.warn("[Audiobook]", "音效检索失败，已保留检索词:", candidate.query, error);
 					}
 				}));
 			}));
@@ -1174,7 +1434,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 				? new Set(Object.values(sceneAssignment.paragraphScenes)).size
 				: 0;
 			showToast(
-				`AI 已按内容切分 ${rebuilt.length} 段（覆盖 ${aiParagraphs}/${paragraphs.length} 个段落），并标注情绪、匹配 ${matchedSfx} 条真实音效${sceneCount > 0 ? `、识别 ${sceneCount} 个场景` : ""}${rebuild.restoredParagraphs > 0 ? `；${rebuild.restoredParagraphs} 个段落文本不完整，已回退本地切分` : ""}，可继续手动更正`,
+				`${wholeChapter ? "AI 已整章分析并切分" : "AI 已按内容切分"} ${rebuilt.length} 段（覆盖 ${aiParagraphs}/${paragraphs.length} 个段落），并标注情绪、匹配 ${matchedSfx} 条真实音效${sceneCount > 0 ? `、识别 ${sceneCount} 个场景` : ""}${rebuild.restoredParagraphs > 0 ? `；${rebuild.restoredParagraphs} 个段落文本不完整，已回退本地切分` : ""}，可继续手动更正`,
 				"success",
 			);
 		} catch (error) {
@@ -1189,6 +1449,162 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	}, [
 		chapter, segments, aiConfig, characters, key, analyzingEmotion, scenes,
 		setSegments, updateProject, clearMix, stopPlayback, showToast,
+	]);
+
+	// ── 单段落重新分析：按说话人重新拆分该段落 ──
+	const handleReanalyzeParagraph = useCallback(async (paragraphIndex: number) => {
+		if (!chapter || analyzingEmotion || generating || reanalyzingParagraph !== null) return;
+		const paragraphs = getNonEmptyParagraphs(chapter.content);
+		const paragraphText = paragraphs[paragraphIndex];
+		if (!paragraphText) {
+			showToast("未找到该段落文本", "warning");
+			return;
+		}
+		const provider = detectProvider(aiConfig.baseURL);
+		const effectiveKey = aiConfig.apiKey
+			|| useAIConfigStore.getState().getApiKeyForProvider(provider);
+		if (!effectiveKey && provider !== "ollama" && provider !== "lmstudio" && provider !== "vllm") {
+			showToast("请先在设置中配置 AI 模型，用于段落重新分析", "warning");
+			return;
+		}
+		if (!window.confirm(`将使用大模型重新分析段落 ${paragraphIndex + 1}，并按说话人重新拆分文本；该段落现有的情绪、音效与已生成音频会重置，是否继续？`)) {
+			return;
+		}
+
+		const controller = new AbortController();
+		emotionAbortRef.current = controller;
+		setReanalyzingParagraph(paragraphIndex);
+		try {
+			const configuredCharacters = characters.map((c) => ({
+				name: c.name,
+				aliases: c.aliases ?? [],
+				voice: c.voice,
+				role: c.role,
+				relationTerms: c.relationTerms ?? [],
+				dialect: c.dialect,
+			}));
+			const sfxCategories = await loadSfxIndex().catch(() => []);
+			// 携带相邻段落作为上下文，帮助模型区分跨段说话人
+			const contextParts: string[] = [];
+			if (paragraphIndex > 0) {
+				contextParts.push(`上一段原文：${paragraphs[paragraphIndex - 1].slice(-120)}`);
+			}
+			if (paragraphIndex + 1 < paragraphs.length) {
+				contextParts.push(`下一段原文：${paragraphs[paragraphIndex + 1].slice(0, 120)}`);
+			}
+			const contextNote = contextParts.join("\n");
+			const messages: ChatMessage[] = [
+				{ role: "system", content: AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT },
+				{
+					role: "user",
+					content: buildAudiobookSegmentUserPrompt(
+						[paragraphText],
+						paragraphIndex,
+						configuredCharacters,
+						{
+							emotions: AUDIOBOOK_EMOTIONS,
+							sfxCategories,
+							...(contextNote ? { contextNote } : {}),
+						},
+					),
+				},
+			];
+			const response = await sendChatCompletion(
+				messages,
+				{ ...aiConfig, apiKey: effectiveKey },
+				controller.signal,
+			);
+			if (controller.signal.aborted) return;
+			const batchParsed = parseBatchParagraphEmotionResult(response);
+			if (!batchParsed) {
+				showToast("AI 段落分析结果无法解析，已保留原片段", "warning");
+				return;
+			}
+			const parsed = shiftAnalysisIndexes(batchParsed, paragraphIndex, 1);
+			const result = parsed.get(paragraphIndex);
+			if (!result || !result.segments || result.segments.length === 0) {
+				showToast("AI 未返回该段落的切分结果，已保留原片段", "warning");
+				return;
+			}
+			// 以原文生成兜底切分，保证文本保真校验以段落原文为基准
+			const fallback = buildAudiobookSegments(paragraphText, characters).map((segment) => ({
+				...segment,
+				paragraphIndex,
+			}));
+			const rebuild = buildSegmentsFromAnalysisDetailed(parsed, fallback, characters);
+			if (rebuild.restoredParagraphs > 0 || rebuild.segments.length === 0) {
+				showToast("AI 切分结果与原文文本不一致，已保留原片段，请重试", "warning");
+				return;
+			}
+			const rebuilt = rebuild.segments;
+			// 在 sounddino 音效库中解析新的音效候选
+			await Promise.all(rebuilt.map(async (segment) => {
+				if (!segment.sfxCandidates?.length) return;
+				await Promise.all(segment.sfxCandidates.map(async (candidate) => {
+					try {
+						const sound = await searchSfx(candidate.query, {
+							categoryId: candidate.category || undefined,
+						});
+						if (!sound) return;
+						candidate.remote = {
+							id: sound.id,
+							name: sound.name,
+							url: sound.url,
+							duration: sound.duration,
+						};
+					} catch (error) {
+						// 检索失败仅保留检索词，可稍后手动替换
+						logger.warn("[Audiobook]", "音效检索失败，已保留检索词:", candidate.query, error);
+					}
+				}));
+			}));
+			const sourceSegments = project?.segments ?? segments;
+			const oldParagraphSegments = sourceSegments.filter((s) => s.paragraphIndex === paragraphIndex);
+			const nextSegments = [
+				...sourceSegments.filter((s) => s.paragraphIndex < paragraphIndex),
+				...rebuilt,
+				...sourceSegments.filter((s) => s.paragraphIndex > paragraphIndex),
+			].map((segment, index) => ({ ...segment, order: index }));
+			const sceneAssignment = buildSceneAssignments(
+				[{ index: paragraphIndex, scene: result.scene, sceneNote: result.sceneNote }],
+				scenes,
+				() => generateId("scene"),
+			);
+			stopPlayback();
+			const affectedIds = new Set([
+				...oldParagraphSegments.map((s) => s.id),
+				...rebuilt.map((s) => s.id),
+			]);
+			await deleteSegmentAudioBatch([...affectedIds].map((id) => audiobookAudioKey(key, id)));
+			for (const id of affectedIds) audioCacheRef.current.delete(id);
+			clearMix();
+			setSegments(key, nextSegments);
+			updateProject(key, {
+				confirmed: false,
+				...(sceneAssignment
+					? {
+						scenes: sceneAssignment.scenes,
+						paragraphScenes: { ...paragraphScenes, ...sceneAssignment.paragraphScenes },
+					}
+					: {}),
+			});
+			const speakerCount = new Set(rebuilt.map((s) => s.speaker)).size;
+			showToast(
+				`段落 ${paragraphIndex + 1} 已重新分析为 ${rebuilt.length} 个片段（${speakerCount} 个说话人），相关音频已重置`,
+				"success",
+			);
+		} catch (error) {
+			if (isAbortError(error)) return;
+			logger.errorGeneric("[Audiobook]", "段落重新分析失败:", error);
+			showToast("段落重新分析失败，请检查模型配置后重试", "error");
+		} finally {
+			if (emotionAbortRef.current === controller) emotionAbortRef.current = null;
+			setReanalyzingParagraph(null);
+		}
+	}, [
+		chapter, analyzingEmotion, generating, reanalyzingParagraph, aiConfig, characters,
+		key, project, segments, scenes, paragraphScenes, setSegments, updateProject,
+		clearMix, stopPlayback, showToast,
 	]);
 
 	// ── 补充识别情绪与语调（仅补缺失标注，不改动文本与角色） ──
@@ -1342,7 +1758,10 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			setPlayingSegmentId(segment.id);
 			try {
 				await playAudio(buffer, controller.signal);
-			} catch {
+			} catch (error) {
+				if (!isAbortError(error)) {
+					logger.warn("[Audiobook]", "音频播放失败:", error);
+				}
 				break;
 			}
 		}
@@ -1379,6 +1798,8 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 					plan.voiceDesignPrompt,
 					segment.speed,
 					signal,
+					undefined,
+					segment.skippedWordReplacementWords,
 				);
 				if (signal.aborted) {
 					updateSegment(key, segment.id, { status: "pending" });
@@ -1564,7 +1985,10 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			const position = candidate.position ?? "during";
 			const remote = candidate.remote;
 			if (!remote) {
-				showToast(`未在 sounddino 库中匹配到「${candidate.query}」，请手动选择音效`, "warning");
+				const candidateIndex = segment.sfxCandidates?.indexOf(candidate) ?? -1;
+				if (candidateIndex >= 0) {
+					setSfxCandidateEditor({ segmentId: segment.id, candidateIndex });
+				}
 				return;
 			}
 			const existing = project.ambience.find((track) =>
@@ -1643,6 +2067,26 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 		[project, key, setAmbience, clearMix],
 	);
 
+	/** 解码得到真实音频时长后回写修复持久化的 remote.duration（异步，须取最新 store 状态避免覆盖并发修改） */
+	const repairTrackDuration = useCallback(
+		(trackId: string, actual: number) => {
+			const latest = useAudiobookStore.getState().projects[key];
+			const current = latest?.ambience.find((track) => track.id === trackId);
+			if (!current?.remote?.url) return;
+			if (Math.abs((current.remote.duration ?? 0) - actual) <= 0.2) return;
+			setAmbience(
+				key,
+				latest.ambience.map((track) =>
+					track.id === trackId && track.remote
+						? { ...track, remote: { ...track.remote, duration: actual } }
+						: track,
+				),
+			);
+			clearMix();
+		},
+		[key, setAmbience, clearMix],
+	);
+
 	const removeAmbience = useCallback(
 		(trackId: string) => {
 			if (!project) return;
@@ -1656,6 +2100,11 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	const addRemoteAmbience = useCallback(
 		(sound: SfxSound, categoryName: string, sceneId?: string) => {
 			if (!project) return;
+			// 不足 1 秒的音频循环填充时会高频重复，直接拒绝加入音轨
+			if (sound.duration > 0 && sound.duration < MIN_SFX_DURATION) {
+				showToast(`音频不足 ${MIN_SFX_DURATION} 秒，无法加入音轨`, "warning");
+				return;
+			}
 			const targetScene = sceneId
 				? (project.scenes ?? []).find((scene) => scene.id === sceneId)
 				: undefined;
@@ -1811,7 +2260,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 				setPreviewingPreset(token);
 			} catch (error) {
 				logger.errorGeneric("[Audiobook]", "音效试听失败:", error);
-				showToast("音效试听失败", "error");
+				showToast(error instanceof Error && error.message ? error.message : "音效试听失败", "error");
 			}
 		},
 		[previewingPreset, stopPreview, showToast],
@@ -1820,13 +2269,13 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	const toggleSfxPreview = useCallback(
 		async (sound: SfxSound) => {
 			await startPreview(`sfx:${sound.id}`, (sampleRate) =>
-				loadRemoteSfxSamples(sound.url, sampleRate, 10),
+				loadRemoteSfxSamples(sound.url, sampleRate, 10, false),
 			);
 		},
 		[startPreview],
 	);
 
-	// 试听已加入队列的音轨
+	// 试听已加入队列的音轨：按裁剪区间截取播放
 	const toggleTrackPreview = useCallback(
 		async (track: AmbienceTrack) => {
 			const url = track.remote?.url;
@@ -1834,9 +2283,13 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 				showToast("该音轨没有可试听的音效", "warning");
 				return;
 			}
-			await startPreview(`track:${track.id}`, (sampleRate) =>
-				loadRemoteSfxSamples(url, sampleRate, 10),
-			);
+			// 需加载到裁剪终点，避免素材超过 10 秒时选区被截断
+			const { end } = resolveTrackTrimRange(track.remote?.duration ?? 0, track.trimStart, track.trimEnd);
+			const targetSeconds = Math.max(10, end);
+			await startPreview(`track:${track.id}`, async (sampleRate) => {
+				const samples = await loadRemoteSfxSamples(url, sampleRate, targetSeconds, false);
+				return sliceTrackSamples(samples, sampleRate, track);
+			});
 		},
 		[startPreview, showToast],
 	);
@@ -1877,6 +2330,91 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 		closeAmbienceEditor();
 		showToast("已删除该环境音", "success");
 	}, [editingAmbienceTrack, removeAmbience, closeAmbienceEditor, showToast]);
+
+	// ── 文本与角色页：音效候选替换（支持试听） ──
+	const closeSfxCandidateEditor = useCallback(() => {
+		stopPreview();
+		setSfxCandidateEditor(null);
+	}, [stopPreview]);
+
+	const replaceSfxCandidate = useCallback(
+		(sound: SfxSound) => {
+			if (!project || !editingSfxCandidate || !sfxCandidateEditor) return;
+			const { segment, candidate } = editingSfxCandidate;
+			const position = candidate.position ?? "during";
+			const remote = {
+				id: sound.id,
+				name: sound.name,
+				url: sound.url,
+				duration: sound.duration,
+			};
+			// 同步候选的匹配结果，保证音效标签展示实际选用的音效
+			if (segment.sfxCandidates) {
+				updateSegment(key, segment.id, {
+					sfxCandidates: segment.sfxCandidates.map((item, index) =>
+						index === sfxCandidateEditor.candidateIndex ? { ...item, remote } : item,
+					),
+				});
+			}
+			if (editingSfxCandidateTrack) {
+				updateAmbienceTrack(editingSfxCandidateTrack.id, {
+					presetId: `sd-${sound.id}`,
+					remote,
+					source: "manual",
+				});
+			} else {
+				setAmbience(key, [
+					...project.ambience,
+					{
+						id: generateId("ambience"),
+						presetId: `sd-${sound.id}`,
+						volume: 0.22,
+						fadeIn: position === "before" ? 0.4 : 1.5,
+						fadeOut: position === "after" ? 0.4 : 2,
+						position,
+						paragraphIndex: segment.paragraphIndex,
+						paragraphSpan: 1,
+						duration: candidate.duration ?? sound.duration,
+						remote,
+						note: candidate.reason ? `AI 匹配：${candidate.reason}` : "AI 段落音效匹配",
+						source: "ai",
+					},
+				]);
+				clearMix();
+			}
+			closeSfxCandidateEditor();
+			showToast(`已替换为「${sound.name}」`, "success");
+		},
+		[
+			project, editingSfxCandidate, editingSfxCandidateTrack, sfxCandidateEditor,
+			key, updateSegment, updateAmbienceTrack, setAmbience, clearMix,
+			closeSfxCandidateEditor, showToast,
+		],
+	);
+
+	/** 采用候选当前匹配的音效（未加入时生成音轨，已加入时仅确认关闭） */
+	const adoptSfxCandidate = useCallback(() => {
+		if (!editingSfxCandidate) return;
+		const { segment, candidate } = editingSfxCandidate;
+		if (!editingSfxCandidateTrack) {
+			if (!candidate.remote) return;
+			applySfxCandidate(segment, candidate);
+		} else {
+			showToast("已采用当前音效", "success");
+		}
+		closeSfxCandidateEditor();
+	}, [
+		editingSfxCandidate, editingSfxCandidateTrack, applySfxCandidate,
+		closeSfxCandidateEditor, showToast,
+	]);
+
+	/** 移除候选已加入的音轨 */
+	const deleteSfxCandidateTrack = useCallback(() => {
+		if (!editingSfxCandidateTrack) return;
+		removeAmbience(editingSfxCandidateTrack.id);
+		closeSfxCandidateEditor();
+		showToast("已移除该段落音效", "success");
+	}, [editingSfxCandidateTrack, removeAmbience, closeSfxCandidateEditor, showToast]);
 
 	// ── AI 判断环境音插入位置 ──
 	const handleAiAmbience = useCallback(async () => {
@@ -2203,6 +2741,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 				segmentParagraphs: segments.map((segment) => segment.paragraphIndex),
 				// 同一角色连续朗读用更短停顿，换角色时保留完整停顿
 				segmentSpeakers: segments.map((segment) => segment.speaker),
+				titleParagraphIndex,
 				gapMs,
 				// 场景音轨按段落映射展开为普通 during 音轨
 				ambience: resolveSceneTracks(ambience, paragraphScenes),
@@ -2227,20 +2766,26 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			setRendering(false);
 			setRenderLabel("");
 		}
-	}, [segments, getAudio, gapMs, ambience, paragraphScenes, showToast]);
+	}, [segments, getAudio, gapMs, titleParagraphIndex, ambience, paragraphScenes, showToast]);
 
 	const handleExport = useCallback(async () => {
 		const result = mixResult ?? (await renderMix());
 		if (!result) return;
 		const fileName = `${sanitizeFileName(`${novelName}_${project?.chapterTitle ?? "章节"}_有声书`)}.wav`;
-		const status = await exportBinaryToFile(
-			new Uint8Array(result.buffer),
-			fileName,
-			"WAV 音频",
-			"wav",
-		);
-		if (status === false) return;
-		showToast("有声书章节已导出", "success");
+		try {
+			const status = await exportBinaryToFile(
+				new Uint8Array(result.buffer),
+				fileName,
+				"WAV 音频",
+				"wav",
+			);
+			if (status === false) return;
+			showToast("有声书章节已导出", "success");
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			logger.errorGeneric("[Audiobook]", "导出章节音频失败:", error);
+			showToast(`导出失败：${message}`, "error");
+		}
 	}, [mixResult, renderMix, novelName, project?.chapterTitle, showToast]);
 
 	// 导出 PR / 达芬奇多轨工程（不依赖混音结果，配音与环境音分轨保留）
@@ -2264,6 +2809,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 				segments,
 				ambience: resolveSceneTracks(ambience, paragraphScenes),
 				gapMs,
+				titleParagraphIndex,
 				getAudio,
 				onProgress: setProjectExportLabel,
 			});
@@ -2284,7 +2830,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			setExportingProject(false);
 			setProjectExportLabel("");
 		}
-	}, [segments, novelName, chapterTitle, ambience, paragraphScenes, gapMs, getAudio, showToast]);
+	}, [segments, novelName, chapterTitle, ambience, paragraphScenes, gapMs, titleParagraphIndex, getAudio, showToast]);
 
 	const handleConfirm = useCallback(() => {
 		if (segments.length === 0) {
@@ -2344,6 +2890,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 				icon={<Icons.bookAudio size={20} />}
 				size="md"
 				closeOnOverlayClick={false}
+				inline={inline}
 			>
 				<div className="audiobook-empty">当前小说暂无可配音章节，请先在章节列表中导入或切分章节</div>
 			</Dialog>
@@ -2351,6 +2898,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 	}
 
 	return (
+		<>
 		<Dialog
 			open
 			onClose={handleClose}
@@ -2361,6 +2909,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 			bodyClassName="audiobook-shell"
 			overlayClassName="audiobook-overlay"
 			closeOnOverlayClick={false}
+			inline={inline}
 		>
 			<div className="audiobook-header">
 				<div className="audiobook-title">
@@ -2400,13 +2949,15 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 							options={chapterOptions}
 						/>
 					</div>
-					<IconButton
-						label="关闭"
-						className="audiobook-close-btn"
-						onClick={handleClose}
-					>
-						<Icons.close size={20} />
-					</IconButton>
+					{!isMobile && (
+						<IconButton
+							label="关闭"
+							className="audiobook-close-btn"
+							onClick={handleClose}
+						>
+							<Icons.close size={20} />
+						</IconButton>
+					)}
 				</div>
 			</div>
 
@@ -2573,6 +3124,19 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 										<div className="audiobook-paragraph-head">
 											<span className="audiobook-paragraph-index">段落 {paragraphIndex + 1}</span>
 											<span className="audiobook-paragraph-count">{list.length} 个片段</span>
+											<Button
+												variant="ghost"
+												size="sm"
+												className="audiobook-link-btn audiobook-paragraph-reanalyze"
+												title="重新分析该段落并按说话人重新拆分（会重置该段落音频）"
+												disabled={analyzingEmotion || generating || reanalyzingParagraph !== null}
+												onClick={() => void handleReanalyzeParagraph(paragraphIndex)}
+											>
+												{reanalyzingParagraph === paragraphIndex
+													? <Icons.loader2 size={12} className="spin" />
+													: <Icons.refresh size={12} />}
+												{reanalyzingParagraph === paragraphIndex ? "分析中" : "重新分析"}
+											</Button>
 											<div className="audiobook-scene-picker">
 												<Icons.mapPin size={12} />
 												<Select
@@ -2685,7 +3249,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 														{segment.sfxCandidates && segment.sfxCandidates.length > 0 && (
 															<div className="audiobook-sfx-candidates">
 																<span className="audiobook-sfx-label">音效匹配</span>
-																{segment.sfxCandidates.map((candidate) => {
+																{segment.sfxCandidates.map((candidate, candidateIndex) => {
 																	const remote = candidate.remote;
 																	const position = candidate.position ?? "during";
 																	const applied = Boolean(remote) && ambience.some((track) =>
@@ -2695,27 +3259,47 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 																	);
 																	const title = [
 																		`检索词：${candidate.query}`,
-																	remote ? `音效：${remote.name}` : "未匹配到真实音效",
+																		remote ? `音效：${remote.name}` : "未匹配到真实音效",
 																		`位置：${AMBIENCE_POSITION_LABELS[position]}`,
 																		candidate.duration ? `建议时长：${candidate.duration}s` : "",
 																		candidate.reason ? `依据：${candidate.reason}` : "",
 																	].filter(Boolean).join(" · ");
 																	return (
-																		<UiButton
-																				variant="ghost"
-																			key={`${candidate.category}:${candidate.query}`}
-																			className={`audiobook-sfx-chip${applied ? " applied" : ""}`}
-																			title={title}
-																			onClick={() => applySfxCandidate(segment, candidate)}
+																		<div
+																			className="audiobook-sfx-candidate-row"
+																			key={`${candidate.category}:${candidate.query}:${candidateIndex}`}
 																		>
-																			<Icons.music size={11} />
-																			<span>{remote?.name ?? candidate.query}</span>
-																			<span className="audiobook-sfx-id">{candidate.query}</span>
-																			<em>{Math.round(candidate.confidence * 100)}%</em>
-																			<span className="audiobook-sfx-action">
-																				{applied ? "已加入" : remote ? "加入" : "未匹配"}
-																			</span>
-																		</UiButton>
+																			<UiButton
+																				variant="ghost"
+																				className={`audiobook-sfx-chip${applied ? " applied" : ""}`}
+																				title={`${title} · 点击编辑环境音`}
+																				onClick={() => setSfxCandidateEditor({
+																					segmentId: segment.id,
+																					candidateIndex,
+																				})}
+																			>
+																				<Icons.music size={11} />
+																				<span>{remote?.name ?? candidate.query}</span>
+																				<span className="audiobook-sfx-id">{candidate.query}</span>
+																				<em>{Math.round(candidate.confidence * 100)}%</em>
+																				<span className="audiobook-sfx-action">
+																					{applied ? "已加入" : remote ? "加入" : "未匹配"}
+																				</span>
+																			</UiButton>
+																			<Button
+																				variant="ghost"
+																				size="sm"
+																				className="audiobook-link-btn audiobook-sfx-replace-btn"
+																				title="替换音效（先试听再替换）"
+																				onClick={() => setSfxCandidateEditor({
+																					segmentId: segment.id,
+																					candidateIndex,
+																				})}
+																			>
+																				<Icons.refresh size={12} />
+																				替换
+																			</Button>
+																		</div>
 																	);
 																})}
 															</div>
@@ -2743,6 +3327,18 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 										<Icons.clock size={14} />
 										预计 {formatClock(estimatedSeconds)}
 									</span>
+									{durationAnomalySegments.length > 0 && (
+										<button
+											type="button"
+											className="audiobook-chip audiobook-chip-button warning"
+											onClick={handleLocateDurationAnomaly}
+											title="实际音频时长与按字数预估偏差过大，可能被截断或重复朗读，点击依次定位异常段落"
+											aria-label={`时长异常 ${durationAnomalySegments.length} 段，点击定位下一段`}
+										>
+											<Icons.alertTriangle size={14} />
+											时长异常 {durationAnomalySegments.length} 段 · 定位
+										</button>
+									)}
 									{!project?.confirmed && (
 										<span className="audiobook-chip warning">
 											<Icons.alertCircle size={14} />
@@ -2845,12 +3441,19 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 									/** 该段落已有的环境音数量；插入按钮只在首段展示，避免重复 */
 									const paragraphAmbienceCount =
 										ambienceMarksByParagraph.get(segment.paragraphIndex)?.length ?? 0;
+									/** 当前段落命中的敏感词替换规则（总开关开启时才生效） */
+									const replacementMatches = wordReplacementEnabled
+										? findWordReplacementMatches(segment.text, wordReplacements)
+										: [];
 									const canInsertAmbience =
 										paragraphAmbienceCount > 0
 										&& firstSegmentOfParagraph.get(segment.paragraphIndex) === segment.id;
+									const assessment = durationAssessments.get(segment.id);
+									const anomaly = assessment?.anomaly ?? null;
+									const textCharCount = segment.text.replace(/\s/g, "").length;
 									return (
 										<div
-											className={`audiobook-generate-row status-${segment.status}${highlightSegmentId === segment.id ? " locate-highlight" : ""}`}
+											className={`audiobook-generate-row status-${segment.status}${isPlaying || segment.status === "generating" ? " is-active" : ""}${anomaly ? ` has-duration-${anomaly}` : ""}${locatedSegmentId === segment.id ? " is-located" : ""}`}
 											id={`audiobook-segment-${segment.id}`}
 											key={segment.id}
 										>
@@ -2876,18 +3479,45 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 														</span>
 													)}
 													{topSfx && (
-														<span
+														<button
+															type="button"
 															className="audiobook-sfx-tag"
-															title={`检索词：${topSfx.query}${topSfx.remote ? ` · 音效：${topSfx.remote.name}` : " · 未匹配"} · ${AMBIENCE_POSITION_LABELS[topSfx.position ?? "during"]}${topSfx.reason ? ` · ${topSfx.reason}` : ""}`}
+															title={`检索词：${topSfx.query}${topSfx.remote ? ` · 音效：${topSfx.remote.name}` : " · 未匹配"} · ${AMBIENCE_POSITION_LABELS[topSfx.position ?? "during"]}${topSfx.reason ? ` · ${topSfx.reason}` : ""} · 点击编辑环境音`}
+															onClick={() => setSfxCandidateEditor({
+																segmentId: segment.id,
+																candidateIndex: 0,
+															})}
 														>
 															<Icons.music size={11} />
 															{topSfx.remote?.name ?? topSfx.query}
 															<span>{Math.round(topSfx.confidence * 100)}%</span>
+														</button>
+													)}
+													{assessment && (segment.status === "done" && assessment.actualSeconds !== undefined ? (
+														anomaly ? (
+															<span
+																className={`audiobook-duration audiobook-duration-anomaly is-${anomaly}`}
+																title={`${anomaly === "short" ? "实际音频明显偏短，可能被截断" : "实际音频明显偏长，可能重复朗读"}：按 ${textCharCount} 字预估约 ${assessment.expectedSeconds.toFixed(1)}s，实际 ${assessment.actualSeconds.toFixed(1)}s（${Math.round((assessment.ratio ?? 0) * 100)}%），建议复听或重新生成本段排查`}
+															>
+																<Icons.alertTriangle size={12} />
+																{anomaly === "short" ? "偏短" : "偏长"} · 实际 {assessment.actualSeconds.toFixed(1)}s / 预计 {assessment.expectedSeconds.toFixed(1)}s
+															</span>
+														) : (
+															<span
+																className="audiobook-duration"
+																title={`按 ${textCharCount} 字预估约 ${assessment.expectedSeconds.toFixed(1)}s`}
+															>
+																实际 {assessment.actualSeconds.toFixed(1)}s / 预计 {assessment.expectedSeconds.toFixed(1)}s
+															</span>
+														)
+													) : (
+														<span
+															className="audiobook-duration"
+															title={`按 ${textCharCount} 字估算，实际时长以生成结果为准`}
+														>
+															预计 {assessment.expectedSeconds.toFixed(1)}s
 														</span>
-													)}
-													{segment.status === "done" && segment.duration !== undefined && (
-														<span className="audiobook-duration">{segment.duration.toFixed(1)}s</span>
-													)}
+													))}
 												</div>
 												{firstSegmentOfParagraph.get(segment.paragraphIndex) === segment.id
 													&& (ambienceMarksByParagraph.get(segment.paragraphIndex)?.length ?? 0) > 0 && (
@@ -2901,6 +3531,36 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 													</div>
 												)}
 												<p className="audiobook-generate-text">{segment.text}</p>
+												{replacementMatches.length > 0 && (
+													<div className="audiobook-sensitive-skip">
+														<span className="audiobook-sensitive-skip-label">敏感词</span>
+														{replacementMatches.map((match) => {
+															const skipped = (segment.skippedWordReplacementWords ?? []).includes(match.original);
+															return (
+																<button
+																	key={match.original}
+																	type="button"
+																	className={`audiobook-sensitive-skip-chip${skipped ? " is-active" : ""}`}
+																	role="checkbox"
+																	aria-checked={skipped}
+																	aria-label={`跳过替换敏感词「${match.original}」，按原文朗读`}
+																	title={skipped
+																		? "已跳过替换，本词按原文朗读；点击恢复替换"
+																		: `当前替换为「${match.replacement}」；点击跳过替换，按原文朗读`}
+																	onClick={() => handleToggleSkippedWordReplacement(segment, match.original)}
+																>
+																	<span className="audiobook-sensitive-skip-box" aria-hidden="true">
+																		{skipped && <Icons.check size={11} />}
+																	</span>
+																	<span className="audiobook-sensitive-skip-word">{match.original}</span>
+																	<span className="audiobook-sensitive-skip-state">
+																		{skipped ? "按原文" : `→ ${match.replacement}`}
+																	</span>
+																</button>
+															);
+														})}
+													</div>
+												)}
 												{firstSegmentOfParagraph.get(segment.paragraphIndex) === segment.id
 													&& (candidatesByParagraph.get(segment.paragraphIndex)?.length ?? 0) > 0 && (
 													<AudiobookAmbienceCandidates
@@ -3026,24 +3686,40 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 
 								{/* 场景背景音：同一场景内的段落共享背景音配置 */}
 								<section className="audiobook-section">
-									<h3 className="audiobook-section-title">
-										<Icons.mapPin size={16} />
-										场景背景音
-										<UiButton
-											variant="ghost"
-											className="audiobook-link-btn audiobook-scene-add"
-											onClick={() => {
-												setSceneEditorFor(-1);
-												setSceneNameValue("");
-											}}
+									<div className="audiobook-section-head">
+										<button
+											type="button"
+											className="audiobook-section-title audiobook-collapse-toggle"
+											aria-expanded={!collapsedSfxSections.scenes}
+											aria-controls="audiobook-scenes-body"
+											onClick={() => toggleSfxSection("scenes")}
 										>
-											<Icons.plus size={14} />
-											新建场景
-										</UiButton>
-									</h3>
-									<p className="audiobook-section-desc">
-										在步骤 1 的段落上标注场景后，同一场景内的段落会共享这里的背景音
-									</p>
+											<Icons.chevronRight
+												size={16}
+												className={`audiobook-collapse-arrow${collapsedSfxSections.scenes ? "" : " open"}`}
+											/>
+											<Icons.mapPin size={16} />
+											场景背景音
+										</button>
+										{!collapsedSfxSections.scenes && (
+											<UiButton
+												variant="ghost"
+												className="audiobook-link-btn audiobook-scene-add"
+												onClick={() => {
+													setSceneEditorFor(-1);
+													setSceneNameValue("");
+												}}
+											>
+												<Icons.plus size={14} />
+												新建场景
+											</UiButton>
+										)}
+									</div>
+									{!collapsedSfxSections.scenes && (
+										<div className="audiobook-collapse-body" id="audiobook-scenes-body">
+											<p className="audiobook-section-desc">
+												在步骤 1 的段落上标注场景后，同一场景内的段落会共享这里的背景音
+											</p>
 									{sceneEditorFor === -1 && (
 										<Input
 											className="audiobook-inline-input audiobook-scene-new-input"
@@ -3098,7 +3774,10 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 																<UiButton
 																	variant="ghost"
 																	className={`audiobook-link-btn${active ? " active" : ""}`}
-																	onClick={() => setSceneTargetId(active ? null : scene.id)}
+																	onClick={() => {
+																	setSceneTargetId(active ? null : scene.id);
+																	if (!active) expandSfxSection("sfx");
+																}}
 																>
 																	<Icons.plus size={14} />
 																	{active ? "取消添加" : "添加背景音"}
@@ -3158,6 +3837,21 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 																				/>
 																				<em>{Math.round(track.volume * 100)}%</em>
 																			</label>
+																			<TrackTimeRangeFields
+																				duration={track.remote?.duration ?? 0}
+																				url={track.remote?.url}
+																				trimStart={track.trimStart}
+																				trimEnd={track.trimEnd}
+																				onChange={(start, end) => updateAmbienceTrack(track.id, {
+																					trimStart: start,
+																					trimEnd: end,
+																				})}
+																				onReset={() => updateAmbienceTrack(track.id, {
+																					trimStart: undefined,
+																					trimEnd: undefined,
+																				})}
+																				onDurationMeasured={(actual) => repairTrackDuration(track.id, actual)}
+																			/>
 																			<IconButton
 																				label="移除背景音"
 																				className="audiobook-icon-btn"
@@ -3175,13 +3869,29 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 											})}
 										</div>
 									)}
+										</div>
+									)}
 								</section>
 
 								<section className="audiobook-section">
-									<h3 className="audiobook-section-title">
-									<Icons.music size={16} />
-									音效素材库
-									</h3>
+									<div className="audiobook-section-head">
+										<button
+											type="button"
+											className="audiobook-section-title audiobook-collapse-toggle"
+											aria-expanded={!collapsedSfxSections.sfx}
+											aria-controls="audiobook-sfx-body"
+											onClick={() => toggleSfxSection("sfx")}
+										>
+											<Icons.chevronRight
+												size={16}
+												className={`audiobook-collapse-arrow${collapsedSfxSections.sfx ? "" : " open"}`}
+											/>
+											<Icons.music size={16} />
+											音效素材库
+										</button>
+									</div>
+									{!collapsedSfxSections.sfx && (
+										<div className="audiobook-collapse-body" id="audiobook-sfx-body">
 									<p className="audiobook-section-desc">
 									支持 sounddino 本地音效库、Freesound 在线检索、淘声网 / 爱给网外链搜索与本地音频导入，试听后加入音轨
 									</p>
@@ -3288,6 +3998,7 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 																);
 																const token = `sfx:${sound.id}`;
 																const previewing = previewingPreset === token;
+																const download = resolveSfxDownload(sound);
 																return (
 																	<div className={`audiobook-sfx-item ${track ? "added" : ""}`} key={sound.id}>
 																		<div className="audiobook-sfx-item-main">
@@ -3298,6 +4009,19 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 																				<span className="audiobook-sfx-downloads">
 																					下载 {sound.downloads}
 																				</span>
+																				{download.downloaded && (
+																					<em
+																						className="audiobook-sfx-badge audiobook-sfx-downloaded"
+																						title={
+																							download.storagePath
+																								? `已下载到本地：${download.storagePath}`
+																								: "已下载到本地"
+																						}
+																					>
+																						<Icons.check size={11} />
+																						已下载
+																					</em>
+																				)}
 																			</span>
 																		</div>
 																		<div className="audiobook-sfx-item-actions">
@@ -3368,21 +4092,47 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 											/>
 										)}
 									</div>
+										</div>
+									)}
 							</section>
 
 							<section className="audiobook-section">
-								<h3 className="audiobook-section-title">
-									<Icons.sliders size={16} />
-									已添加音轨与混音参数
-								</h3>
+								<div className="audiobook-section-head">
+									<button
+										type="button"
+										className="audiobook-section-title audiobook-collapse-toggle"
+										aria-expanded={!collapsedSfxSections.tracks}
+										aria-controls="audiobook-tracks-body"
+										onClick={() => toggleSfxSection("tracks")}
+									>
+										<Icons.chevronRight
+											size={16}
+											className={`audiobook-collapse-arrow${collapsedSfxSections.tracks ? "" : " open"}`}
+										/>
+										<Icons.audioLines size={16} />
+										已添加音轨
+									</button>
+									{sfxOverflowById.size > 0 && (
+										<span className="audiobook-chip warning">
+											<Icons.alertTriangle size={14} />
+											{sfxOverflowById.size} 条音效超出配音
+										</span>
+									)}
+								</div>
+								{!collapsedSfxSections.tracks && (
+									<div className="audiobook-collapse-body" id="audiobook-tracks-body">
 								{globalAmbience.length === 0 ? (
 									<p className="audiobook-section-desc">暂无整章 / 段落级音轨，可智能匹配或从素材库手动添加</p>
 								) : (
 									<div className="audiobook-tracks">
 										{globalAmbience.map((track) => {
 											const position = track.position ?? "chapter";
+											const sfxOverflow = sfxOverflowById.get(track.id);
 											return (
-												<div className="audiobook-track" key={track.id}>
+												<div
+													className={`audiobook-track${sfxOverflow ? " has-sfx-overflow" : ""}`}
+													key={track.id}
+												>
 													<div className="audiobook-track-head">
 														<span
 															className="audiobook-track-title"
@@ -3414,7 +4164,15 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 															</IconButton>
 														</div>
 													</div>
-													<div className="audiobook-track-placement">
+													{sfxOverflow && (
+															<p className="audiobook-track-note audiobook-track-warning">
+																<Icons.alertTriangle size={14} />
+																<span>
+																	配音约 {sfxOverflow.voiceSeconds.toFixed(1)}s 后结束，音效仍会继续播放约 {sfxOverflow.overflowSeconds.toFixed(1)}s（音效约 {sfxOverflow.sfxSeconds.toFixed(1)}s），建议裁剪素材
+																</span>
+															</p>
+														)}
+														<div className="audiobook-track-placement">
 														<label className="audiobook-field">
 															<span>位置</span>
 															<Select
@@ -3458,6 +4216,21 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 															</label>
 														)}
 													</div>
+													<TrackTimeRangeFields
+														duration={track.remote?.duration ?? 0}
+														url={track.remote?.url}
+														trimStart={track.trimStart}
+														trimEnd={track.trimEnd}
+														onChange={(start, end) => updateAmbienceTrack(track.id, {
+															trimStart: start,
+															trimEnd: end,
+														})}
+														onReset={() => updateAmbienceTrack(track.id, {
+															trimStart: undefined,
+															trimEnd: undefined,
+														})}
+														onDurationMeasured={(actual) => repairTrackDuration(track.id, actual)}
+													/>
 													{track.note && (
 														<p className="audiobook-track-note">
 															<Icons.sparkles size={12} />
@@ -3509,6 +4282,29 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 										})}
 									</div>
 								)}
+									</div>
+								)}
+							</section>
+
+							<section className="audiobook-section">
+								<div className="audiobook-section-head">
+									<button
+										type="button"
+										className="audiobook-section-title audiobook-collapse-toggle"
+										aria-expanded={!collapsedSfxSections.mix}
+										aria-controls="audiobook-mix-body"
+										onClick={() => toggleSfxSection("mix")}
+									>
+										<Icons.chevronRight
+											size={16}
+											className={`audiobook-collapse-arrow${collapsedSfxSections.mix ? "" : " open"}`}
+										/>
+										<Icons.sliders size={16} />
+										混音参数
+									</button>
+								</div>
+								{!collapsedSfxSections.mix && (
+									<div className="audiobook-collapse-body" id="audiobook-mix-body">
 								<label className="audiobook-field audiobook-gap-field">
 									<span>段落间隔</span>
 									<Slider
@@ -3524,6 +4320,11 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 									/>
 									<em>{(gapMs / 1000).toFixed(2)}s</em>
 								</label>
+								<p className="audiobook-section-desc">
+									章节标题所在段落朗读结束后，会额外延长 {AUDIOBOOK_TITLE_EXTRA_GAP_SECONDS.toFixed(1)}s 停顿
+								</p>
+									</div>
+								)}
 							</section>
 
 							<section className="audiobook-section audiobook-result">
@@ -3654,9 +4455,40 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 						mode="insert"
 						track={null}
 						positionLabel={`段落 ${ambienceInsertFor + 1} · ${AMBIENCE_POSITION_LABELS.during}`}
+						paragraphText={paragraphs[ambienceInsertFor]}
 						previewingToken={previewingPreset}
 						onClose={() => setAmbienceInsertFor(null)}
 						onReplace={(sound) => insertParagraphAmbience(ambienceInsertFor, sound)}
+						onPreviewSound={(sound) => void toggleSfxPreview(sound)}
+					/>
+				)}
+				{editingSfxCandidate && sfxCandidateEditor && (
+					<AudiobookAmbienceModal
+						key={`sfx-${sfxCandidateEditor.segmentId}-${sfxCandidateEditor.candidateIndex}`}
+						open
+						mode="replace"
+						track={editingSfxCandidateTrack}
+						positionLabel={`段落 ${editingSfxCandidate.segment.paragraphIndex + 1} · ${AMBIENCE_POSITION_LABELS[editingSfxCandidate.candidate.position ?? "during"]}`}
+						paragraphText={paragraphs[editingSfxCandidate.segment.paragraphIndex]}
+						suggestionName={editingSfxCandidate.candidate.remote?.name}
+						suggestionNote={
+							editingSfxCandidate.candidate.remote
+								? editingSfxCandidate.candidate.reason
+									? `AI 匹配：${editingSfxCandidate.candidate.reason}`
+									: undefined
+								: `未匹配到真实音效，检索词：${editingSfxCandidate.candidate.query}`
+						}
+						initialQuery={editingSfxCandidate.candidate.query}
+						previewingToken={previewingPreset}
+						onClose={closeSfxCandidateEditor}
+						onAdopt={editingSfxCandidate.candidate.remote ? adoptSfxCandidate : undefined}
+						onDelete={editingSfxCandidateTrack ? deleteSfxCandidateTrack : undefined}
+						onReplace={replaceSfxCandidate}
+						onPreviewTrack={
+							editingSfxCandidateTrack
+								? () => void toggleTrackPreview(editingSfxCandidateTrack)
+								: undefined
+						}
 						onPreviewSound={(sound) => void toggleSfxPreview(sound)}
 					/>
 				)}
@@ -3669,6 +4501,11 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 							editingAmbienceTrack.sceneId
 								? `场景 · ${scenes.find((scene) => scene.id === editingAmbienceTrack.sceneId)?.name ?? "未命名场景"}`
 								: AMBIENCE_POSITION_LABELS[editingAmbienceTrack.position ?? "chapter"]
+						}
+						paragraphText={
+							typeof editingAmbienceTrack.paragraphIndex === "number"
+								? paragraphs[editingAmbienceTrack.paragraphIndex]
+								: undefined
 						}
 						previewingToken={previewingPreset}
 						onClose={closeAmbienceEditor}
@@ -3687,5 +4524,45 @@ export function AudiobookPanel({ novelId, novelName, onClose }: Props) {
 					onLoad={handleLoadDraft}
 				/>
 		</Dialog>
+		<Dialog
+			open={aiSegmentConfirmOpen}
+			onClose={() => setAiSegmentConfirmOpen(false)}
+			title="AI 智能切分"
+			size="sm"
+			footer={
+				<>
+					<UiButton variant="secondary" onClick={() => setAiSegmentConfirmOpen(false)}>
+						取消
+					</UiButton>
+					<UiButton
+						variant="secondary"
+						title="不切片，直接把整章发送给大模型分析并匹配音效"
+						onClick={() => {
+							setAiSegmentConfirmOpen(false);
+							void runAiSegment(true);
+						}}
+					>
+						整章分析
+					</UiButton>
+					<UiButton
+						variant="primary"
+						onClick={() => {
+							setAiSegmentConfirmOpen(false);
+							void runAiSegment(false);
+						}}
+					>
+						开始切分
+					</UiButton>
+				</>
+			}
+		>
+			<p className="ui-dialog-description">
+				将使用大模型按段落内容重新切分全部对话，并标注情绪、匹配音效、识别场景。当前角色 / 情绪 / 文本 / 场景标注会被重新生成。
+				<br />
+				<br />
+				长章节默认按段落分批切片请求；选择「整章分析」可不切片，一次性发送整章内容进行分析匹配（可能受模型上下文长度限制）。
+			</p>
+		</Dialog>
+		</>
 	);
 }

@@ -8,7 +8,9 @@ import { Button, IconButton, Input, Segmented } from "./ui";
 import { formatClock, type AudiobookAmbienceCandidate } from "../utils/audiobook";
 import {
 	isSfxLibraryMissing,
+	resolveSfxDownload,
 	SFX_LIBRARY_MISSING_MESSAGE,
+	useSfxDownloadVersion,
 	type SfxSound,
 } from "../utils/sfxLibrary";
 import { searchSfxByEmotion, type SfxSearchScope } from "../utils/sfxEmotionTags";
@@ -40,6 +42,7 @@ function CandidateCard({
 	const [hint, setHint] = useState("");
 	/** 检索范围：默认限定在当前情感，可切换为整个音效库 */
 	const [scope, setScope] = useState<SfxSearchScope>("emotion");
+	useSfxDownloadVersion();
 
 	const runSearch = useCallback(
 		async (keyword: string, searchScope: SfxSearchScope) => {
@@ -170,6 +173,7 @@ function CandidateCard({
 							{sounds.map((sound) => {
 								const token = `sfx:${sound.id}`;
 								const previewing = previewingToken === token;
+								const download = resolveSfxDownload(sound);
 								return (
 									<div className="audiobook-sfx-item" key={sound.id}>
 										<div className="audiobook-sfx-item-main">
@@ -177,6 +181,19 @@ function CandidateCard({
 											<span>
 												{formatClock(sound.duration)}
 												<span className="audiobook-sfx-downloads">下载 {sound.downloads}</span>
+												{download.downloaded && (
+													<em
+														className="audiobook-sfx-badge audiobook-sfx-downloaded"
+														title={
+															download.storagePath
+																? `已下载到本地：${download.storagePath}`
+																: "已下载到本地"
+														}
+													>
+														<Icons.check size={11} />
+														已下载
+													</em>
+												)}
 											</span>
 										</div>
 										<div className="audiobook-sfx-item-actions">

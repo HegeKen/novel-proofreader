@@ -259,6 +259,14 @@
 	color: var(--green);
 }
 
+.audiobook-sfx-downloaded {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	border-color: color-mix(in srgb, var(--green) 40%, transparent);
+	color: var(--green);
+}
+
 .audiobook-sfx-item-actions {
 	display: flex;
 	align-items: center;
@@ -375,10 +383,6 @@
 }
 
 /* ── 音效素材库管理弹窗 ──────────────────────────────────── */
-.sfx-manager.ui-dialog {
-	width: min(var(--modal-w-lg), calc(100vw - 32px));
-}
-
 .sfx-manager-body.ui-dialog-body {
 	display: flex;
 	flex-direction: column;
@@ -662,10 +666,6 @@
 	.audiobook-sfx-search-row .audiobook-sfx-search.ui-input {
 		flex: 1 1 100%;
 		min-width: 0;
-	}
-
-	.sfx-manager.ui-dialog {
-		width: calc(100vw - 12px);
 	}
 
 	.sfx-manager-body.ui-dialog-body {

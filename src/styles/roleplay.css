@@ -6,7 +6,6 @@
 
 /* ── 桌面弹窗骨架 ───────────────────────────────────────── */
 .roleplay-modal.ui-dialog {
-	width: min(1120px, calc(100vw - 32px));
 	height: min(86vh, 860px);
 	max-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 32px);
 }
@@ -1060,7 +1059,6 @@
 .roleplay-branch-modal.ui-dialog {
 	display: flex;
 	flex-direction: column;
-	width: min(640px, calc(100vw - 32px));
 	height: min(82vh, 760px);
 	max-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 32px);
 }
@@ -1705,7 +1703,6 @@
 }
 
 .roleplay-profile-dialog.ui-dialog {
-	width: min(400px, calc(100vw - 32px));
 	max-height: min(84vh, 760px);
 }
 
@@ -1947,7 +1944,6 @@
 /* ── 响应式适配（≤960px）────────────────────────────────── */
 @media (max-width: 960px) {
 	.roleplay-modal.ui-dialog {
-		width: calc(100vw - 16px);
 		height: min(90vh, 860px);
 		max-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 16px);
 	}
@@ -1990,7 +1986,6 @@
 	}
 
 	.roleplay-branch-modal.ui-dialog {
-		width: calc(100vw - 16px);
 		height: auto;
 		max-height: min(86vh, 760px);
 	}

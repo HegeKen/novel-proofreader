@@ -89,6 +89,7 @@ export function LocalSyncSection() {
 			setStageInfo(result.stage);
 			showToast("同步服务已开启，请在另一台设备上输入地址与配对码", "success", 5000);
 		} catch (error) {
+			logger.errorGeneric("[LocalSync]", "开启同步服务失败:", error);
 			showToast(`开启同步服务失败：${errorMessage(error)}`, "error", 6000);
 		} finally {
 			setHostBusy(false);
@@ -103,6 +104,7 @@ export function LocalSyncSection() {
 			setStageInfo(null);
 			showToast("已停止提供数据并清理暂存文件", "success");
 		} catch (error) {
+			logger.errorGeneric("[LocalSync]", "停止同步服务失败:", error);
 			showToast(`停止同步服务失败：${errorMessage(error)}`, "error", 6000);
 		} finally {
 			setHostBusy(false);
@@ -121,6 +123,7 @@ export function LocalSyncSection() {
 				showToast("已导出小说数据 ZIP，可拷贝到另一台设备导入", "success", 5000);
 			}
 		} catch (error) {
+			logger.errorGeneric("[LocalSync]", "导出 ZIP 失败:", error);
 			showToast(`导出 ZIP 失败：${errorMessage(error)}`, "error", 6000);
 		} finally {
 			setExportBusy(false);
@@ -152,6 +155,7 @@ export function LocalSyncSection() {
 			const manifest = await pullSyncPackage(address, token, setProgress);
 			acceptPulledManifest(manifest, "拉取");
 		} catch (error) {
+			logger.errorGeneric("[LocalSync]", "拉取同步数据失败:", error);
 			showToast(`拉取失败：${errorMessage(error)}`, "error", 6000);
 		} finally {
 			setPullBusy(false);
@@ -167,6 +171,7 @@ export function LocalSyncSection() {
 			if (!manifest) return;
 			acceptPulledManifest(manifest, "从 ZIP 导入");
 		} catch (error) {
+			logger.errorGeneric("[LocalSync]", "导入 ZIP 失败:", error);
 			showToast(`导入 ZIP 失败：${errorMessage(error)}`, "error", 6000);
 		} finally {
 			setImportBusy(false);
@@ -182,6 +187,7 @@ export function LocalSyncSection() {
 			showToast("同步完成，即将重新加载应用", "success", 3000);
 			setTimeout(() => window.location.reload(), 800);
 		} catch (error) {
+			logger.errorGeneric("[LocalSync]", "写入同步数据失败:", error);
 			setConfirmApply(false);
 			showToast(`写入失败：${errorMessage(error)}`, "error", 6000);
 		} finally {

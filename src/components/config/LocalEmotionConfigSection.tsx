@@ -29,6 +29,7 @@ import {
 import { isTauriRuntime } from "../../utils/localTts";
 import { Icons } from "../Icons";
 import { Button, Field, Switch, Textarea } from "../ui";
+import { logger } from "../../utils/logger";
 
 type BusyAction = "status" | "download" | "import" | "test" | "unload" | null;
 
@@ -124,6 +125,7 @@ export function LocalEmotionConfigSection() {
 			try {
 				await fn();
 			} catch (err) {
+				logger.errorGeneric("[LocalEmotion]", "本地情感模型操作失败:", err);
 				const message = errText(err);
 				setActionError(message);
 				showToast(message, "error", 8000);

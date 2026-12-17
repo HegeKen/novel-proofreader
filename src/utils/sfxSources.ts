@@ -5,6 +5,7 @@
 // 本地导入：把任意音频复制进数据目录，用 sfx-local:// 伪协议引用
 // ============================================================
 import { invoke } from "@tauri-apps/api/core";
+import { MIN_SFX_DURATION } from "./sfxLibrary";
 import type { SfxSound } from "./sfxLibrary";
 
 /** 音效来源 id */
@@ -117,12 +118,13 @@ export async function searchFreesound(
 	query: string,
 	page = 1,
 ): Promise<SfxSound[]> {
-	return invoke<SfxSound[]>("sfx_remote_search", {
+	const items = await invoke<SfxSound[]>("sfx_remote_search", {
 		source: "freesound",
 		query,
 		token: apiKey,
 		page,
 	});
+	return items.filter((sound) => sound.duration >= MIN_SFX_DURATION);
 }
 
 /** 本地导入音效的索引条目 */

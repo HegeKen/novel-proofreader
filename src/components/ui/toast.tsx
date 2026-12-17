@@ -34,7 +34,7 @@ function ToastItem({ message, onClose }: { message: ToastMessage; onClose: (id: 
 		<ToastPrimitive.Root
 			className="ui-toast"
 			duration={message.duration ?? 3000}
-			style={{ "--toast-color": COLOR_MAP[message.type] } as CSSProperties}
+			style={{ "--toast-accent": COLOR_MAP[message.type] } as CSSProperties}
 			onOpenChange={(open) => {
 				if (!open) onClose(message.id);
 			}}

@@ -240,6 +240,7 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             let url = str_arg(args, &["url"])?;
             crate::sfx::audiobook_fetch_sfx(url).await.map(Value::String)
         }
+        "sfx_cache_list" => vec_to_json(crate::sfx::sfx_cache_list()),
 
         // ---------------- 本地音效库（按需抓取） ----------------
         "sfx_library_status" => json_value(crate::sfx::library_status()),
@@ -461,6 +462,7 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "emotion_local_analyze",
     "emotion_local_unload",
     "audiobook_fetch_sfx",
+    "sfx_cache_list",
     "sfx_library_status",
     "sfx_library_read",
     "sfx_library_sync",

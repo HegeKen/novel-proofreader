@@ -122,6 +122,10 @@
 .peak-banner {
 	display: flex;
 	align-items: center;
+	/* 严格贴合父容器宽度，长跑马灯文本只参与内部滚动，不撑开父级 */
+	width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
 	gap: var(--sp-2);
 	padding: var(--sp-1) var(--sp-3);
 	border: 1px solid rgba(var(--yellow-rgb), 0.3);

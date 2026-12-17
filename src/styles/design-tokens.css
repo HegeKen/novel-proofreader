@@ -34,6 +34,11 @@
 	--yellow: #e8b339;
 	--yellow-soft: rgba(232, 179, 57, 0.14);
 	--yellow-rgb: 232, 179, 57;
+	--purple: #9b7bf0;
+	--purple-soft: rgba(155, 123, 240, 0.14);
+	--purple-rgb: 155, 123, 240;
+	/* 强调色之上的反白文字色 */
+	--on-accent: #ffffff;
 
 	/* ── 中文排版字体 ─────────────────────────────────────── */
 	--font-ui:
@@ -94,6 +99,7 @@
 	--control-h-sm: 28px;
 	--control-h-md: 34px;
 	--control-h-lg: 40px;
+	--touch-min: 44px;
 	--header-h: 52px;
 	--mobile-nav-h: 56px;
 	/* ── 安全区（安卓状态栏 / 刘海 / 手势条）──────────────── */
@@ -210,66 +216,6 @@
 	/* ── 关系图连线 ───────────────────────────────────────── */
 	--graph-edge: #7d7f88;
 
-	/* ── 兼容别名：历史代码仍按旧名引用，统一指向新语义令牌 ── */
-	--bg-base: var(--bg);
-	--bg-surface: var(--surface);
-	--bg-raised: var(--surface-2);
-	--bg-overlay: var(--surface-2);
-	--bg-hover: var(--surface-hover);
-	--bg-active: var(--surface-active);
-	--bg-highlight: var(--surface-3);
-	--bg-input: var(--surface-2);
-	--bg-card: var(--surface-2);
-	--bg-elevated: var(--surface-2);
-	--bg-primary: var(--surface);
-	--bg-secondary: var(--surface-2);
-	--bg-subtle: var(--surface-2);
-	--bg-deep: var(--bg);
-	--text-primary: var(--fg);
-	--text-secondary: var(--fg-2);
-	--text-muted: var(--fg-3);
-	--text: var(--fg);
-	--text-tertiary: var(--fg-3);
-	--text-color: var(--fg);
-	--border: var(--line);
-	--border-strong: var(--line-strong);
-	--border-light: var(--line);
-	--border-hover: var(--line-strong);
-	--glass-bg: var(--surface);
-	--glass-bg-strong: var(--surface-2);
-	--glass-border: var(--line);
-	--glass-blur: 0px;
-	--glass-blur-strong: 0px;
-	--accent-secondary: var(--accent);
-	--accent-gradient: linear-gradient(0deg, var(--accent), var(--accent));
-	--accent-dim: var(--accent-soft);
-	--accent-glow: var(--accent-soft);
-	--accent-color: var(--accent);
-	--accent-light: var(--accent-hover);
-	--accent-alpha: var(--accent-soft);
-	--accent-warm: #d9952b;
-	--accent-warm-dim: var(--yellow-soft);
-	--accent-warm-rgb: 217, 149, 43;
-	--accent-pink: #e8709c;
-	--red-dim: var(--red-soft);
-	--green-dim: var(--green-soft);
-	--yellow-dim: var(--yellow-soft);
-	--danger: var(--red);
-	--error: var(--red);
-	--success: var(--green);
-	--warning: var(--yellow);
-	--color-error: var(--red);
-	--color-success: var(--green);
-	--on-accent: #ffffff;
-	--on-warning: #1a1405;
-	--font-size: var(--fs-md);
-	--line-height: 30px;
-	--paragraph-spacing: var(--sp-4);
-	--text-indent: 2em;
-	--custom-bg: var(--surface);
-	--custom-text: var(--fg);
-	--toast-color: var(--accent);
-	--provider-color: var(--accent);
 }
 
 /* ── 亮色主题 ───────────────────────────────────────────── */
@@ -301,6 +247,9 @@
 	--yellow: #8f5c0c;
 	--yellow-soft: rgba(143, 92, 12, 0.12);
 	--yellow-rgb: 143, 92, 12;
+	--purple: #6746d8;
+	--purple-soft: rgba(103, 70, 216, 0.1);
+	--purple-rgb: 103, 70, 216;
 
 	/* 校对错误类型语义色（亮色下加深，保证白底/浅灰底可读） */
 	--error-typo: #c92a32;
@@ -342,9 +291,6 @@
 	--diff-remove-rgb: 201, 42, 50;
 	--diff-add-rgb: 19, 115, 71;
 	--diff-blue-rgb: 36, 86, 214;
-
-	--accent-warm: #8f5c0c;
-	--accent-warm-rgb: 143, 92, 12;
 
 	--reading-bg: #fbf9f4;
 	--reading-text: #2b2b2b;

@@ -639,7 +639,7 @@ export function useAICheck() {
 
 			// 熄屏模式：启动 Android 前台服务并持有 WakeLock，避免锁屏后检测被冻结
 			if (proofreadConfig.keepAwakeOnScreenOff) {
-				startProofreadService().catch(() => {});
+				startProofreadService().catch((err) => logger.warn("[Proofread]", "启动熄屏校对服务失败:", err));
 			}
 
 			// 获取并发配置
@@ -687,7 +687,7 @@ export function useAICheck() {
 					await runParagraphCheck(runOptions);
 				}
 			} finally {
-				stopProofreadService().catch(() => {});
+				stopProofreadService().catch((err) => logger.warn("[Proofread]", "停止熄屏校对服务失败:", err));
 			}
 		},
 		[
@@ -720,7 +720,7 @@ export function useAICheck() {
 			logger.proofread(`已将所有段落状态重置为 pending`);
 		}
 
-		stopProofreadService().catch(() => {});
+		stopProofreadService().catch((err) => logger.warn("[Proofread]", "停止熄屏校对服务失败:", err));
 	}, [updateParagraphResult]);
 
 	const checkSingleLine = useCallback(
@@ -815,6 +815,7 @@ export function useAICheck() {
 					updateParagraphResult(chapter.id, originalIndex, { status: "pending" });
 				} else {
 					const msg = err instanceof Error ? err.message : String(err);
+					logger.errorGeneric("[AI]", "单段校对失败:", msg);
 					updateParagraphResult(chapter.id, originalIndex, {
 						status: "error",
 						errorMessage: msg,

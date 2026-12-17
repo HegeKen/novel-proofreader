@@ -30,6 +30,8 @@ interface RoleplayModalProps {
 	show: boolean;
 	isMobile: boolean;
 	onClose: () => void;
+	/** 作为移动端页面级 tab 内联渲染（无遮罩浮层） */
+	inline?: boolean;
 }
 
 /** 移动端会话列表时间：当天显示 HH:mm，否则显示 MM-DD */
@@ -94,7 +96,7 @@ const EMPTY_SESSIONS: RoleplaySession[] = [];
 const EMPTY_CHARACTERS: CharacterInfo[] = [];
 const EMPTY_RELATIONSHIPS: CharacterRelationship[] = [];
 
-export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName, show, isMobile, onClose }) => {
+export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName, show, isMobile, onClose, inline = false }) => {
 	const chapters = useNovelStore((s) => s.chapters);
 	const currentChapterIndex = useNovelStore((s) => s.currentChapterIndex);
 	const characters = useCharacterStore((s) => s.novelCharacters[novelId] ?? EMPTY_CHARACTERS);
@@ -1352,6 +1354,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 						className="roleplay-mobile-modal"
 						overlayClassName="roleplay-mobile-overlay"
 						bodyClassName="roleplay-mobile-body"
+						inline={inline}
 					>
 						<div className="roleplay-mobile">
 								{mobileView === "sessions" && (
@@ -1534,7 +1537,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 					onClose={onClose}
 					title={<>角色扮演{novelName && <span className="title-novel-name">《{novelName}》</span>}</>}
 					icon={<Icons.messageSquare size={16} />}
-					size="xl"
+					size="full"
 					className="roleplay-modal"
 					bodyClassName="roleplay-dialog-body"
 				>

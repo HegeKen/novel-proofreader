@@ -325,6 +325,7 @@ function ScriptPanelContent({
 				scriptTTS.markStreamComplete();
 			}
 		} catch (e) {
+			logger.errorGeneric("[Script]", "情感朗读播放失败:", e);
 			isEmotionTTSActiveRef.current = false;
 			setError(e instanceof Error ? e.message : "TTS播放失败");
 			setTtsPlaying(false);
@@ -422,6 +423,7 @@ function ScriptPanelContent({
 			setTtsPlaying(true);
 			scriptTTSRef.current.play();
 		} catch (e) {
+			logger.errorGeneric("[Script]", "TTS播放失败:", e);
 			setError(e instanceof Error ? e.message : "TTS播放失败");
 			setTtsPlaying(false);
 		} finally {
@@ -497,6 +499,7 @@ function ScriptPanelContent({
 			setResult(segments);
 			setScriptResult(chapter.id, segments);
 		} catch (e) {
+			logger.errorGeneric("[Script]", "剧本生成失败:", e);
 			setError(e instanceof Error ? e.message : "生成失败");
 		} finally {
 			setProcessing(false);

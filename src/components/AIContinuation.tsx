@@ -13,6 +13,7 @@ import { Icons } from "./Icons";
 import { Modal } from "./Modal";
 import { Button } from "./ui/button";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
+import { logger } from "../utils/logger";
 
 export function AIContinuation() {
 	const [isGenerating, setIsGenerating] = useState(false);
@@ -122,6 +123,7 @@ export function AIContinuation() {
 
 			useUIStore.getState().showToast(`续写完成，生成 ${result.length} 字符`, "success");
 		} catch (err) {
+			logger.errorGeneric("[AI]", "续写失败:", err);
 			useUIStore.getState().showToast("续写失败: " + (err instanceof Error ? err.message : String(err)), "error");
 		} finally {
 			setIsGenerating(false);

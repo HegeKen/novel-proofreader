@@ -7,6 +7,7 @@ import { useLocalModelStore } from "../stores/localModelStore";
 import type { BuiltinModelInfo } from "../stores/localModelStore";
 import { useUIStore } from "../stores/uiStore";
 import { isAndroidPlatform } from "../utils/mobile";
+import { logger } from "../utils/logger";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Icons } from "./Icons";
 import { Badge, Button, Checkbox, Field, IconButton, Input, Select } from "./ui";
@@ -284,7 +285,8 @@ export function LocalModelSettings() {
 			} else {
 				showToast("模型导入失败", "error");
 			}
-		} catch {
+		} catch (err) {
+			logger.errorGeneric("[LocalModel]", "打开模型文件选择器失败:", err);
 			showToast("无法打开文件选择器", "error");
 		}
 	}, [importBuiltinModel, showToast]);

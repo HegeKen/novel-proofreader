@@ -24,6 +24,7 @@ import { playAudio } from "../../utils/ttsService";
 import { Button, Field, Input, Progress, Select } from "../ui";
 import { Icons } from "../Icons";
 import { TTS_LANGUAGE_OPTIONS } from "./ttsLanguageOptions";
+import { logger } from "../../utils/logger";
 import { VoiceDesignTTSConfigSection } from "./VoiceDesignTTSConfigSection";
 
 type BusyAction = "status" | "start" | "stop" | "model" | "mmproj" | "runtime" | "test" | null;
@@ -242,6 +243,7 @@ export function BaseLocalTTSConfigSection() {
 			try {
 				await fn();
 			} catch (err) {
+				logger.errorGeneric("[LocalTTS]", "本地 TTS 操作失败:", err);
 				const msg = errText(err);
 				setActionError(msg);
 				showToast(msg, "error", 8000);
@@ -268,7 +270,8 @@ export function BaseLocalTTSConfigSection() {
 				if (typeof selected === "string") {
 					await onSelected(selected);
 				}
-			} catch {
+			} catch (err) {
+				logger.errorGeneric("[LocalTTS]", "打开文件选择器失败:", err);
 				showToast("无法打开文件选择器", "error");
 			}
 		},

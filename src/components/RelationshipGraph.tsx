@@ -14,6 +14,7 @@ import { RELATION_TYPE_OPTIONS, makeRelationPairKey } from "../utils/characterRo
 import { useElapsedTime } from "../hooks/useElapsedTime";
 import { sendTaskNotification } from "../utils/notifications";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
+import { logger } from "../utils/logger";
 
 interface RelationshipGraphProps {
 	novelId: string;
@@ -122,24 +123,28 @@ export const RelationshipGraph = forwardRef<RelationshipGraphHandle, Relationshi
 		newTargetNickname: "",
 	});
 
-	const [viewportOffset, setViewportOffset] = useState({ x: 0, y: 0 });
 	const [internalScale, setInternalScale] = useState(1);
 	const scale = externalScale ?? internalScale;
-	
+	// 基准比例 1 即自适应铺满视口的最大比例
+	const MIN_GRAPH_SCALE = 0.3;
+	const MAX_GRAPH_SCALE = 5;
+
 	// 缩放处理函数
 	const setScaleWithCallback = useCallback((newScale: number) => {
-		const clampedScale = Math.min(Math.max(newScale, 0.3), 5);
+		const clampedScale = Math.min(Math.max(newScale, MIN_GRAPH_SCALE), MAX_GRAPH_SCALE);
 		setInternalScale(clampedScale);
 		onScaleChange?.(clampedScale);
 	}, [onScaleChange]);
-	
+
+	const [viewportOffset, setViewportOffset] = useState({ x: 0, y: 0 });
 	const [isDragging, setIsDragging] = useState(false);
-	const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
 	const [isNodeDragging, setIsNodeDragging] = useState(false);
 	const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
 	const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
 	const dragOffsetRef = useRef({ x: 0, y: 0 });
-	const nodeDragOriginRef = useRef<{ mouseX: number; mouseY: number; nodeX: number; nodeY: number } | null>(null);
+	// 画布平移起点（用 ref 避免状态异步更新导致位移抖动）
+	const dragStartRef = useRef({ x: 0, y: 0 });
+	const nodeDragOriginRef = useRef<{ mouseX: number; mouseY: number; nodeX: number; nodeY: number; nodeId: string } | null>(null);
 	// 双指缩放状态
 	const pinchStateRef = useRef<{
 		initialDistance: number;
@@ -147,11 +152,12 @@ export const RelationshipGraph = forwardRef<RelationshipGraphHandle, Relationshi
 		initialCenter: { x: number; y: number };
 		initialOffset: { x: number; y: number };
 	} | null>(null);
+	// 当前按下的指针（统一处理鼠标/触摸/触控笔，支持多指）
+	const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
 	useEffect(() => {
 		dragOffsetRef.current = dragOffset;
 	}, [dragOffset]);
 	const nodeDraggedRef = useRef(false);
-	const pendingNodeDragRef = useRef<{ novelId: string; nodeId: string } | null>(null);
 	const graphRef = useRef<HTMLDivElement>(null);
 
 	const graphNodes = useMemo<GraphNode[]>(() => {
@@ -514,211 +520,172 @@ export const RelationshipGraph = forwardRef<RelationshipGraphHandle, Relationshi
 		[novelId, removeRelationship]
 	);
 
-	const handleMouseDown = useCallback((e: React.MouseEvent) => {
-		if (e.button !== 0) return;
-		setIsDragging(true);
-		setDragStart({ x: e.clientX, y: e.clientY });
+	// 指针捕获：拖拽期间即使移出视口也能持续收到 pointermove（Chromium / WebKit 均稳定）
+	const capturePointer = useCallback((pointerId: number) => {
+		try {
+			graphRef.current?.setPointerCapture(pointerId);
+		} catch {
+			// 指针已释放时忽略
+		}
 	}, []);
 
-	const handleNodeMouseDown = useCallback(
-		(e: React.MouseEvent, nodeId: string, nodeX: number, nodeY: number) => {
+	// 双指缩放开始（同时取消单指拖拽）
+	const beginPinch = useCallback(() => {
+		const points = [...activePointersRef.current.values()];
+		if (points.length < 2) return;
+		const [p1, p2] = points;
+		const dx = p1.x - p2.x;
+		const dy = p1.y - p2.y;
+		pinchStateRef.current = {
+			initialDistance: Math.sqrt(dx * dx + dy * dy) || 1,
+			initialScale: scale,
+			initialCenter: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+			initialOffset: viewportOffset,
+		};
+		nodeDragOriginRef.current = null;
+		setIsDragging(false);
+		setIsNodeDragging(false);
+		setDraggingNodeId(null);
+	}, [scale, viewportOffset]);
+
+	const handlePointerDown = useCallback(
+		(e: React.PointerEvent) => {
+			// 仅响应主键（鼠标左键 / 触摸 / 触控笔）
+			if (e.pointerType === "mouse" && e.button !== 0) return;
+			e.preventDefault();
+			capturePointer(e.pointerId);
+			activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+			if (activePointersRef.current.size >= 2) {
+				beginPinch();
+				return;
+			}
+			// 单指/单键拖拽背景：平移视图
+			pinchStateRef.current = null;
+			dragStartRef.current = { x: e.clientX, y: e.clientY };
+			setIsDragging(true);
+		},
+		[beginPinch, capturePointer]
+	);
+
+	const handleNodePointerDown = useCallback(
+		(e: React.PointerEvent, nodeId: string, nodeX: number, nodeY: number) => {
 			e.stopPropagation();
+			if (e.pointerType === "mouse" && e.button !== 0) return;
+			capturePointer(e.pointerId);
+			activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+			if (activePointersRef.current.size >= 2) {
+				beginPinch();
+				return;
+			}
 			setIsNodeDragging(true);
 			setDraggingNodeId(nodeId);
-			nodeDragOriginRef.current = { mouseX: e.clientX, mouseY: e.clientY, nodeX, nodeY };
+			nodeDragOriginRef.current = { mouseX: e.clientX, mouseY: e.clientY, nodeX, nodeY, nodeId };
 			setDragOffset({ x: 0, y: 0 });
 			dragOffsetRef.current = { x: 0, y: 0 };
 			nodeDraggedRef.current = false;
-			pendingNodeDragRef.current = { novelId: novelId, nodeId };
 		},
-		[novelId]
+		[beginPinch, capturePointer]
 	);
 
-	const handleMouseMove = useCallback(
-		(e: React.MouseEvent) => {
-			if (isNodeDragging && draggingNodeId && nodeDragOriginRef.current) {
+	const handlePointerMove = useCallback(
+		(e: React.PointerEvent) => {
+			const pointers = activePointersRef.current;
+			if (!pointers.has(e.pointerId)) return;
+			pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+			// 双指缩放并平移视图
+			if (pointers.size >= 2 && pinchStateRef.current) {
+				const [p1, p2] = [...pointers.values()];
+				const dx = p1.x - p2.x;
+				const dy = p1.y - p2.y;
+				const currentDistance = Math.sqrt(dx * dx + dy * dy);
+				const currentCenter = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+				const scaleFactor = currentDistance / pinchStateRef.current.initialDistance;
+				setScaleWithCallback(pinchStateRef.current.initialScale * scaleFactor);
+				setViewportOffset({
+					x: pinchStateRef.current.initialOffset.x + (currentCenter.x - pinchStateRef.current.initialCenter.x),
+					y: pinchStateRef.current.initialOffset.y + (currentCenter.y - pinchStateRef.current.initialCenter.y),
+				});
+				return;
+			}
+
+			if (nodeDragOriginRef.current) {
+				// 拖拽节点：换算到 SVG 坐标系（用 ref 判断，避免状态闭包滞后）
 				const dx = e.clientX - nodeDragOriginRef.current.mouseX;
 				const dy = e.clientY - nodeDragOriginRef.current.mouseY;
 				if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
 					nodeDraggedRef.current = true;
 				}
-				setDragOffset({ x: dx / scale, y: dy / scale });
-				dragOffsetRef.current = { x: dx / scale, y: dy / scale };
-			} else if (isDragging) {
-				const dx = e.clientX - dragStart.x;
-				const dy = e.clientY - dragStart.y;
+				const next = { x: dx / scale, y: dy / scale };
+				setDragOffset(next);
+				dragOffsetRef.current = next;
+			} else {
+				// 拖拽背景：平移视图，便于查看放大后的图谱
+				const dx = e.clientX - dragStartRef.current.x;
+				const dy = e.clientY - dragStartRef.current.y;
+				dragStartRef.current = { x: e.clientX, y: e.clientY };
 				setViewportOffset((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
-				setDragStart({ x: e.clientX, y: e.clientY });
 			}
 		},
-		[isDragging, dragStart, isNodeDragging, draggingNodeId, scale]
+		[scale, setScaleWithCallback]
 	);
 
-	const handleMouseUp = useCallback(() => {
-		if (isNodeDragging && draggingNodeId && nodeDragOriginRef.current) {
-			const finalX = nodeDragOriginRef.current.nodeX + dragOffsetRef.current.x;
-			const finalY = nodeDragOriginRef.current.nodeY + dragOffsetRef.current.y;
-			const currentPositions = useCharacterStore.getState().nodePositions[novelId] ?? {};
-			useCharacterStore.getState().setNodePositions(novelId, {
-				...currentPositions,
-				[draggingNodeId]: { x: finalX, y: finalY },
-			});
-			pendingNodeDragRef.current = null;
-		}
-		setIsDragging(false);
-		setIsNodeDragging(false);
-		setDraggingNodeId(null);
-	}, [isNodeDragging, draggingNodeId, novelId]);
+	const handlePointerUp = useCallback(
+		(e: React.PointerEvent) => {
+			const pointers = activePointersRef.current;
+			pointers.delete(e.pointerId);
+			try {
+				graphRef.current?.releasePointerCapture(e.pointerId);
+			} catch {
+				// 已释放时忽略
+			}
+
+			// 双指抬起一指：退出缩放，剩余手指从当前位置继续平移
+			if (pointers.size === 1 && pinchStateRef.current) {
+				const [remaining] = [...pointers.values()];
+				pinchStateRef.current = null;
+				dragStartRef.current = { x: remaining.x, y: remaining.y };
+				setIsDragging(true);
+				return;
+			}
+			if (pointers.size > 0) return;
+
+			pinchStateRef.current = null;
+			const origin = nodeDragOriginRef.current;
+			if (origin) {
+				const finalX = origin.nodeX + dragOffsetRef.current.x;
+				const finalY = origin.nodeY + dragOffsetRef.current.y;
+				const currentPositions = useCharacterStore.getState().nodePositions[novelId] ?? {};
+				useCharacterStore.getState().setNodePositions(novelId, {
+					...currentPositions,
+					[origin.nodeId]: { x: finalX, y: finalY },
+				});
+				// 指针捕获会把 click 重定向到视口，故在此判断是否为“点击”而非拖拽
+				if (!nodeDraggedRef.current) {
+					const character = characters.find((c) => c.id === origin.nodeId);
+					if (character) handleNodeClick(character);
+				}
+			}
+			nodeDragOriginRef.current = null;
+			setIsDragging(false);
+			setIsNodeDragging(false);
+			setDraggingNodeId(null);
+		},
+		[characters, handleNodeClick, novelId]
+	);
 
 	const handleWheel = useCallback((e: React.WheelEvent) => {
 		e.stopPropagation();
 		const delta = e.deltaY > 0 ? 0.9 : 1.1;
-		const newScale = Math.min(Math.max(scale * delta, 0.3), 5);
-		setScaleWithCallback(newScale);
+		setScaleWithCallback(scale * delta);
 	}, [scale, setScaleWithCallback]);
 
-	// 计算双指触摸距离
-	const getTouchDistance = (touches: React.TouchList): number => {
-		const dx = touches[0].clientX - touches[1].clientX;
-		const dy = touches[0].clientY - touches[1].clientY;
-		return Math.sqrt(dx * dx + dy * dy);
-	};
-
-	// 计算双指触摸中心点
-	const getTouchCenter = (touches: React.TouchList): { x: number; y: number } => {
-		return {
-			x: (touches[0].clientX + touches[1].clientX) / 2,
-			y: (touches[0].clientY + touches[1].clientY) / 2,
-		};
-	};
-
-	const handleTouchStart = useCallback((e: React.TouchEvent) => {
-		if (e.touches.length === 2) {
-			// 双指触摸：开始缩放
-			const distance = getTouchDistance(e.touches);
-			const center = getTouchCenter(e.touches);
-			pinchStateRef.current = {
-				initialDistance: distance,
-				initialScale: scale,
-				initialCenter: center,
-				initialOffset: viewportOffset,
-			};
-			setIsDragging(false);
-		} else if (e.touches.length === 1) {
-			// 单指触摸：开始拖拽
-			if (pinchStateRef.current) {
-				pinchStateRef.current = null;
-			}
-			setIsDragging(true);
-			setDragStart({ x: e.touches[0].clientX, y: e.touches[0].clientY });
-		}
-	}, [scale, viewportOffset]);
-
-	const handleNodeTouchStart = useCallback(
-		(e: React.TouchEvent, nodeId: string, nodeX: number, nodeY: number) => {
-			e.stopPropagation();
-			setIsNodeDragging(true);
-			setDraggingNodeId(nodeId);
-			nodeDragOriginRef.current = { mouseX: e.touches[0].clientX, mouseY: e.touches[0].clientY, nodeX, nodeY };
-			setDragOffset({ x: 0, y: 0 });
-			dragOffsetRef.current = { x: 0, y: 0 };
-			nodeDraggedRef.current = false;
-			pendingNodeDragRef.current = { novelId: novelId, nodeId };
-		},
-		[novelId]
-	);
-
-	const handleTouchMove = useCallback(
-		(e: React.TouchEvent) => {
-			// 双指缩放
-			if (e.touches.length === 2 && pinchStateRef.current) {
-				const currentDistance = getTouchDistance(e.touches);
-				const currentCenter = getTouchCenter(e.touches);
-				const scaleFactor = currentDistance / pinchStateRef.current.initialDistance;
-				const newScale = Math.min(Math.max(pinchStateRef.current.initialScale * scaleFactor, 0.3), 5);
-				
-				// 计算新的偏移，以保持中心点位置
-				const centerDx = currentCenter.x - pinchStateRef.current.initialCenter.x;
-				const centerDy = currentCenter.y - pinchStateRef.current.initialCenter.y;
-				const scaleDiff = newScale - pinchStateRef.current.initialScale;
-				
-				// 调整偏移以保持缩放中心
-				const newOffsetX = pinchStateRef.current.initialOffset.x + centerDx - (currentCenter.x - graphRef.current!.clientWidth / 2) * (scaleDiff / pinchStateRef.current.initialScale);
-				const newOffsetY = pinchStateRef.current.initialOffset.y + centerDy - (currentCenter.y - graphRef.current!.clientHeight / 2) * (scaleDiff / pinchStateRef.current.initialScale);
-				
-				setScaleWithCallback(newScale);
-				setViewportOffset({ x: newOffsetX, y: newOffsetY });
-			} else if (e.touches.length === 1) {
-				// 单指拖拽
-				if (isNodeDragging && draggingNodeId && nodeDragOriginRef.current) {
-					const dx = e.touches[0].clientX - nodeDragOriginRef.current.mouseX;
-					const dy = e.touches[0].clientY - nodeDragOriginRef.current.mouseY;
-					if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-						nodeDraggedRef.current = true;
-					}
-					setDragOffset({ x: dx / scale, y: dy / scale });
-					dragOffsetRef.current = { x: dx / scale, y: dy / scale };
-				} else if (isDragging && !pinchStateRef.current) {
-					const dx = e.touches[0].clientX - dragStart.x;
-					const dy = e.touches[0].clientY - dragStart.y;
-					setViewportOffset((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
-					setDragStart({ x: e.touches[0].clientX, y: e.touches[0].clientY });
-				}
-			}
-		},
-		[isDragging, dragStart, isNodeDragging, draggingNodeId, scale, setScaleWithCallback]
-	);
-
-	const handleTouchEnd = useCallback(() => {
-		// 清除双指缩放状态
-		pinchStateRef.current = null;
-		
-		if (isNodeDragging && draggingNodeId && nodeDragOriginRef.current) {
-			const finalX = nodeDragOriginRef.current.nodeX + dragOffsetRef.current.x;
-			const finalY = nodeDragOriginRef.current.nodeY + dragOffsetRef.current.y;
-			const currentPositions = useCharacterStore.getState().nodePositions[novelId] ?? {};
-			useCharacterStore.getState().setNodePositions(novelId, {
-				...currentPositions,
-				[draggingNodeId]: { x: finalX, y: finalY },
-			});
-			pendingNodeDragRef.current = null;
-		}
-		setIsDragging(false);
-		setIsNodeDragging(false);
-		setDraggingNodeId(null);
-	}, [isNodeDragging, draggingNodeId, novelId]);
-
 	const handleResetLayout = useCallback(() => {
-		// 直接计算并设置正确的缩放和偏移，不先重置
-		requestAnimationFrame(() => {
-			if (!graphRef.current) return;
-			const svg = graphRef.current.querySelector("svg");
-			if (!svg) return;
-
-			const vbAttr = svg.getAttribute("viewBox");
-			if (!vbAttr) return;
-
-			const parts = vbAttr.split(" ").map(Number);
-			if (parts.length !== 4) return;
-			const [, , vbWidth, vbHeight] = parts;
-
-			const containerWidth = graphRef.current.clientWidth;
-			const containerHeight = graphRef.current.clientHeight;
-			if (containerWidth === 0 || containerHeight === 0) return;
-
-			const paddingFactor = 0.85;
-			const scaleX = (containerWidth / vbWidth) * paddingFactor;
-			const scaleY = (containerHeight / vbHeight) * paddingFactor;
-			const newScale = Math.round(Math.max(Math.min(scaleX, scaleY), 0.1) * 100) / 100;
-
-			const scaledWidth = vbWidth * newScale;
-			const scaledHeight = vbHeight * newScale;
-			const offsetX = Math.round((containerWidth - scaledWidth) / 2);
-			const offsetY = Math.round((containerHeight - scaledHeight) / 2);
-
-			setScaleWithCallback(newScale);
-			setViewportOffset({ x: offsetX, y: offsetY });
-		});
+		// 重置回自适应边界的 100% 比例并清除平移偏移
+		setScaleWithCallback(1);
+		setViewportOffset({ x: 0, y: 0 });
 	}, [setScaleWithCallback]);
 
 	// 焦点改变时自动适应窗口
@@ -729,31 +696,6 @@ export const RelationshipGraph = forwardRef<RelationshipGraphHandle, Relationshi
 		}, 100);
 		return () => clearTimeout(timer);
 	}, [externalFocusedId, handleResetLayout]);
-
-	useEffect(() => {
-		const handleGlobalUp = () => {
-			if (pendingNodeDragRef.current && nodeDragOriginRef.current) {
-				const { novelId: nid, nodeId } = pendingNodeDragRef.current;
-				const finalX = nodeDragOriginRef.current.nodeX + dragOffsetRef.current.x;
-				const finalY = nodeDragOriginRef.current.nodeY + dragOffsetRef.current.y;
-				const currentPositions = useCharacterStore.getState().nodePositions[nid] ?? {};
-				useCharacterStore.getState().setNodePositions(nid, {
-					...currentPositions,
-					[nodeId]: { x: finalX, y: finalY },
-				});
-				pendingNodeDragRef.current = null;
-			}
-			setIsDragging(false);
-			setIsNodeDragging(false);
-			setDraggingNodeId(null);
-		};
-		window.addEventListener("mouseup", handleGlobalUp);
-		window.addEventListener("touchend", handleGlobalUp);
-		return () => {
-			window.removeEventListener("mouseup", handleGlobalUp);
-			window.removeEventListener("touchend", handleGlobalUp);
-		};
-	}, []);
 
 	// AI生成角色关系
 	const handleGenerateRelationships = useCallback(async () => {
@@ -903,6 +845,7 @@ ${existingRelationships.length > 0 ? JSON.stringify(existingRelationships, null,
 			useUIStore.getState().showToast(`关系生成完成，新增/更新 ${addedCount} 条关系`, "success");
 			sendTaskNotification("关系生成完成", `新增/更新 ${addedCount} 条角色关系`);
 		} catch (err) {
+			logger.errorGeneric("[RelationshipGraph]", "关系生成失败:", err);
 			useUIStore.getState().showToast("关系生成失败: " + (err instanceof Error ? err.message : String(err)), "error");
 		} finally {
 			setIsGeneratingRelationships(false);
@@ -1026,6 +969,7 @@ ${JSON.stringify(currentRels, null, 2)}
 			useUIStore.getState().showToast(`关系梳理完成，共 ${newRelationships.length} 条关系`, "success");
 			sendTaskNotification("关系梳理完成", `整合为 ${newRelationships.length} 条角色关系`);
 		} catch (err) {
+			logger.errorGeneric("[RelationshipGraph]", "关系梳理失败:", err);
 			useUIStore.getState().showToast("关系梳理失败: " + (err instanceof Error ? err.message : String(err)), "error");
 		} finally {
 			setIsMergingRelationships(false);
@@ -1146,6 +1090,7 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 				handleResetLayout();
 			}, 150);
 		} catch (err) {
+			logger.errorGeneric("[RelationshipGraph]", "AI绘制布局失败:", err);
 			useUIStore.getState().showToast("AI绘制布局失败: " + (err instanceof Error ? err.message : String(err)), "error");
 		} finally {
 			setIsDrawingNodePositions(false);
@@ -1221,17 +1166,18 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 		let minX = Infinity, maxX = -Infinity;
 		let minY = Infinity, maxY = -Infinity;
 		
+		// 主动按节点实际边界（圆心 ± 半径）计算包围盒
 		filteredGraphNodes.forEach(node => {
-			minX = Math.min(minX, node.x);
-			maxX = Math.max(maxX, node.x);
-			minY = Math.min(minY, node.y);
-			maxY = Math.max(maxY, node.y);
+			minX = Math.min(minX, node.x - node.radius);
+			maxX = Math.max(maxX, node.x + node.radius);
+			minY = Math.min(minY, node.y - node.radius);
+			maxY = Math.max(maxY, node.y + node.radius);
 		});
 		
-		const maxRadius = filteredGraphNodes.reduce((max, n) => Math.max(max, n.radius), 0);
-		const padding = maxRadius + 80;
-		const width = maxX - minX + padding * 2;
-		const height = maxY - minY + padding * 2;
+		// 预留姓名/身份标签的外扩空间，保证边界紧贴内容，尽量以最大比例铺满视口
+		const padding = 48;
+		const width = Math.max(maxX - minX, 1) + padding * 2;
+		const height = Math.max(maxY - minY, 1) + padding * 2;
 		const centerX = (minX + maxX) / 2;
 		const centerY = (minY + maxY) / 2;
 		
@@ -1299,19 +1245,15 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 			<div
 				className={`graph-viewport ${isDragging ? "is-dragging" : ""}`}
 				ref={graphRef}
-				onMouseDown={handleMouseDown}
-				onMouseMove={handleMouseMove}
-				onMouseUp={handleMouseUp}
+				onPointerDown={handlePointerDown}
+				onPointerMove={handlePointerMove}
+				onPointerUp={handlePointerUp}
+				onPointerCancel={handlePointerUp}
 				onWheel={handleWheel}
-				onTouchStart={handleTouchStart}
-				onTouchMove={handleTouchMove}
-				onTouchEnd={handleTouchEnd}
 			>
 				<div
 					className="graph-content"
-					style={{
-						transform: `translate(${viewportOffset.x}px, ${viewportOffset.y}px) scale(${scale})`,
-					}}
+					style={{ transform: `translate(${viewportOffset.x}px, ${viewportOffset.y}px) scale(${scale})` }}
 				>
 					<svg className="graph-svg" viewBox={viewBox}>
 						<defs>
@@ -1469,13 +1411,7 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 								key={node.character.id}
 								className={`graph-node ${isNodeDragging && draggingNodeId === node.character.id ? 'is-dragging' : ''} ${node.character.id === externalFocusedId ? 'is-focused' : ''}`}
 								transform={`translate(${displayX}, ${displayY})`}
-								onClick={() => {
-									if (!nodeDraggedRef.current) {
-										handleNodeClick(node.character);
-									}
-								}}
-								onMouseDown={(e) => handleNodeMouseDown(e, node.character.id, node.x, node.y)}
-								onTouchStart={(e) => handleNodeTouchStart(e, node.character.id, node.x, node.y)}
+								onPointerDown={(e) => handleNodePointerDown(e, node.character.id, node.x, node.y)}
 							>
 								<circle r={`${node.radius}`} className={`graph-node-circle ${node.character.gender} ${node.character.role || ''} ${node.character.id === externalFocusedId ? 'is-focused' : ''}`} />
 								<text className="graph-node-name" textAnchor="middle" dominantBaseline="middle">

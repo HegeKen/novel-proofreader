@@ -1064,7 +1064,7 @@ export function ProofreadPanel() {
 											return (
 												<div
 													key={err.id}
-													className={`proof-error${err.applied ? " is-applied" : ""}${err.skipped ? " is-skipped" : ""}`}
+													className={`proof-error is-${err.errorType}${err.applied ? " is-applied" : ""}${err.skipped ? " is-skipped" : ""}`}
 												>
 													<div className="proof-error-head">
 														<Badge className={`proof-error-badge is-${err.errorType}`}>
