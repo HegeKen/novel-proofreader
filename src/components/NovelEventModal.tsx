@@ -14,6 +14,7 @@ import { useElapsedTime } from "../hooks/useElapsedTime";
 import { GenerationProgress } from "./GenerationProgress";
 import { sendTaskNotification } from "../utils/notifications";
 import { normalizeChapterTitle, parseChapterInfo, findMatchedChapter, normalizeEventChapter } from "../utils/chapterMatch";
+import { findChaptersByTitles } from "../utils/novelUpdate";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { ConfirmModal } from "./config/ConfirmModal";
 
@@ -195,6 +196,11 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 	const characters = useMemo(() => (novelId ? novelCharactersMap[novelId] ?? [] : []), [novelCharactersMap, novelId]);
 
 	const chapters = useNovelStore((s) => s.chapters);
+	// 小说更新标记：记录本次更新后尚未分析大事记的章节
+	const updateMark = useNovelStore((s) => (novelId ? s.novelUpdateMarks[novelId] : undefined));
+	const removePendingEventChapters = useNovelStore((s) => s.removePendingEventChapters);
+	const clearPendingEventChapters = useNovelStore((s) => s.clearPendingEventChapters);
+	const dismissEventUpdateBanner = useNovelStore((s) => s.dismissEventUpdateBanner);
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
 	const promptConfig = useConfigStore((s) => s.promptConfig);
 
@@ -308,6 +314,26 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 		return nonVolumeChapters.filter(ch => !coveredChapterIds.has(ch.id));
 	}, [chapters, storeEvents]);
 
+	/** 本次小说更新中尚未分析大事记的章节 */
+	const pendingUpdateChapters = useMemo(() => {
+		const titles = updateMark?.pendingEventChapters ?? [];
+		if (titles.length === 0) return [];
+		return findChaptersByTitles(chapters, titles);
+	}, [updateMark, chapters]);
+
+	/** 补全模式候选章节：未被覆盖的章节 + 本次更新待分析章节 */
+	const completeCandidateChapters = useMemo(() => {
+		const map = new Map<number, Chapter>();
+		for (const ch of getUncoveredChapters) map.set(ch.id, ch);
+		for (const ch of pendingUpdateChapters) map.set(ch.id, ch);
+		return Array.from(map.values()).sort((a, b) => a.id - b.id);
+	}, [getUncoveredChapters, pendingUpdateChapters]);
+
+	const handleCompletePendingUpdate = useCallback(() => {
+		setIsCompletingMode(true);
+		setSelectedChapterIds(new Set(pendingUpdateChapters.map((ch) => ch.id)));
+	}, [pendingUpdateChapters]);
+
 	const handleAdd = useCallback(() => {
 		setEditingId("__new__");
 		const nextTimeOrder = sortedEvents.length > 0 ? Math.max(...sortedEvents.map((e) => e.timeOrder)) + 1 : 1;
@@ -354,13 +380,19 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 		} else if (editingId) {
 			updateEvent(novelId, editingId, formData);
 		}
+		// 手动为某章节记录事件后，清除该章节的“待分析大事记”标记
+		const chapterText = formData.chapter.trim();
+		if (chapterText) {
+			const matched = findMatchedChapter(chapters, chapterText) ?? findChaptersByTitles(chapters, [chapterText])[0];
+			removePendingEventChapters(novelId, [matched ? matched.title : chapterText]);
+		}
 		setEditingId(null);
 		setFormData(emptyForm);
 		useUIStore.getState().showToast(
 			editingId === "__new__" ? "大事记已添加" : "大事记已更新",
 			"success",
 		);
-	}, [novelId, editingId, formData, addEvent, updateEvent]);
+	}, [novelId, editingId, formData, addEvent, updateEvent, chapters, removePendingEventChapters]);
 
 	const handleDelete = useCallback(
 		(eventId: string) => {
@@ -492,6 +524,8 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 
 			const setEvents = useCharacterStore.getState().setEvents;
 			setEvents(novelId, sortedAllEvents);
+			// 清除已分析章节的“待分析大事记”标记
+			removePendingEventChapters(novelId, selectedChapters.map((ch) => ch.title));
 
 			setGenerationStatus("success");
 			setGenerationMessage(`成功补全 ${newEvents.length} 个大事记`);
@@ -508,7 +542,7 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 		} finally {
 			setIsGenerating(false);
 		}
-	}, [novelId, selectedChapterIds, chapters, characters, aiConfig, storeEvents, isGenerating, getChapterOrder, getVolumeForChapter, promptConfig]);
+	}, [novelId, selectedChapterIds, chapters, characters, aiConfig, storeEvents, isGenerating, getChapterOrder, getVolumeForChapter, promptConfig, removePendingEventChapters]);
 
 	/** 实际执行 AI 生成（确认重新生成后也走这里） */
 	const runGenerateWithAI = useCallback(async () => {
@@ -676,6 +710,8 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 				addedCount++;
 			}
 
+			// 全书重新生成后，更新标记中的待分析章节已全部覆盖
+			clearPendingEventChapters(novelId);
 			setGenerationStatus("success");
 			setGenerationMessage(`成功生成 ${addedCount} 个大事记`);
 			logger.proofread(`[NovelEventModal] AI 生成成功，添加了 ${addedCount} 个事件`);
@@ -688,7 +724,7 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 		} finally {
 			setIsGenerating(false);
 		}
-	}, [novelId, chapters, characters, aiConfig, addEvent, storeEvents.length, promptConfig]);
+	}, [novelId, chapters, characters, aiConfig, addEvent, storeEvents.length, promptConfig, clearPendingEventChapters]);
 
 	const handleGenerateWithAI = useCallback(async () => {
 		if (!novelId || !chapters.length || isGenerating) return;
@@ -840,45 +876,50 @@ ${eventsJson}`;
 						onClick={handleAdd}
 						disabled={editingId !== null}
 						title="新增大事记"
+						aria-label="新增大事记"
 					>
 						<Icons.plus size={16} />
-						<span>新增</span>
+						<span className="ui-btn-label">新增</span>
 					</Button>
 					<Button
 						variant={sortMode === "time" ? "primary" : "secondary"}
 						onClick={() => setSortMode(sortMode === 'chapter' ? 'time' : 'chapter')}
 						disabled={editingId !== null || sortedEvents.length === 0}
 						title={sortMode === 'chapter' ? "切换为按事件发生时间排序" : "切换为按章节顺序排序"}
+						aria-label={sortMode === 'chapter' ? "按章节" : "按时间"}
 					>
 						<Icons.listOrdered size={16} />
-						<span>{sortMode === 'chapter' ? "按章节" : "按时间"}</span>
+						<span className="ui-btn-label">{sortMode === 'chapter' ? "按章节" : "按时间"}</span>
 					</Button>
 					<Button
 						variant="secondary"
 						onClick={handleSyncChapters}
 						disabled={editingId !== null || isGenerating || storeEvents.length === 0}
 						title="重新匹配事件与章节，标准化章节字段"
+						aria-label="同步"
 					>
 						<Icons.refreshCw size={16} />
-						<span>同步</span>
+						<span className="ui-btn-label">同步</span>
 					</Button>
 					<Button
 						variant="secondary"
 						onClick={handleReorderWithAI}
 						disabled={editingId !== null || isGenerating || storeEvents.length === 0}
 						title="AI 根据故事逻辑重新排序现有大事记"
+						aria-label={isGenerating ? "排序中..." : "AI 排序"}
 					>
 						<Icons.arrowDownUp size={16} />
-						<span>{isGenerating ? "排序中..." : "AI 排序"}</span>
+						<span className="ui-btn-label">{isGenerating ? "排序中..." : "AI 排序"}</span>
 					</Button>
 					<Button
 						variant="secondary"
 						onClick={handleGenerateWithAI}
 						disabled={editingId !== null || isGenerating || !chapters.length}
 						title="AI 分析小说内容生成大事记"
+						aria-label={isGenerating ? "生成中..." : "AI 生成"}
 					>
 						<Icons.brain size={16} />
-						<span>{isGenerating ? "生成中..." : "AI 生成"}</span>
+						<span className="ui-btn-label">{isGenerating ? "生成中..." : "AI 生成"}</span>
 					</Button>
 				</>
 			}
@@ -916,6 +957,31 @@ ${eventsJson}`;
 						</div>
 					)}
 
+					{/* 小说更新提示：本次更新后尚未分析大事记的章节 */}
+					{pendingUpdateChapters.length > 0 && !updateMark?.eventBannerDismissed && (
+						<div className="event-update-banner">
+							<div className="event-update-banner-text">
+								<Icons.sparkle size={14} />
+								<span>本次更新有 {pendingUpdateChapters.length} 章尚未分析大事记</span>
+							</div>
+							<button
+								type="button"
+								className="event-update-banner-close"
+								onClick={() => {
+									if (novelId) dismissEventUpdateBanner(novelId);
+								}}
+								aria-label="关闭更新提示"
+								title="关闭"
+							>
+								<Icons.x size={14} />
+							</button>
+							<Button variant="secondary" size="sm" onClick={handleCompletePendingUpdate}>
+								<Icons.brain size={14} />
+								<span>分析更新章节</span>
+							</Button>
+						</div>
+					)}
+
 					{/* 补全模式：选择未覆盖章节重新生成 */}
 					{isCompletingMode && (
 						<div className="event-complete-panel">
@@ -933,18 +999,22 @@ ${eventsJson}`;
 								</IconButton>
 							</div>
 							<div className="event-complete-info">
-								<p>以下章节尚未在大事记中涉及，请选择需要重新分析的章节：</p>
-								<span className="event-complete-count">共 {getUncoveredChapters.length} 个未覆盖章节</span>
+								<p>以下章节尚未在大事记中涉及，或属于本次更新内容，请选择需要重新分析的章节：</p>
+								<span className="event-complete-count">
+									共 {completeCandidateChapters.length} 个待分析章节
+									{pendingUpdateChapters.length > 0 && `（其中 ${pendingUpdateChapters.length} 章为本次更新）`}
+								</span>
 							</div>
 							<div className="event-complete-list">
-								{getUncoveredChapters.length === 0 ? (
+								{completeCandidateChapters.length === 0 ? (
 									<div className="event-complete-empty">
 										<Icons.checkCircle size={24} />
 										<p>所有章节均已被大事记覆盖</p>
 									</div>
 								) : (
-									getUncoveredChapters.map((ch) => {
+									completeCandidateChapters.map((ch) => {
 										const volume = chapters.find(v => v.id === ch.parentId && v.isVolume);
+										const isPendingUpdate = pendingUpdateChapters.some((p) => p.id === ch.id);
 										return (
 											<label key={ch.id} className="event-complete-item">
 												<Checkbox
@@ -964,6 +1034,7 @@ ${eventsJson}`;
 												<span className="event-complete-chapter">
 													{volume && <span className="event-complete-volume">{volume.title} · </span>}
 													{ch.title}
+													{isPendingUpdate && <span className="event-complete-update-tag">本次更新</span>}
 												</span>
 											</label>
 										);
@@ -975,15 +1046,15 @@ ${eventsJson}`;
 									variant="secondary"
 									size="sm"
 									onClick={() => {
-										if (selectedChapterIds.size === getUncoveredChapters.length) {
+										if (selectedChapterIds.size === completeCandidateChapters.length) {
 											setSelectedChapterIds(new Set());
 										} else {
-											setSelectedChapterIds(new Set(getUncoveredChapters.map(ch => ch.id)));
+											setSelectedChapterIds(new Set(completeCandidateChapters.map(ch => ch.id)));
 										}
 									}}
-									disabled={getUncoveredChapters.length === 0}
+									disabled={completeCandidateChapters.length === 0}
 								>
-									{selectedChapterIds.size === getUncoveredChapters.length ? (
+									{selectedChapterIds.size === completeCandidateChapters.length ? (
 										<>
 											<Icons.check size={14} />
 											<span>取消全选</span>
@@ -1012,7 +1083,7 @@ ${eventsJson}`;
 					<div className="event-list">
 						<div className="event-list-header">
 							<span className="event-list-count">共 {sortedEvents.length} 个事件</span>
-							{getUncoveredChapters.length > 0 && (
+							{completeCandidateChapters.length > 0 && (
 								<Button
 									variant={isCompletingMode ? "primary" : "secondary"}
 									size="sm"
@@ -1020,7 +1091,7 @@ ${eventsJson}`;
 									onClick={() => setIsCompletingMode(!isCompletingMode)}
 								>
 									<Icons.refreshCw size={14} />
-									<span>补全（{getUncoveredChapters.length}章缺失）</span>
+									<span>补全（{completeCandidateChapters.length}章待分析）</span>
 								</Button>
 							)}
 						</div>

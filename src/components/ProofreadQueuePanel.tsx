@@ -9,6 +9,7 @@ import { useChapterTitleSuggestion } from "../hooks/useChapterTitleSuggestion";
 import { Icons } from "./Icons";
 import { Button, Checkbox, IconButton, Progress } from "./ui";
 import { isDefaultChapterTitle } from "../utils/chapterSplit";
+import { logger } from "../utils/logger";
 
 export function ProofreadQueuePanel() {
 	const queue = useProofreadMetaStore((s) => s.proofreadQueue);
@@ -98,6 +99,7 @@ export function ProofreadQueuePanel() {
 				await checkChapter("chapter", 0);
 				updateQueueItemStatus(item.id, "done");
 			} catch (error) {
+				logger.errorGeneric("[ProofreadQueue]", "章节校对失败:", item.chapterTitle, error);
 				updateQueueItemStatus(item.id, "error", error instanceof Error ? error.message : "Unknown error");
 			}
 		}

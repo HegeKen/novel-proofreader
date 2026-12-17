@@ -16,6 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { invoke } from "@tauri-apps/api/core";
 import { synthesizeExternalSpeech, synthesizeLocalSpeech } from "../localTts";
+import { synthesizeSpeechWithVoice } from "../ttsService";
 import { useWordReplacementStore } from "../../stores/wordReplacementStore";
 
 const config: TTSConfig = {
@@ -104,6 +105,34 @@ describe("本地 TTS 直接调用", () => {
 		const synthCall = vi.mocked(invoke).mock.calls.find(([cmd]) => cmd === "tts_voice_design_synthesize");
 		expect(synthCall).toBeTruthy();
 		expect((synthCall![1] as { instructions: string }).instructions).toBe("温和的声音");
+	});
+
+	it("synthesizeSpeechWithVoice 支持仅跳过指定敏感词的替换", async () => {
+		useWordReplacementStore.setState({
+			enabled: true,
+			replacements: [
+				{ id: "r1", original: "敏感", replacement: "温和" },
+				{ id: "r2", original: "内容", replacement: "数据" },
+			],
+		});
+		await synthesizeSpeechWithVoice(
+			"这是敏感内容。",
+			{
+				...config,
+				provider: "external",
+				externalTtsBaseUrl: "http://127.0.0.1:5005/v1",
+				externalTtsApiKey: "k",
+			},
+			"长乐",
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			["敏感"],
+		);
+		const call = vi.mocked(invoke).mock.calls.find(([cmd]) => cmd === "tts_external_synthesize");
+		expect(call).toBeTruthy();
+		expect((call![1] as { body: { input: string } }).body.input).toBe("这是敏感数据。");
 	});
 
 	it("VoiceDesign 优先使用角色卡传入的描述", async () => {

@@ -2,12 +2,35 @@
 // 类型定义
 // ============================================================
 
+/** 小说连载状态 */
+export type NovelStatus = "ongoing" | "completed";
+
+/** 小说信息可编辑字段 */
+export interface NovelMetaPatch {
+	name?: string;
+	author?: string;
+	description?: string;
+	status?: NovelStatus;
+	/** 封面（压缩后的 data URL） */
+	cover?: string;
+	/** 小说标签 */
+	tags?: string[];
+}
+
 /** 已导入的小说 */
 export interface Novel {
 	id: string;
 	bookId?: number; // 按导入顺序分配的序号（1开始），由 store 自动分配
 	name: string;
 	author?: string; // 添加可选的作者字段
+	/** 小说简介 */
+	description?: string;
+	/** 连载状态（缺省视为连载中） */
+	status?: NovelStatus;
+	/** 封面（压缩后的 data URL） */
+	cover?: string;
+	/** 小说标签 */
+	tags?: string[];
 	fullText: string;
 	/** 自动检测的小说语言（zh 中文 / en 英文），缺省按中文处理 */
 	language?: "zh" | "en";
@@ -17,6 +40,30 @@ export interface Novel {
 		title: string;
 		content: string;
 	}>;
+}
+
+/** 小说更新标记：导入新版本替换后，记录针对新内容的待分析事项 */
+export interface NovelUpdateMark {
+	/** 最近一次更新替换的时间戳 */
+	updatedAt: number;
+	/** 更新前章节数（不含分卷） */
+	previousChapterCount: number;
+	/** 更新后章节数（不含分卷） */
+	chapterCount: number;
+	/** 新增章节标题 */
+	addedChapterTitles: string[];
+	/** 内容有变更的章节标题 */
+	modifiedChapterTitles: string[];
+	/** 已移除章节标题 */
+	removedChapterTitles: string[];
+	/** 尚未分析大事记的章节标题（新增 + 内容变更） */
+	pendingEventChapters: string[];
+	/** 尚未分析角色的章节标题（新增 + 内容变更） */
+	pendingCharacterChapters: string[];
+	/** 用户已关闭角色页的更新提示条 */
+	characterBannerDismissed?: boolean;
+	/** 用户已关闭大事记页的更新提示条 */
+	eventBannerDismissed?: boolean;
 }
 
 /** 章节 */

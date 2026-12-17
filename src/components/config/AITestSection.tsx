@@ -5,6 +5,7 @@ import { useState } from "react";
 import { testConnection } from "../../utils/aiClient";
 import { Button, Field, Input } from "../ui";
 import { Icons } from "../Icons";
+import { logger } from "../../utils/logger";
 import type { ApiFormat } from "../../types";
 
 export function AITestSection({ config }: { config: { baseUrl: string; apiKey: string; model: string; apiFormat?: ApiFormat } }) {
@@ -27,6 +28,7 @@ export function AITestSection({ config }: { config: { baseUrl: string; apiKey: s
 			}, testText);
 			setTestResult(result);
 		} catch (err) {
+			logger.warn("[AI]", "AI 连接测试失败:", err);
 			setTestResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
 		} finally {
 			setIsTesting(false);

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchAccountBalance, detectProvider, type AccountBalance } from "../../utils/aiClient";
 import { Button } from "../ui";
 import { Icons } from "../Icons";
+import { logger } from "../../utils/logger";
 
 interface BalanceSectionProps {
 	/** API baseURL */
@@ -39,6 +40,7 @@ export function BalanceSection({ baseUrl, apiKey }: BalanceSectionProps) {
 			const data = await fetchAccountBalance({ baseURL: baseUrl, apiKey });
 			setState({ status: "success", data });
 		} catch (err) {
+			logger.warn("[AI]", "账户余额查询失败:", err);
 			setState({ status: "error", message: err instanceof Error ? err.message : String(err) });
 		}
 	}, [baseUrl, apiKey]);

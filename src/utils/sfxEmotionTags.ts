@@ -385,8 +385,9 @@ async function topLibrarySounds(limit: number): Promise<SfxSound[]> {
 	for (const meta of index) {
 		try {
 			all.push(...(await loadSfxCategory(meta.file)));
-		} catch {
+		} catch (error) {
 			// 单个分类加载失败不影响其余分类
+			logger.warn("[SFX]", `音效分类「${meta.name}」加载失败:`, error);
 		}
 	}
 	return all.sort((a, b) => b.downloads - a.downloads).slice(0, limit);
@@ -424,7 +425,8 @@ export async function searchSfxByEmotion(
 		let items: SfxSound[];
 		try {
 			items = await loadSfxCategory(meta.file);
-		} catch {
+		} catch (error) {
+			logger.warn("[SFX]", `音效分类「${meta.name}」加载失败:`, error);
 			continue;
 		}
 		for (const sound of items) {

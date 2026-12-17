@@ -53,3 +53,4 @@ graphify-out
 
 # sounddino 音效目录（改为应用内按需抓取，不随仓库分发）
 public/sfx/
+.workbuddy/

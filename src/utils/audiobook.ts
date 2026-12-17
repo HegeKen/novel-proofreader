@@ -93,6 +93,8 @@ export interface AudiobookSegment {
 	emotionConfidence?: number;
 	/** AI 匹配的段落音效候选（已按置信度降序，最多 3 项） */
 	sfxCandidates?: AudiobookSfxCandidate[];
+	/** 本段请求 TTS 时跳过替换的敏感词原文列表（命中规则中勾选跳过的词按原文朗读） */
+	skippedWordReplacementWords?: string[];
 }
 
 /** 环境音插入位置：整章铺底 / 段落开头前 / 段落朗读中 / 段落末尾后 */
@@ -156,6 +158,46 @@ export interface AmbienceTrack {
 	source?: "ai" | "manual";
 	/** 所属场景 id：存在时作用于该场景覆盖的全部段落（范围由段落场景映射推导） */
 	sceneId?: string;
+	/** 音效素材裁剪起点（秒，相对素材本身）；缺省从素材开头播放 */
+	trimStart?: number;
+	/** 音效素材裁剪终点（秒，相对素材本身）；缺省播放到素材结尾 */
+	trimEnd?: number;
+}
+
+/** 清理裁剪起止值：明显超出素材实际时长的历史/异常数据视为未设置（回退为整段素材） */
+export function sanitizeTrackTrim(
+	duration: number,
+	trimStart?: number,
+	trimEnd?: number,
+): { trimStart: number | undefined; trimEnd: number | undefined } {
+	const total = Math.max(0, Number.isFinite(duration) ? duration : 0);
+	const hasStart = typeof trimStart === "number" && Number.isFinite(trimStart);
+	const hasEnd = typeof trimEnd === "number" && Number.isFinite(trimEnd);
+	const outOfRange =
+		total > 0
+		&& ((hasStart && (trimStart as number) > total + 0.5) || (hasEnd && (trimEnd as number) > total + 0.5));
+	if (outOfRange) return { trimStart: undefined, trimEnd: undefined };
+	return {
+		trimStart: hasStart ? (trimStart as number) : undefined,
+		trimEnd: hasEnd ? (trimEnd as number) : undefined,
+	};
+}
+
+/** 计算音效素材裁剪区间（秒）：裁剪到素材总时长内并保证最小区间 */
+export function resolveTrackTrimRange(
+	duration: number,
+	trimStart?: number,
+	trimEnd?: number,
+): { start: number; end: number } {
+	const total = Math.max(0, Number.isFinite(duration) ? duration : 0);
+	if (total <= 0) return { start: 0, end: 0 };
+	const sanitized = sanitizeTrackTrim(total, trimStart, trimEnd);
+	const minSpan = Math.min(0.2, total);
+	const rawStart = sanitized.trimStart ?? 0;
+	const rawEnd = sanitized.trimEnd ?? total;
+	const start = Math.min(Math.max(0, rawStart), Math.max(0, total - minSpan));
+	const end = Math.min(Math.max(start + minSpan, rawEnd), total);
+	return { start, end };
 }
 
 /** 场景：把若干段落归入同一叙事场景，统一配置背景音 */
@@ -189,6 +231,16 @@ export interface AudiobookProject {
 	/** 旁白指定角色名：设置后旁白片段使用该角色的音色 / 音色描述生成 */
 	narratorCharacter?: string;
 	updatedAt: number;
+}
+
+/** 从小说角色中识别旁白角色：角色类型为旁白，或别名 / 称呼含“旁白” */
+export function findNarratorCharacter(characters: CharacterInfo[] | undefined): CharacterInfo | undefined {
+	if (!characters) return undefined;
+	return characters.find((c) =>
+		c.role === "narrator" ||
+		c.aliases?.some((a) => a.includes("旁白")) ||
+		c.relationTerms?.some((r) => r.includes("旁白")),
+	);
 }
 
 /** 项目存储键 */
@@ -840,11 +892,106 @@ export function estimateSpeechSeconds(text: string): number {
 	return Math.max(1.2, text.replace(/\s/g, "").length / 4.6);
 }
 
-/** 章节总时长估算（含段落间隔） */
-export function estimateChapterSeconds(segments: AudiobookSegment[], gapMs: number): number {
+/** 实际时长低于预估时长的该比例视为异常偏短（疑似截断） */
+export const AUDIOBOOK_DURATION_SHORT_RATIO = 0.6;
+/** 实际时长高于预估时长的该比例视为异常偏长（疑似重复/多读） */
+export const AUDIOBOOK_DURATION_LONG_RATIO = 1.8;
+/** 判定异常时至少需要偏离的绝对秒数，避免极短片段因取整误差误报 */
+export const AUDIOBOOK_DURATION_MIN_DELTA_SECONDS = 1.0;
+
+export type AudiobookDurationAnomaly = "short" | "long";
+
+export interface AudiobookDurationAssessment {
+	/** 按文本字数估算的时长（秒） */
+	expectedSeconds: number;
+	/** 实际音频时长（秒）；未生成时为 undefined */
+	actualSeconds?: number;
+	/** 实际时长 / 预计时长 */
+	ratio?: number;
+	/** 异常类型：short 偏短、long 偏长 */
+	anomaly: AudiobookDurationAnomaly | null;
+}
+
+/** 评估单段音频时长：按文本字数预估，并与实际生成时长对比标注异常 */
+export function assessAudiobookSegmentDuration(
+	segment: Pick<AudiobookSegment, "text" | "duration">,
+): AudiobookDurationAssessment {
+	const expectedSeconds = estimateSpeechSeconds(segment.text);
+	const actualSeconds =
+		typeof segment.duration === "number" && Number.isFinite(segment.duration)
+			? Math.max(0, segment.duration)
+			: undefined;
+	if (actualSeconds === undefined) {
+		return { expectedSeconds, anomaly: null };
+	}
+	const ratio = expectedSeconds > 0 ? actualSeconds / expectedSeconds : 1;
+	let anomaly: AudiobookDurationAnomaly | null = null;
+	if (actualSeconds <= 0.05) {
+		anomaly = "short";
+	} else if (Math.abs(actualSeconds - expectedSeconds) >= AUDIOBOOK_DURATION_MIN_DELTA_SECONDS) {
+		if (ratio < AUDIOBOOK_DURATION_SHORT_RATIO) anomaly = "short";
+		else if (ratio > AUDIOBOOK_DURATION_LONG_RATIO) anomaly = "long";
+	}
+	return { expectedSeconds, actualSeconds, ratio, anomaly };
+}
+
+/** 章节标题段落朗读结束后额外增加的停顿（秒） */
+export const AUDIOBOOK_TITLE_EXTRA_GAP_SECONDS = 0.9;
+
+const CHAPTER_TITLE_LINE_PATTERN = /^(?:第\s*[0-9零〇一二三四五六七八九十百千万两]+\s*[章节回卷部篇]|(?:chapter|part)\s+\d+|序章|序言|前言|引子|楔子|尾声|后记|番外)/i;
+
+function normalizeChapterTitleText(text: string): string {
+	return text
+		.replace(/[\s\u3000\u00a0]+/g, "")
+		.replace(/^[【[(（〈《]+|[】\])）〉》]+$/g, "")
+		.toLowerCase();
+}
+
+/** 定位章节标题所在段落序号（优先精确匹配标题，其次识别首段标题行） */
+export function findChapterTitleParagraphIndex(
+	paragraphs: string[],
+	chapterTitle?: string,
+): number | undefined {
+	if (paragraphs.length === 0) return undefined;
+	const normalizedTitle = normalizeChapterTitleText(chapterTitle ?? "");
+	if (normalizedTitle) {
+		const exact = paragraphs.findIndex((p) => normalizeChapterTitleText(p) === normalizedTitle);
+		if (exact >= 0) return exact;
+	}
+	const first = normalizeChapterTitleText(paragraphs[0]);
+	if (first.length > 0 && first.length <= 60 && CHAPTER_TITLE_LINE_PATTERN.test(first)) return 0;
+	return undefined;
+}
+
+/** 判断某段之后是否为章节标题段落的结尾（需要更长停顿） */
+function isTitleParagraphEnd(
+	paragraphIndexes: number[],
+	index: number,
+	titleParagraphIndex: number | undefined,
+): boolean {
+	if (titleParagraphIndex === undefined) return false;
+	const current = paragraphIndexes[index] ?? index;
+	const next = paragraphIndexes[index + 1] ?? index + 1;
+	return current === titleParagraphIndex && next !== titleParagraphIndex;
+}
+
+/** 章节总时长估算（含段落间隔，标题段落结束后额外加长停顿） */
+export function estimateChapterSeconds(
+	segments: AudiobookSegment[],
+	gapMs: number,
+	options: { titleParagraphIndex?: number } = {},
+): number {
 	const speech = segments.reduce((sum, s) => sum + (s.duration ?? estimateSpeechSeconds(s.text)), 0);
 	const gaps = Math.max(0, segments.length - 1) * (gapMs / 1000);
-	return speech + gaps;
+	const paragraphIndexes = segments.map((segment) => segment.paragraphIndex);
+	let titleExtra = 0;
+	for (let i = 0; i < segments.length - 1; i += 1) {
+		if (isTitleParagraphEnd(paragraphIndexes, i, options.titleParagraphIndex)) {
+			titleExtra = AUDIOBOOK_TITLE_EXTRA_GAP_SECONDS;
+			break;
+		}
+	}
+	return speech + gaps + titleExtra;
 }
 
 /** 秒数格式化为 mm:ss */
@@ -890,6 +1037,8 @@ export interface AudiobookMixOptions {
 	segmentParagraphs?: number[];
 	/** 与 segmentBuffers 一一对应的说话人，用于区分同角色 / 换角色停顿 */
 	segmentSpeakers?: string[];
+	/** 章节标题所在段落序号，朗读结束后使用更长停顿 */
+	titleParagraphIndex?: number;
 	gapMs: number;
 	ambience: AmbienceTrack[];
 	onProgress?: (ratio: number, label: string) => void;
@@ -897,6 +1046,87 @@ export interface AudiobookMixOptions {
 
 /** 同一角色连续朗读时的停顿比例（相对换角色停顿，避免语流被割裂） */
 export const AUDIOBOOK_SAME_SPEAKER_GAP_RATIO = 0.5;
+
+/** 段落中音效超出配音时长的判定容差（秒） */
+export const AUDIOBOOK_SFX_OVERFLOW_TOLERANCE_SECONDS = 0.3;
+
+export interface ParagraphSfxOverflowAssessment {
+	/** 音效按裁剪区间计算的可播放时长（秒） */
+	sfxSeconds: number;
+	/** 锚定段落配音占用时长（秒，含段落内部停顿） */
+	voiceSeconds: number;
+	/** 超出配音的秒数（> 0 表示配音结束后音效仍在播放） */
+	overflowSeconds: number;
+	/** 超出是否达到提示阈值 */
+	overflow: boolean;
+}
+
+/** 计算音轨裁剪后的有效音效时长（秒） */
+export function resolveTrackSfxDuration(
+	track: Pick<AmbienceTrack, "remote" | "trimStart" | "trimEnd">,
+): number {
+	const total = track.remote?.duration ?? 0;
+	if (!(total > 0)) return 0;
+	const { start, end } = resolveTrackTrimRange(total, track.trimStart, track.trimEnd);
+	return Math.max(0, end - start);
+}
+
+/** 计算指定段落范围在时间轴上的配音占用时长（秒，含段落内部停顿） */
+export function measureParagraphVoiceSeconds(
+	segments: AudiobookSegment[],
+	paragraphIndex: number,
+	paragraphSpan: number,
+	gapMs: number,
+): number {
+	const span = Math.max(1, Math.round(paragraphSpan));
+	const list = segments.filter((segment) =>
+		segment.paragraphIndex >= paragraphIndex
+		&& segment.paragraphIndex < paragraphIndex + span
+		&& hasSpeakableContent(segment.text),
+	);
+	if (list.length === 0) return 0;
+	const gapSeconds = Math.max(0, gapMs) / 1000;
+	let total = 0;
+	for (let i = 0; i < list.length; i += 1) {
+		const segment = list[i];
+		const actual = segment.duration;
+		total += typeof actual === "number" && Number.isFinite(actual) && actual > 0
+			? actual
+			: estimateSpeechSeconds(segment.text);
+		if (i < list.length - 1) {
+			const next = list[i + 1];
+			const sameSpeaker = Boolean(segment.speaker) && segment.speaker === next.speaker;
+			total += sameSpeaker ? gapSeconds * AUDIOBOOK_SAME_SPEAKER_GAP_RATIO : gapSeconds;
+		}
+	}
+	return total;
+}
+
+/** 评估段落中（during）音效是否会在配音播放结束后继续播放 */
+export function assessParagraphSfxOverflow(
+	track: Pick<AmbienceTrack, "position" | "paragraphIndex" | "paragraphSpan" | "remote" | "trimStart" | "trimEnd">,
+	segments: AudiobookSegment[],
+	gapMs: number,
+): ParagraphSfxOverflowAssessment | null {
+	if ((track.position ?? "chapter") !== "during" || typeof track.paragraphIndex !== "number") {
+		return null;
+	}
+	const sfxSeconds = resolveTrackSfxDuration(track);
+	const voiceSeconds = measureParagraphVoiceSeconds(
+		segments,
+		track.paragraphIndex,
+		track.paragraphSpan ?? 1,
+		gapMs,
+	);
+	if (sfxSeconds <= 0 || voiceSeconds <= 0) return null;
+	const overflowSeconds = sfxSeconds - voiceSeconds;
+	return {
+		sfxSeconds,
+		voiceSeconds,
+		overflowSeconds,
+		overflow: overflowSeconds > AUDIOBOOK_SFX_OVERFLOW_TOLERANCE_SECONDS,
+	};
+}
 
 export interface AudiobookMixResult {
 	buffer: ArrayBuffer;
@@ -944,11 +1174,20 @@ export function layoutAudiobookTimeline(
 	ambience: AmbienceTrack[],
 	tailFrames: number,
 	rate: number,
-	options: { speakers?: string[]; sameSpeakerGapFrames?: number } = {},
+	options: {
+		speakers?: string[];
+		sameSpeakerGapFrames?: number;
+		/** 章节标题所在段落序号，朗读结束后追加更长停顿 */
+		titleParagraphIndex?: number;
+		/** 标题段落结束后额外停顿帧数，默认 AUDIOBOOK_TITLE_EXTRA_GAP_SECONDS */
+		titleExtraGapFrames?: number;
+	} = {},
 ): AudiobookTimeline {
 	const count = speechLengths.length;
 	const speakers = options.speakers;
 	const sameSpeakerGapFrames = options.sameSpeakerGapFrames ?? Math.round(gapFrames * 0.5);
+	const titleExtraGapFrames =
+		options.titleExtraGapFrames ?? Math.round(rate * AUDIOBOOK_TITLE_EXTRA_GAP_SECONDS);
 	const groups = new Map<number, number[]>();
 	for (let i = 0; i < count; i += 1) {
 		const paragraph = paragraphIndexes[i] ?? i;
@@ -1000,10 +1239,15 @@ export function layoutAudiobookTimeline(
 			cursor += frames;
 		}
 		if (i < count - 1) {
-			const sameSpeaker = speakers
-				? speakers[i] !== undefined && speakers[i] === speakers[i + 1]
-				: false;
-			cursor += sameSpeaker ? sameSpeakerGapFrames : gapFrames;
+			if (isTitleParagraphEnd(paragraphIndexes, i, options.titleParagraphIndex)) {
+				// 章节标题段落朗读完后延长停顿，给听众更明显的章节开场过渡
+				cursor += gapFrames + titleExtraGapFrames;
+			} else {
+				const sameSpeaker = speakers
+					? speakers[i] !== undefined && speakers[i] === speakers[i + 1]
+					: false;
+				cursor += sameSpeaker ? sameSpeakerGapFrames : gapFrames;
+			}
 		}
 	}
 
@@ -1061,6 +1305,7 @@ export async function renderAudiobookMix(
 		{
 			speakers: segmentSpeakers,
 			sameSpeakerGapFrames: Math.round(gapFrames * AUDIOBOOK_SAME_SPEAKER_GAP_RATIO),
+			titleParagraphIndex: options.titleParagraphIndex,
 		},
 	);
 	const totalFrames = timeline.totalFrames;
@@ -1094,18 +1339,37 @@ export async function renderAudiobookMix(
 			// 只使用 sounddino 真实音效：无地址或加载失败的轨道直接跳过（静默）
 			const remoteUrl = track.remote?.url;
 			if (!remoteUrl || track.volume <= 0 || end <= start) continue;
-			let ambienceSamples = sampleCache.get(remoteUrl);
+			// 需加载到裁剪终点，避免素材超过 12 秒时选区被截断
+			const trimEndSeconds = resolveTrackTrimRange(
+				track.remote?.duration ?? 0,
+				track.trimStart,
+				track.trimEnd,
+			).end;
+			const sampleKey = `${remoteUrl}@${Math.max(12, trimEndSeconds)}`;
+			let ambienceSamples = sampleCache.get(sampleKey);
 			if (!ambienceSamples) {
 				try {
-					ambienceSamples = await loadRemoteSfxSamples(remoteUrl, rate, 12);
+					ambienceSamples = await loadRemoteSfxSamples(remoteUrl, rate, Math.max(12, trimEndSeconds));
 				} catch {
 					continue;
 				}
-				sampleCache.set(remoteUrl, ambienceSamples);
+				sampleCache.set(sampleKey, ambienceSamples);
 			}
 			const volume = Math.min(1, Math.max(0, track.volume));
 			const fadeIn = Math.max(0, track.fadeIn);
 			const fadeOut = Math.max(0, track.fadeOut);
+			// 只取用音频素材的裁剪区间（合并音效中截取其中一段），不足时在该区间内循环
+			const trim = resolveTrackTrimRange(ambienceSamples.length / rate, track.trimStart, track.trimEnd);
+			const sourceStart = Math.min(
+				ambienceSamples.length - 1,
+				Math.max(0, Math.round(trim.start * rate)),
+			);
+			const sourceEnd = Math.min(
+				ambienceSamples.length,
+				Math.max(sourceStart + 1, Math.round(trim.end * rate)),
+			);
+			const sourceLength = sourceEnd - sourceStart;
+			if (sourceLength <= 0) continue;
 			const limit = Math.min(totalFrames, end);
 			for (let frame = start; frame < limit; frame += 1) {
 				const elapsed = (frame - start) / rate;
@@ -1114,7 +1378,7 @@ export async function renderAudiobookMix(
 				const remaining = (end - frame) / rate;
 				if (fadeOut > 0 && remaining < fadeOut) gain *= Math.max(0, remaining / fadeOut);
 				if (gain <= 0) continue;
-				const sample = ambienceSamples[(frame - start) % ambienceSamples.length] * gain;
+				const sample = ambienceSamples[sourceStart + ((frame - start) % sourceLength)] * gain;
 				left[frame] += sample;
 				right[frame] += sample;
 			}

@@ -190,10 +190,10 @@ export function ReaderPanel({
 	useEffect(() => {
 		const container = containerRef.current;
 		if (container && readingMode) {
-			container.style.setProperty('--line-height', `${lineSpacing}px`);
-			container.style.setProperty('--font-size', `${fontSize}px`);
-			container.style.setProperty('--text-indent', `${paragraphIndent}em`);
-			container.style.setProperty('--text-color', readingTextColor || READING_TEXT_COLOR_DEFAULT);
+			container.style.setProperty('--reader-line-height', `${lineSpacing}px`);
+			container.style.setProperty('--reader-font-size', `${fontSize}px`);
+			container.style.setProperty('--reader-text-indent', `${paragraphIndent}em`);
+			container.style.setProperty('--reader-text-color', readingTextColor || READING_TEXT_COLOR_DEFAULT);
 		}
 	}, [lineSpacing, fontSize, paragraphIndent, readingTextColor, readingMode]);
 
@@ -341,6 +341,7 @@ export function ReaderPanel({
 			setShowBridgePreview(true);
 			useUIStore.getState().showToast(`衔接段落生成完成，${result.length} 字符`, "success");
 		} catch (err) {
+			logger.errorGeneric("[ReaderPanel]", "生成衔接段落失败:", err);
 			useUIStore.getState().showToast("生成衔接段落失败: " + (err instanceof Error ? err.message : String(err)), "error");
 		} finally {
 			setIsGeneratingBridge(false);

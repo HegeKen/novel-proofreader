@@ -82,12 +82,29 @@
 	background: var(--accent);
 }
 
+.novel-card-cover {
+	width: 30px;
+	height: 42px;
+	flex: none;
+	object-fit: cover;
+	border-radius: var(--r-xs);
+	border: 1px solid var(--line);
+	background: var(--surface-2);
+}
+
 .novel-card-main {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
 	min-width: 0;
 	flex: 1;
+}
+
+.novel-card-title-row {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	min-width: 0;
 }
 
 .novel-card-name {
@@ -97,6 +114,22 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	min-width: 0;
+}
+
+.novel-card-status {
+	flex: none;
+	padding: 0 var(--sp-1);
+	border-radius: var(--r-xs);
+	border: 1px solid var(--line);
+	font-size: var(--fs-2xs);
+	line-height: 1.5;
+	color: var(--fg-3);
+}
+
+.novel-card-status.is-completed {
+	border-color: var(--green);
+	color: var(--green);
 }
 
 .novel-card-meta {
@@ -127,7 +160,82 @@
 	transition: opacity var(--duration) var(--ease);
 }
 
+.novel-card-update-mark {
+	color: var(--yellow);
+}
+
+.novel-update-preview {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+}
+
+.novel-update-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+}
+
+.novel-update-stat {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px var(--sp-2);
+	border-radius: var(--r-full);
+	border: 1px solid var(--line);
+	font-size: var(--fs-xs);
+	color: var(--fg-2);
+}
+
+.novel-update-stat.is-added {
+	color: var(--green);
+	border-color: var(--green);
+}
+
+.novel-update-stat.is-modified {
+	color: var(--yellow);
+	border-color: var(--yellow);
+}
+
+.novel-update-stat.is-removed {
+	color: var(--red);
+	border-color: var(--red);
+}
+
+.novel-update-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+}
+
+.novel-update-group-title {
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+}
+
+.novel-update-group-list {
+	margin: 0;
+	padding: var(--sp-2);
+	list-style: none;
+	max-height: 120px;
+	overflow-y: auto;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	font-size: var(--fs-xs);
+	color: var(--fg-2);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.novel-update-group-list li {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .novel-card:hover .novel-card-actions,
+.novel-card:focus-within .novel-card-actions,
 .novel-card.is-active .novel-card-actions {
 	opacity: 1;
 }

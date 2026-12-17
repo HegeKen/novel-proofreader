@@ -7,6 +7,7 @@ import { useLocalModelStore } from "../stores/localModelStore";
 import { Icons } from "./Icons";
 import { Modal } from "./Modal";
 import type { ModelSource } from "../types";
+import { getBuildTarget } from "../lib/backend/runtime";
 
 interface Props {
 	open: boolean;
@@ -22,6 +23,8 @@ export function FirstRunGuideModal({ open, onClose, onOpenConfig }: Props) {
 	const downloadBuiltinModel = useLocalModelStore((s) => s.downloadBuiltinModel);
 	const listenDownloadProgress = useLocalModelStore((s) => s.listenDownloadProgress);
 	const [downloading, setDownloading] = useState(false);
+	/** Web 端无法加载本地模型，仅展示云端 API */
+	const isWebBuild = getBuildTarget() === "web";
 
 	// 打开时拉取系统资源信息（磁盘空间 / 内存 / 推荐模型）
 	useEffect(() => {
@@ -59,14 +62,14 @@ export function FirstRunGuideModal({ open, onClose, onOpenConfig }: Props) {
 	};
 
 	return (
-		<Modal open onClose={onClose} title="欢迎使用 AI 排版校对助手" icon={<Icons.sparkles size={16} />}>
+		<Modal open onClose={onClose} title="欢迎使用 AI 排版校对助手" icon={<Icons.sparkles size={16} />} size="lg">
 			<div className="guide-body">
 				<p className="ui-dialog-description">
 					校对功能由大语言模型驱动，请选择模型来源（之后可随时在「设置 → AI 配置」中更改）。
 				</p>
 
 				{/* 系统资源检测 */}
-				{sys && (
+				{!isWebBuild && sys && (
 					<div className="guide-system-info">
 						<Icons.monitor size={14} />
 						<span>
@@ -99,43 +102,47 @@ export function FirstRunGuideModal({ open, onClose, onOpenConfig }: Props) {
 					</button>
 
 					{/* 本地外部服务 */}
-					<button
-						type="button"
-						className="guide-option-btn"
-						onClick={() => handleChoose("local-external")}
-					>
-						<span className="guide-option-icon"><Icons.server size={16} /></span>
-						<span className="guide-option-text">
-							<span className="guide-option-title">本地外部服务（Ollama / LM Studio）</span>
-							<span className="guide-option-hint">
-								零支出、数据不离开本机，需先安装并启动服务
+					{!isWebBuild && (
+						<button
+							type="button"
+							className="guide-option-btn"
+							onClick={() => handleChoose("local-external")}
+						>
+							<span className="guide-option-icon"><Icons.server size={16} /></span>
+							<span className="guide-option-text">
+								<span className="guide-option-title">本地外部服务（Ollama / LM Studio）</span>
+								<span className="guide-option-hint">
+									零支出、数据不离开本机，需先安装并启动服务
+								</span>
 							</span>
-						</span>
-						<Icons.chevronRight size={15} className="guide-option-arrow" />
-					</button>
+							<Icons.chevronRight size={15} className="guide-option-arrow" />
+						</button>
+					)}
 
 					{/* 内置模型 */}
-					<button
-						type="button"
-						className="guide-option-btn"
-						onClick={handleDownloadRecommended}
-						disabled={!recommended || diskLow || downloading}
-					>
-						<span className="guide-option-icon"><Icons.downloadCloud size={16} /></span>
-						<span className="guide-option-text">
-							<span className="guide-option-title">
-								下载内置模型{recommended && `（${recommended.name}，约 ${(recommended.size_mb / 1024).toFixed(1)} GB）`}
+					{!isWebBuild && (
+						<button
+							type="button"
+							className="guide-option-btn"
+							onClick={handleDownloadRecommended}
+							disabled={!recommended || diskLow || downloading}
+						>
+							<span className="guide-option-icon"><Icons.downloadCloud size={16} /></span>
+							<span className="guide-option-text">
+								<span className="guide-option-title">
+									下载内置模型{recommended && `（${recommended.name}，约 ${(recommended.size_mb / 1024).toFixed(1)} GB）`}
+								</span>
+								<span className="guide-option-hint">
+									{downloading
+										? `下载中 ${builtin.downloading[recommended?.id ?? ""] ?? 0}%…`
+										: diskLow
+											? "磁盘空间不足"
+											: "完全离线可用，需重新编译启用推理引擎"}
+								</span>
 							</span>
-							<span className="guide-option-hint">
-								{downloading
-									? `下载中 ${builtin.downloading[recommended?.id ?? ""] ?? 0}%…`
-									: diskLow
-										? "磁盘空间不足"
-										: "完全离线可用，需重新编译启用推理引擎"}
-							</span>
-						</span>
-						<Icons.chevronRight size={15} className="guide-option-arrow" />
-					</button>
+							<Icons.chevronRight size={15} className="guide-option-arrow" />
+						</button>
+					)}
 				</div>
 			</div>
 		</Modal>

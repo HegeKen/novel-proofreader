@@ -3,6 +3,11 @@
 // 目录文件不再随仓库分发，由用户点击「获取音效库」后抓取并保存到本地数据目录
 // ============================================================
 import { invoke } from "@tauri-apps/api/core";
+import { useSyncExternalStore } from "react";
+import { logger } from "./logger";
+
+/** 音效最短可用时长（秒）：不足 1 秒的音频在试听/循环时会频繁重复，统一过滤并拒绝加入音轨 */
+export const MIN_SFX_DURATION = 1;
 
 /** 音效分类元信息 */
 export interface SfxCategoryMeta {
@@ -60,6 +65,87 @@ export interface SfxSound {
 	author?: string;
 	/** 原站详情页地址，便于核对授权与出处 */
 	pageUrl?: string;
+	/** 是否已下载到本地缓存 */
+	downloaded?: boolean;
+	/** 已下载音效的本地存储地址 */
+	storagePath?: string;
+}
+
+/** 已下载音效的缓存条目 */
+export interface SfxCacheEntry {
+	url: string;
+	file: string;
+	/** 本地存储地址（绝对路径） */
+	path: string;
+	size: number;
+	downloadedAt: number;
+}
+
+/** 已下载音效缓存索引：URL → 缓存条目 */
+const downloadInfo = new Map<string, SfxCacheEntry>();
+let downloadIndexPromise: Promise<void> | null = null;
+let downloadVersion = 0;
+const downloadListeners = new Set<() => void>();
+
+async function ensureDownloadIndex(force = false): Promise<void> {
+	if (force) downloadIndexPromise = null;
+	if (!downloadIndexPromise) {
+		downloadIndexPromise = invoke<SfxCacheEntry[]>("sfx_cache_list")
+			.then((entries) => {
+				downloadInfo.clear();
+				entries.forEach((entry) => downloadInfo.set(entry.url, entry));
+			})
+			.catch((error) => {
+				logger.warn("[SFX]", "读取已下载音效索引失败:", error);
+				downloadIndexPromise = null;
+			});
+	}
+	await downloadIndexPromise;
+}
+
+function applyDownloadInfo(sound: SfxSound): void {
+	const entry = downloadInfo.get(sound.url);
+	sound.downloaded = Boolean(entry);
+	sound.storagePath = entry?.path;
+}
+
+/** 读取音效的已下载标记与本地存储地址 */
+export function resolveSfxDownload(sound: SfxSound): {
+	downloaded: boolean;
+	storagePath?: string;
+} {
+	if (sound.source === "local") {
+		return { downloaded: true, storagePath: sound.url };
+	}
+	const entry = downloadInfo.get(sound.url);
+	if (entry) return { downloaded: true, storagePath: entry.path };
+	return { downloaded: Boolean(sound.downloaded), storagePath: sound.storagePath };
+}
+
+/** 订阅已下载标记变化，返回取消订阅函数 */
+export function subscribeSfxDownloads(listener: () => void): () => void {
+	downloadListeners.add(listener);
+	return () => downloadListeners.delete(listener);
+}
+
+/** 已下载标记版本号（组件订阅后，音效下载完成会自动刷新） */
+export function useSfxDownloadVersion(): number {
+	return useSyncExternalStore(
+		(listener) => subscribeSfxDownloads(listener),
+		() => downloadVersion,
+		() => downloadVersion,
+	);
+}
+
+async function refreshDownloadInfo(url: string): Promise<void> {
+	await ensureDownloadIndex(true);
+	for (const sounds of loadedCategorySounds) {
+		for (const sound of sounds) {
+			if (sound.url === url) applyDownloadInfo(sound);
+		}
+	}
+	downloadVersion += 1;
+	downloadListeners.forEach((listener) => listener());
 }
 
 /** 本地音效库状态 */
@@ -133,22 +219,30 @@ export function loadSfxIndex(): Promise<SfxCategoryMeta[]> {
 }
 
 const categoryCache = new Map<string, Promise<SfxSound[]>>();
+/** 已解析的分类音效对象引用，下载后同步其已下载标记 */
+const loadedCategorySounds: SfxSound[][] = [];
 
 /** 加载指定分类的全部音效（首次加载后缓存） */
 export function loadSfxCategory(file: string): Promise<SfxSound[]> {
 	const cached = categoryCache.get(file);
 	if (cached) return cached;
 	const promise = readLibraryFile<{ items: SfxItemTuple[] }>(file)
-		.then((data) =>
-			data.items.map(([id, name, url, duration, bitrate, downloads]) => ({
-				id,
-				name,
-				url,
-				duration,
-				bitrate,
-				downloads,
-			})),
-		)
+		.then(async (data) => {
+			await ensureDownloadIndex();
+			const sounds = data.items
+				.map(([id, name, url, duration, bitrate, downloads]) => ({
+					id,
+					name,
+					url,
+					duration,
+					bitrate,
+					downloads,
+				}))
+				.filter((sound) => sound.duration >= MIN_SFX_DURATION);
+			sounds.forEach(applyDownloadInfo);
+			loadedCategorySounds.push(sounds);
+			return sounds;
+		})
 		.catch((error) => {
 			categoryCache.delete(file);
 			throw error;
@@ -161,6 +255,9 @@ export function loadSfxCategory(file: string): Promise<SfxSound[]> {
 export function resetSfxLibraryCache(): void {
 	indexPromise = null;
 	categoryCache.clear();
+	loadedCategorySounds.length = 0;
+	downloadInfo.clear();
+	downloadIndexPromise = null;
 }
 
 /** 查询本地音效库状态 */
@@ -238,7 +335,7 @@ export async function searchSfx(
 	const ordered = primary
 		? [primary, ...index.filter((item) => item.id !== primary).map((item) => item.id)]
 		: index.map((item) => item.id);
-	const minDuration = options.minDuration ?? 0;
+	const minDuration = Math.max(MIN_SFX_DURATION, options.minDuration ?? 0);
 
 	let best: { sound: SfxSound; score: number } | null = null;
 	for (const categoryId of ordered) {
@@ -276,8 +373,9 @@ export async function searchSfxList(query: string, limit = 40): Promise<SfxSound
 				const score = scoreSound(sound, keywords, 0);
 				if (score > 0) scored.push({ sound, score });
 			}
-		} catch {
+		} catch (error) {
 			// 单个分类加载失败不影响其余分类的检索结果
+			logger.warn("[SFX]", `音效分类「${meta.name}」加载失败:`, error);
 		}
 	}
 	return scored
@@ -296,6 +394,10 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 /** 通过 Rust 侧代理拉取远程音频（绕过 WebView CORS） */
 async function fetchSfxArrayBuffer(url: string): Promise<ArrayBuffer> {
 	const base64 = await invoke<string>("audiobook_fetch_sfx", { url });
+	// 远程音效首次拉取后会写入本地缓存，同步已下载标记与存储地址
+	if (url.startsWith("http")) {
+		await refreshDownloadInfo(url).catch(() => undefined);
+	}
 	return base64ToArrayBuffer(base64);
 }
 
@@ -332,8 +434,12 @@ export async function loadRemoteSfxSamples(
 	url: string,
 	sampleRate: number,
 	targetSeconds = 12,
+	loop = true,
 ): Promise<Float32Array> {
 	const buffer = await decodeRemoteSfx(url, sampleRate);
+	if (buffer.duration < MIN_SFX_DURATION) {
+		throw new Error(`音频不足 ${MIN_SFX_DURATION} 秒，已忽略`);
+	}
 	const channels = buffer.numberOfChannels;
 	const source = buffer.getChannelData(0);
 	const second = channels > 1 ? buffer.getChannelData(1) : null;
@@ -341,20 +447,22 @@ export async function loadRemoteSfxSamples(
 	const length = Math.min(source.length, target);
 	if (length <= 0) throw new Error("音效内容为空");
 
-	const loop = new Float32Array(length);
+	const mono = new Float32Array(length);
 	for (let i = 0; i < length; i += 1) {
-		loop[i] = second ? (source[i] + second[i]) * 0.5 : source[i];
+		mono[i] = second ? (source[i] + second[i]) * 0.5 : source[i];
 	}
+	// 试听等不循环场景只播放一遍，不重复填充
+	if (!loop) return mono;
+
 	// 循环点交叉淡化：尾段与首段混合
 	const fade = Math.min(Math.floor(sampleRate * 0.02), Math.floor(length / 4));
 	for (let i = 0; i < fade; i += 1) {
 		const ratio = i / fade;
-		loop[length - fade + i] =
-			loop[length - fade + i] * (1 - ratio) + loop[i] * ratio;
+		mono[length - fade + i] = mono[length - fade + i] * (1 - ratio) + mono[i] * ratio;
 	}
 
 	const output = new Float32Array(target);
-	for (let i = 0; i < target; i += 1) output[i] = loop[i % length];
+	for (let i = 0; i < target; i += 1) output[i] = mono[i % length];
 	return output;
 }
 

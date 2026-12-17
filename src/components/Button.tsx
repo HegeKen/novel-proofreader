@@ -2,9 +2,11 @@
 // 响应式按钮 — 移动端自动收敛为图标按钮
 // 变体由 ui/button（CVA）统一管理
 // ============================================================
+import { useContext } from "react";
 import type { ReactNode, ButtonHTMLAttributes } from "react";
 import { useMobile } from "../hooks/useMobile";
 import { Button as UiButton } from "./ui/button";
+import { DialogFooterContext } from "./ui/dialog";
 import { cn } from "../utils/cn";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -29,18 +31,23 @@ export function Button({
 	...props
 }: ButtonProps) {
 	const { isMobile } = useMobile();
-	const shouldHideText = hideText ?? (isMobile && !showText);
+	const inDialogFooter = useContext(DialogFooterContext);
+	const shouldHideText = hideText ?? (isMobile && !showText && !inDialogFooter);
+	const showLabel = Boolean(children) && !shouldHideText;
 	const uiVariant = variant === "default" ? "primary" : variant;
+	// 图标态（文字被隐藏）时补可访问名称；调用方显式传入的 aria-label 优先
+	const iconOnlyLabel = !showLabel && typeof children === "string" ? children : undefined;
 
 	return (
 		<UiButton
 			variant={uiVariant}
 			size={size}
-			className={cn(!children && "ui-btn--icon", className)}
+			className={cn(!showLabel && "ui-btn--icon", className)}
+			aria-label={props["aria-label"] ?? iconOnlyLabel}
 			{...props}
 		>
 			{icon}
-			{children && !shouldHideText && <span className="ui-btn-label">{children}</span>}
+			{showLabel && <span className="ui-btn-label">{children}</span>}
 		</UiButton>
 	);
 }

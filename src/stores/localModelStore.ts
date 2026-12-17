@@ -271,8 +271,9 @@ export const useLocalModelStore = create<LocalModelStore>()(
 				});
 				return true;
 			}
-		} catch {
+		} catch (err) {
 			// 推理失败
+			logger.warn("[LocalModel] 推理测试失败:", err);
 		}
 
 		set({
@@ -358,7 +359,8 @@ export const useLocalModelStore = create<LocalModelStore>()(
 			});
 			await get().refreshBuiltinStatus();
 			return true;
-		} catch {
+		} catch (err) {
+			logger.errorGeneric("[LocalModel] 加载内置模型失败:", modelId, err);
 			return false;
 		} finally {
 			set({ builtin: { ...get().builtin, loading: false } });
@@ -369,8 +371,8 @@ export const useLocalModelStore = create<LocalModelStore>()(
 		if (!isTauri()) return;
 		try {
 			await invoke("llm_unload_model");
-		} catch {
-			// 忽略
+		} catch (err) {
+			logger.errorGeneric("[LocalModel] 卸载内置模型失败:", err);
 		}
 		await get().refreshBuiltinStatus();
 	},
@@ -379,8 +381,8 @@ export const useLocalModelStore = create<LocalModelStore>()(
 		if (!isTauri()) return;
 		try {
 			await invoke("llm_delete_model", { modelId });
-		} catch {
-			// 忽略
+		} catch (err) {
+			logger.errorGeneric("[LocalModel] 删除内置模型失败:", modelId, err);
 		}
 		await get().refreshBuiltinStatus();
 	},

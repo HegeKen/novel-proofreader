@@ -722,7 +722,7 @@
 }
 
 /* ── 响应式：平板 ───────────────────────────────────────── */
-@media (max-width: 900px) {
+@media (max-width: 1280px) {
 	.home-main {
 		gap: var(--sp-12);
 		padding: var(--sp-10) var(--sp-4) var(--sp-16);
@@ -759,7 +759,7 @@
 }
 
 /* ── 响应式：手机（单列）────────────────────────────────── */
-@media (max-width: 600px) {
+@media (max-width: 640px) {
 	.home-topbar {
 		padding: var(--safe-top) var(--sp-4) 0;
 	}

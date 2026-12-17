@@ -16,7 +16,7 @@ alwaysApply: true
 - **框架**: React 19 + TypeScript（严格模式）
 - **构建**: Vite 8
 - **状态管理**: Zustand 5（含 persist 中间件）
-- **样式**: Tailwind CSS 4 + 全局 App.css（CSS 变量驱动）
+- **样式**: 分层 CSS（`design-tokens.css` 单一令牌源 + `primitives.css` 的 `ui-*` 原语 + 各功能 css），深浅双主题；禁止裸色值与玻璃/渐变
 - **桌面壳**: Tauri 2
 - **图标**: lucide-react（统一通过 `src/components/Icons.tsx` 导出）
 - **测试**: Vitest 4 + Testing Library
@@ -57,44 +57,67 @@ alwaysApply: true
 - 选择器用法：`useNovelStore((s) => s.novels)`，避免整 store 订阅
 - 跨 store 调用用 `useXxxStore.getState()`（非 React 上下文内）
 
-# 设计系统（Apple Liquid Glass）
+# 设计系统（统一设计语言）
 
-## CSS 变量
+## 单一来源与底线
 
-所有颜色、圆角、阴影、过渡必须使用 `:root` 定义的 CSS 变量，禁止硬编码：
+- 唯一令牌源：`src/styles/design-tokens.css`。颜色、字号、间距、圆角、阴影、层级、动效一律引用变量；**禁止裸十六进制色值、裸圆角 px、裸 `rgba()`**。
+- 视觉基调：**极简中性**，深色为默认主题，`[data-theme="light"]` 为亮色主题。**禁止玻璃模糊、渐变、发光（glow）**；层级靠边框与面层区分，阴影仅用于浮层。
+- 旧版「Apple Liquid Glass」规范已废弃：不再使用 `.btn` / `.config-modal` 玻璃态、`--glass-*` 背景、10/14/20/28px 大圆角。
 
-- 颜色：`--accent`、`--text-primary`、`--text-secondary`、`--text-muted`、`--red`、`--green`、`--yellow`
-- 背景：`--bg-surface`、`--bg-raised`、`--bg-hover`、`--glass-bg`、`--glass-bg-strong`
-- 边框：`--border`、`--border-strong`、`--glass-border`
-- 圆角：`--r-xs`(6px) / `--r-sm`(10px) / `--r-md`(14px) / `--r-lg`(20px) / `--r-xl`(28px)
-- 阴影：`--shadow-sm` / `--shadow-md` / `--shadow-lg` / `--shadow-glow`
-- 过渡：`var(--duration) var(--ease)`
+## 令牌速查
+
+- 面层与前景：`--bg`、`--surface` / `--surface-2` / `--surface-3` / `--surface-hover` / `--surface-active`、`--fg` / `--fg-2` / `--fg-3`；描边 `--line` / `--line-strong`。
+- 强调与语义：`--accent`（`--accent-hover` / `--accent-soft` / `--accent-line`）、`--red` / `--green` / `--yellow`。校对错误按类型用 `--error-typo` / `--error-format` / `--error-grammar` / `--error-punctuation` / `--error-variant` / `--error-network`。
+- 圆角阶梯：`--r-xs` 4 / `--r-sm` 6 / `--r-md` 8 / `--r-lg` 12 / `--r-xl` 16 / `--r-xxl` 20 / `--r-full` 9999。
+- 字体：`--font-ui`（系统字体 + Noto Sans SC / PingFang SC）、`--font-reading`（Songti SC / Noto Serif SC）、`--font-mono`；字号 `--fs-2xs` … `--fs-7xl`。
+- 间距：`--sp-1` … `--sp-24`（以 4 的倍数为主）；控件高 `--control-h-sm/md/lg`；顶栏 `--header-h`（52px）；移动导航 `--mobile-nav-h`。
+- 层级与浮层：`--z-ground` … `--z-max`；遮罩 `--scrim-*`；安全区 `--safe-top` / `--safe-bottom`。
+- 动效：`--duration`（140ms）/ `--duration-slow`（220ms），缓动 `--ease`。
+
+## 兼容别名（待迁移）
+
+- `design-tokens.css` 末尾「兼容别名」区共 **59 个**（如 `--glass-bg`、`--accent-gradient`、`--text-primary`、`--bg-surface`、`--border`、`--danger`），仅供历史代码读取。
+- **新代码禁止引用兼容别名**，一律使用上面的新语义令牌；改动到相关样式时顺手替换为新名，逐步清空该区。
+- 迁移现状：59 个中 **53 个已零引用可直接删除**；仍被引用的 6 个是 `--on-accent`、`--text-color`、`--toast-color`、`--text-indent`、`--line-height`、`--font-size`（后 3 个由 `ReaderPanel` 动态写入阅读容器，须连同组件一起改）。完整清单见 `design-tokens.css` 的「兼容别名」区块。
 
 ## 组件结构约定
 
-### 弹窗（Modal）
+- 优先复用 `src/components/ui/` 下的 Radix 原语（CVA 管理变体），不要新造 `.btn` / `.config-modal` 等旧玻璃类名。
+- 按钮：`ui-btn` + `ui-btn--primary` / `--outline` / `--ghost` / `--danger` / `--icon`，尺寸 `--sm` / `--lg`；图标 `<Icons.xxx size={16} />`，新增图标先在 `Icons.tsx` 注册。
+- **按钮跨端显示约定（唯一标准，见设计稿画板⑥）**：
+  - 桌面端 / Web 端：按钮一律 **图标 + 文字并排**，图标在左、文字在右；入口裁剪只影响「有哪些按钮」，不改变按钮形态。
+  - 移动端（≤640px）：常规按钮默认 **只显示图标**，用 `ui-btn--icon`（触控区 ≥44px），必须提供 `aria-label` / `title` 作为可访问名称。
+  - 唯一例外：**底部 Tab** 必须图标 + 文字同时显示（文案 ≤4 字，选中态 `--accent`，叠加 `--safe-bottom`）。
+  - 关闭 / 刷新 / 更多等明确的图标工具按钮，三端均可保持纯图标；除此之外不得在移动端省略按钮文字。
+- 弹窗：统一用 `<Dialog>`（`components/ui/dialog.tsx`，`Modal` 仅为其别名；底层 Radix 提供焦点陷阱/Esc/滚动锁/ARIA）。结构固定为 `ui-overlay`（scrim 遮罩）+ `ui-dialog--{size}` + `ui-dialog-header`（52px）/ `ui-dialog-body` / `ui-dialog-footer`（60px）+ `ui-dialog-close`，**无玻璃态、无背景模糊**。`footerAlign="between"` 时用 `ui-dialog-footer--split`（辅助操作在左、主操作在右）；长表单/全屏弹窗 `bodyClassName="ui-dialog-body--flush"` 去掉内边距。
+- 弹窗尺寸档（唯一标准，见设计稿画板⑤）：`sm` 400px（确认/提示）、`md` 520px（表单/选择器）、`lg` 720px（默认值，设置/常规）、`xl` 980px（对比/管理）、`full` `calc(100vw − 32px)`（角色扮演/沉浸）。宽度用 `min(档位宽, calc(100vw − 32px))`；高度上限含 `--safe-top` / `--safe-bottom`。**新建弹窗须显式传 `size`，不得依赖默认 lg。**
+- 现有 14 个业务弹窗归位：sm=`ConfirmModal`/`ModelLoadPromptModal`/`RoleplayProfileModal`；md=`WordReplacementModal`/`CJKVariantsModal`/`ServerFilePickerModal`；lg=`ConfigModal`/`NovelEventModal`/`FirstRunGuideModal`/`AudiobookDraftModal`；xl=`DiffModal`/`SfxLibraryManagerModal`；full=`RoleplayModal`/`AudiobookAmbienceModal`。`Modal.tsx` 只是 `Dialog` 的通用外壳别名，新弹窗直接用它即可，不要另起一套 overlay 样式。
+- 移动端弹窗（≤640px）：宽度 `calc(100vw − 32px)`，叠加安全区；底部按钮 ≥44px，窄屏占满整行；长表单改全屏 sheet（头部固定、主体滚动、底部操作吸底）。
+- 卡片与空态：`ui-card` / `ui-card-header` / `ui-card-body`、`ui-empty` 系列；表单用 `ui-field` / `ui-input` / `ui-textarea`。
+- 面板（Panel）：`tts-panel`、`reading-settings-panel` 等沿用 `.panel-header` + `.panel-title` + `.panel-body` + `.close-btn`，但样式只引用令牌。
+- 浮动操作按钮（FAB）：当前为 `.roleplay-picker-fab`（右下角，`--z-elevated`）；移动端底部偏移须叠加 `--safe-bottom`，触控区 ≥44px。旧的 `character-actions-fab-wrapper` 已无对应样式。
+- 移动端：触控区 ≥44px；所有底部浮层与导航必须叠加 `--safe-bottom`。
 
-统一结构，保持一致性：
+## 三端设计稿规范
 
-- 外层遮罩：`.modal-overlay` 或 `.diff-overlay` 等
-- 内层容器：`.config-modal` / `character-settings-modal` / `novel-event-modal`（700px 宽，玻璃态）
-- 头部：`.config-header` 包含 `.config-title`（带 `.title-icon`）和 `.close-btn`
-- 内容区：`.config-body`
+统一外壳 = 顶栏 + 工作区；三端只裁剪布局与入口，不换配色、字体、圆角。设计源文件：https://ardot.tencent.com/file/758603901994529 （桌面 / Web / 移动 / 令牌规范 / 弹窗体系 / 按钮规范六画板，深浅双主题已验证）；PNG 快照与说明落盘在 `docs/design/`（`README.md` + 01–07，团队可直接查阅）。弹窗体系规范见画板⑤，含 5 档尺寸、结构解剖与全部 14 个业务弹窗归位；按钮跨端显示约定见画板⑥。
 
-### 按钮
+| 端 | 布局 | 特有处理 |
+|---|---|---|
+| 桌面端 | 1440×900：顶栏 + 小说/章节/阅读/校对四区；侧栏宽 `--sidebar-novel-w` / `--sidebar-chapter-w` / `--aside-w` | 完整导出 EPUB、存回原文件、有声书、角色扮演入口 |
+| Web 端 | 1280×900：浏览器内同款外壳（顶栏 48px） | 原生文件对话框改为「从服务器目录导入」弹窗（路径列表 + 取消/导入）；隐藏桌面专有入口 |
+| 移动端 | 390×844 ×2：单栏 + 五 Tab 底部导航（`--mobile-nav-h`） | 小说列表页（FAB + 进度卡）；阅读/校对上下分栏，五 Tab 中「阅读」高亮；常规按钮仅图标，底部 Tab 图标+文字 |
 
-- 统一使用 `:where()` 中的 class（如 `.btn`、`.btn-primary`、`.btn-secondary`、`.close-btn`）
-- 主操作用 `.btn-primary`，次要用 `.btn-secondary`
-- 按钮内图标用 `<Icons.xxx size={16} />`
-- 图标统一从 `Icons.tsx` 导出，新增图标先在 `Icons.tsx` 注册
+- 阅读区用 `--font-reading`，15px / 30px 行高；界面用 `--font-ui`，13/14px。
+- 校对错误卡按红/黄/蓝/绿/紫语义色分级：卡片面层 `--surface-2` + `--r-sm`，左侧色条标类型，标题用对应错误语义色。
 
-### 浮动操作按钮（FAB）
+## 断点阶梯（唯一标准）
 
-- 角色操作类按钮放在屏幕右下角 `character-actions-fab-wrapper`（`position: fixed; bottom: 24px; right: 24px; z-index: 100`）
-
-### 面板（Panel）
-
-- `tts-panel`、`reading-settings-panel` 等使用统一结构：`.panel-header` + `.panel-title` + `.panel-body` + `.close-btn`
+- `sm = 640px`（手机单列）、`md = 960px`（移动端上界，进入平板/桌面多栏）、`lg = 1280px`（平板上界，进入完整桌面四栏）。
+- TS 唯一来源：`src/utils/mobile.ts` 的 `BREAKPOINTS`；`isMobileDevice()` ≤960、`isTabletDevice()` 961–1280、`getDeviceType()` 三段式。
+- CSS `@media` 只允许 640 / 960 / 1280 三档；`min-width: 961px` 仅作 md 的反向条件。禁止再出现 480 / 600 / 900 等散值。
+- 改断点必须同步 `BREAKPOINTS` 与全部 CSS 媒体查询，并回归三端布局。
 
 # 日志规范
 

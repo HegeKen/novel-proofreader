@@ -56,10 +56,10 @@ const HomePage = lazy(() => import("./components/HomePage").then(m => ({ default
 const ServerFilePickerModal = lazy(() => import("./components/ServerFilePickerModal").then(m => ({ default: m.ServerFilePickerModal })));
 
 type RightTab = "proofread" | "task";
-type MobileTab = "novels" | "chapters" | "reader" | "task" | "settings" | "roleplay" | "audiobook";
+type MobileTab = "novels" | "chapters" | "reader" | "task" | "more" | "settings" | "roleplay" | "audiobook";
 
-/** 真实页面级 tab（roleplay / audiobook 为浮层面板，不进入返回历史） */
-const REAL_MOBILE_TABS: MobileTab[] = ["novels", "chapters", "reader", "task", "settings"];
+/** 真实页面级 tab（含更多 / 配音 / 角色扮演，均进入返回历史） */
+const REAL_MOBILE_TABS: MobileTab[] = ["novels", "chapters", "reader", "task", "more", "settings", "roleplay", "audiobook"];
 
 const VISITED_KEY = "proofreader_has_visited";
 
@@ -129,8 +129,6 @@ export default function App() {
 	const mobileTabRef = useRef<MobileTab>("novels");
 	/** 页面级 tab 历史，用于逐级返回 */
 	const mobileTabHistoryRef = useRef<MobileTab[]>([]);
-	/** 打开有声书 / 角色扮演面板前的 tab，关闭时回到该 tab */
-	const panelReturnTabRef = useRef<MobileTab>("reader");
 	/** 上次按返回键的时间，用于双击退出 */
 	const lastBackAtRef = useRef(0);
 
@@ -356,6 +354,11 @@ export default function App() {
 			if (params.chapter !== undefined && params.chapter >= 0) {
 				logger.info('[App]', `trySelect: 设置初始章节 ${params.chapter}`);
 				setCurrentChapterIndex(params.chapter);
+			} else {
+				// URL 未指定章节时恢复该小说的阅读进度，无进度则回到第一章
+				const progress = useReadingProgressStore.getState().getReadingProgress(novel.id);
+				logger.info('[App]', `trySelect: 未指定章节，恢复章节 ${progress ? progress.currentChapterIndex : 0}`);
+				setCurrentChapterIndex(progress ? progress.currentChapterIndex : 0);
 			}
 			if (params.readingMode === "true") {
 				setReadingMode(true);
@@ -511,11 +514,17 @@ export default function App() {
 		};
 
 		const data = buildEpub(novel.name, epubChapters, appendix, novel.language);
-		const result = await exportBinaryToFile(data, `${novel.name}.epub`, "EPUB Files", "epub");
-		if (result === "success") {
-			useUIStore.getState().showToast("EPUB 已导出", "success");
-		} else if (result === "fallback") {
-			useUIStore.getState().showToast("EPUB 已下载！", "success");
+		try {
+			const result = await exportBinaryToFile(data, `${novel.name}.epub`, "EPUB Files", "epub");
+			if (result === "success") {
+				useUIStore.getState().showToast("EPUB 已导出", "success");
+			} else if (result === "fallback") {
+				useUIStore.getState().showToast("EPUB 已下载！", "success");
+			}
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			logger.errorGeneric('[App]', 'EPUB 导出失败:', error);
+			useUIStore.getState().showToast(`EPUB 导出失败：${message}`, "error");
 		}
 	};
 
@@ -568,6 +577,7 @@ export default function App() {
 			second: "2-digit",
 		});
 		logger.file("缓存已保存！", `保存时间：${timeStr}`);
+		useUIStore.getState().showToast(`缓存已保存（${timeStr}）`, "success");
 	};
 
 	const handleExportAllData = async () => {
@@ -611,25 +621,31 @@ export default function App() {
 		});
 	};
 
+	/** 关闭配音 / 角色 tab 时逐级返回上一个页面级 tab */
+	const closePanelTab = useCallback(() => {
+		const previous = mobileTabHistoryRef.current.pop();
+		switchMobileTab(previous ?? "reader", false);
+	}, [switchMobileTab]);
+
 	const closeAudiobook = useCallback(() => {
-		setShowAudiobook(false);
-		if (isMobile) switchMobileTab(panelReturnTabRef.current, false);
-	}, [isMobile, switchMobileTab]);
+		if (isMobile) closePanelTab();
+		else setShowAudiobook(false);
+	}, [isMobile, closePanelTab]);
 
 	const closeRoleplay = useCallback(() => {
-		setShowRoleplay(false);
-		if (isMobile) switchMobileTab(panelReturnTabRef.current, false);
-	}, [isMobile, switchMobileTab]);
+		if (isMobile) closePanelTab();
+		else setShowRoleplay(false);
+	}, [isMobile, closePanelTab]);
 
 	const handleMobileTabChange = (tab: MobileTab) => {
 		switchMobileTab(tab);
 		if (tab === "task") {
 			setRightTab(tab);
 		}
-		// 角色扮演 / 有声书面板保留底部 tab：切到其他 tab 时关闭面板
-		setShowRoleplay(false);
-		setShowAudiobook(false);
 	};
+
+	// 角色扮演 / 剧本改编属于「更多」下的页面级入口，底部「更多」保持高亮
+	const moreTabActive = mobileTab === "more" || mobileTab === "roleplay" || mobileTab === "task";
 
 	// 返回键兜底：依次关闭弹窗浮层 → 退出阅读模式 → 回退 tab
 	const handleAppBack = useCallback((): boolean => {
@@ -659,11 +675,11 @@ export default function App() {
 			setShowCharacterSettings(null);
 			return true;
 		}
-		if (showAudiobook) {
+		if (!isMobile && showAudiobook) {
 			closeAudiobook();
 			return true;
 		}
-		if (showRoleplay) {
+		if (!isMobile && showRoleplay) {
 			closeRoleplay();
 			return true;
 		}
@@ -689,6 +705,7 @@ export default function App() {
 		showCJKVariantModal,
 		showCharacterSettings,
 		setShowCharacterSettings,
+		isMobile,
 		showAudiobook,
 		closeAudiobook,
 		showRoleplay,
@@ -742,7 +759,7 @@ export default function App() {
 
 	return (
 		<TooltipProvider>
-			<div className="shell">
+			<div className={`shell${__PROOFREADER_WEB__ ? " shell--web" : ""}`}>
 				{showHome ? (
 					<Suspense fallback={null}>
 						<ErrorBoundary>
@@ -758,15 +775,17 @@ export default function App() {
 							</a>
 							<div className="shell-spacer" />
 							<div className="shell-actions">
-								<Button
-									variant="ghost"
-									size="sm"
-									onClick={handleImport}
-									icon={<Icons.import size={15} />}
-								>
-									导入
-								</Button>
-								{currentNovelId && !isTablet && (
+								{!isMobile && (
+									<Button
+										variant="ghost"
+										size="sm"
+										onClick={handleImport}
+										icon={<Icons.import size={15} />}
+									>
+										导入
+									</Button>
+								)}
+								{currentNovelId && !isMobile && !isTablet && (
 									<>
 										<div className="shell-actions-divider" />
 										<Button
@@ -837,7 +856,17 @@ export default function App() {
 								)}
 							</div>
 							<div className="shell-tools">
-								<GlobalSearch />
+								{!isMobile && <GlobalSearch />}
+								{isMobile && (
+									<Button
+										variant="ghost"
+										size="sm"
+										onClick={handleSaveCache}
+										title="手动保存当前进度到缓存"
+										aria-label="保存缓存"
+										icon={<Icons.cache size={16} />}
+									/>
+								)}
 								<Button
 									variant="ghost"
 									size="sm"
@@ -858,7 +887,7 @@ export default function App() {
 								>
 									{!isMobile && "设置"}
 								</Button>
-								{(isMobile || isTablet) && currentNovelId && (
+								{isTablet && currentNovelId && (
 									<DropdownMenu
 										open={showMobileHeaderMenu}
 										onOpenChange={setShowMobileHeaderMenu}
@@ -898,13 +927,13 @@ export default function App() {
 											{
 												label: "有声书配音",
 												icon: <Icons.bookAudio size={15} />,
-												onSelect: () => setShowAudiobook(true),
+												onSelect: () => isMobile ? handleMobileTabChange("audiobook") : setShowAudiobook(true),
 												separatorBefore: true,
 											},
 											{
 												label: "角色扮演",
 												icon: <Icons.messageSquare size={15} />,
-												onSelect: () => setShowRoleplay(true),
+												onSelect: () => isMobile ? handleMobileTabChange("roleplay") : setShowRoleplay(true),
 											},
 										]}
 										trigger={
@@ -991,6 +1020,109 @@ export default function App() {
 									</>
 								)}
 							</aside>
+
+							{/* 移动端：配音 / 角色作为真实页面级 tab，仅激活时挂载 */}
+							{isMobile && currentNovelId && mobileTab === "audiobook" && (
+								<div className="shell-embed is-active">
+									<Suspense fallback={null}>
+										<ErrorBoundary fallback={null}>
+											<AudiobookPanel
+												novelId={currentNovelId}
+												novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}
+												onClose={closeAudiobook}
+												inline
+											/>
+										</ErrorBoundary>
+									</Suspense>
+								</div>
+							)}
+							{isMobile && currentNovelId && mobileTab === "roleplay" && (
+								<div className="shell-embed is-active">
+									<Suspense fallback={null}>
+										<ErrorBoundary fallback={null}>
+											<RoleplayModal
+												novelId={currentNovelId}
+												novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}
+												show
+												isMobile={isMobile}
+												onClose={closeRoleplay}
+												inline
+											/>
+										</ErrorBoundary>
+									</Suspense>
+								</div>
+							)}
+						{isMobile && mobileTab === "more" && (
+							<div className="shell-embed is-active mobile-more">
+								<h1 className="mobile-more-title">更多</h1>
+								<div className="mobile-more-group">
+									<button type="button" className="mobile-more-item" onClick={() => void handleImport()}>
+										<Icons.import size={18} />
+										<span className="mobile-more-item-label">导入小说</span>
+										<Icons.chevronRight size={16} />
+									</button>
+									<button
+										type="button"
+										className="mobile-more-item"
+										onClick={() => handleMobileTabChange("task")}
+									>
+										<Icons.script size={18} />
+										<span className="mobile-more-item-label">剧本改编</span>
+										<Icons.chevronRight size={16} />
+									</button>
+								</div>
+							{currentNovelId && (
+								<div className="mobile-more-group">
+									<button type="button" className="mobile-more-item" onClick={() => handleMobileTabChange("audiobook")}>
+										<Icons.bookAudio size={18} />
+										<span className="mobile-more-item-label">有声书配音</span>
+										<Icons.chevronRight size={16} />
+									</button>
+									<button type="button" className="mobile-more-item" onClick={() => handleMobileTabChange("roleplay")}>
+										<Icons.messageSquare size={18} />
+										<span className="mobile-more-item-label">角色扮演</span>
+										<Icons.chevronRight size={16} />
+									</button>
+								</div>
+							)}
+							{currentNovelId && (
+								<div className="mobile-more-group">
+									<button type="button" className="mobile-more-item" onClick={() => void handleExportAsNew()}>
+										<Icons.save size={18} />
+										<span className="mobile-more-item-label">导出修改版</span>
+										<Icons.chevronRight size={16} />
+									</button>
+									<button type="button" className="mobile-more-item" onClick={() => void handleExportEpub()}>
+										<Icons.book size={18} />
+										<span className="mobile-more-item-label">导出 EPUB</span>
+										<Icons.chevronRight size={16} />
+									</button>
+									<button type="button" className="mobile-more-item" onClick={() => void handleSaveToOriginal()}>
+										<Icons.fileOutput size={18} />
+										<span className="mobile-more-item-label">保存到原文件</span>
+										<Icons.chevronRight size={16} />
+									</button>
+									<button type="button" className="mobile-more-item" onClick={() => void handleSaveCache()}>
+										<Icons.cache size={18} />
+										<span className="mobile-more-item-label">保存缓存</span>
+										<Icons.chevronRight size={16} />
+									</button>
+									<button type="button" className="mobile-more-item" onClick={() => void handleExportAllData()}>
+										<Icons.downloadCloud size={18} />
+										<span className="mobile-more-item-label">导出全部数据</span>
+										<Icons.chevronRight size={16} />
+									</button>
+								</div>
+							)}
+							<div className="mobile-more-group">
+								<button type="button" className="mobile-more-item" onClick={() => openConfig()}>
+									<Icons.settings size={18} />
+									<span className="mobile-more-item-label">设置</span>
+									<Icons.chevronRight size={16} />
+								</button>
+							</div>
+							</div>
+						)}
 						</div>
 
 						{isMobile && !(readingMode && mobileTab === "reader") && (
@@ -1026,53 +1158,25 @@ export default function App() {
 									<span>阅读</span>
 								</button>
 								<button
-									className={`shell-mobile-tab${mobileTab === "task" ? " is-active" : ""}`}
-									onClick={() => handleMobileTabChange("task")}
+									className={`shell-mobile-tab${mobileTab === "audiobook" ? " is-active" : ""}`}
+									onClick={() => currentNovelId && handleMobileTabChange("audiobook")}
 									role="tab"
-									aria-selected={mobileTab === "task"}
-									aria-label="剧本改编"
+									aria-selected={mobileTab === "audiobook"}
+									aria-label="有声书配音"
 								>
-									<Icons.script size={18} />
-									<span>剧本</span>
+									<Icons.headphones size={18} />
+									<span>配音</span>
 								</button>
-								{currentNovelId && (
-									<button
-										className={`shell-mobile-tab${showAudiobook ? " is-active" : ""}`}
-										onClick={() => {
-											if (REAL_MOBILE_TABS.includes(mobileTabRef.current)) {
-												panelReturnTabRef.current = mobileTabRef.current;
-											}
-											setShowRoleplay(false);
-											setShowAudiobook(true);
-											switchMobileTab("audiobook", false);
-										}}
-										role="tab"
-										aria-selected={showAudiobook}
-										aria-label="有声书配音"
-									>
-										<Icons.headphones size={18} />
-										<span>配音</span>
-									</button>
-								)}
-								{currentNovelId && (
-									<button
-										className={`shell-mobile-tab${showRoleplay ? " is-active" : ""}`}
-										onClick={() => {
-											if (REAL_MOBILE_TABS.includes(mobileTabRef.current)) {
-												panelReturnTabRef.current = mobileTabRef.current;
-											}
-											setShowAudiobook(false);
-											setShowRoleplay(true);
-											switchMobileTab("roleplay", false);
-										}}
-										role="tab"
-										aria-selected={showRoleplay}
-										aria-label="角色扮演"
-									>
-										<Icons.messageSquare size={18} />
-										<span>角色</span>
-									</button>
-								)}
+								<button
+									className={`shell-mobile-tab${moreTabActive ? " is-active" : ""}`}
+									onClick={() => handleMobileTabChange("more")}
+									role="tab"
+									aria-selected={moreTabActive}
+									aria-label="更多"
+								>
+									<Icons.moreHorizontal size={18} />
+									<span>更多</span>
+								</button>
 							</nav>
 						)}
 					</>
@@ -1104,7 +1208,7 @@ export default function App() {
 						</ErrorBoundary>
 					</Suspense>
 				)}
-				{currentNovelId && showAudiobook && (
+				{!isMobile && currentNovelId && showAudiobook && (
 					<Suspense fallback={null}>
 						<ErrorBoundary fallback={null}>
 							<AudiobookPanel
@@ -1115,7 +1219,7 @@ export default function App() {
 						</ErrorBoundary>
 					</Suspense>
 				)}
-				{currentNovelId && showRoleplay && (
+				{!isMobile && currentNovelId && showRoleplay && (
 					<Suspense fallback={null}>
 						<ErrorBoundary fallback={null}>
 							<RoleplayModal

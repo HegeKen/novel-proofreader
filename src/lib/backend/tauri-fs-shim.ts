@@ -189,6 +189,17 @@ export async function readTextFile(path: string, _options?: FsOptions): Promise<
 	return "";
 }
 
+export async function readFile(path: string, _options?: FsOptions): Promise<Uint8Array> {
+	const key = normalizePath(path);
+	const entry = await getEntry(key);
+	if (!entry || entry.kind !== "file") {
+		throw new Error(`文件不存在: ${key}`);
+	}
+	if (entry.data) return new Uint8Array(entry.data.slice(0));
+	if (typeof entry.text === "string") return new TextEncoder().encode(entry.text);
+	return new Uint8Array();
+}
+
 export async function writeTextFile(
 	path: string,
 	contents: string,

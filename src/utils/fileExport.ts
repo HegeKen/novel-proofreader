@@ -1,12 +1,60 @@
 // ============================================================
 // 文件导出与小说存储 — 导出对话框、小说 txt 读写、全量备份
 // ============================================================
+import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile, writeFile, exists, readTextFile, mkdir, readDir, remove, BaseDirectory } from '@tauri-apps/plugin-fs';
 import { logger } from './logger';
 
 function isTauri(): boolean {
 	return typeof window !== 'undefined' && '__TAURI__' in window;
+}
+
+/** 判断当前是否为 Tauri 运行时（v2 注入 __TAURI_INTERNALS__） */
+function isTauriRuntime(): boolean {
+	return (
+		typeof window !== 'undefined' &&
+		'__TAURI_INTERNALS__' in window &&
+		typeof (window as { __TAURI_INTERNALS__?: { invoke?: unknown } }).__TAURI_INTERNALS__?.invoke ===
+			'function'
+	);
+}
+
+/** 单次 IPC 传输的原始字节数：base64 后约 683KB，避免 Android WebView 桥接分配超大 Java 字符串 */
+const EXPORT_CHUNK_SIZE = 512 * 1024;
+
+/** 字节块转 base64（块内再分片，避免展开运算符撑爆调用栈） */
+function bytesToBase64(bytes: Uint8Array): string {
+	const sliceSize = 0x8000;
+	let binary = '';
+	for (let i = 0; i < bytes.length; i += sliceSize) {
+		binary += String.fromCharCode(...bytes.subarray(i, i + sliceSize));
+	}
+	return btoa(binary);
+}
+
+/**
+ * 通过 Rust 分块写出二进制文件：
+ * Android 上整段大 base64 经 WebView 桥接会分配约 2 倍体积的 UTF-16 Java String 导致 OOM，
+ * 因此按固定块大小逐块 invoke 写入同一文件句柄。
+ */
+export async function writeBinaryFileViaRust(filePath: string, data: Uint8Array): Promise<void> {
+	const id = await invoke<number>('export_file_open', { path: filePath });
+	try {
+		for (let offset = 0; offset < data.byteLength; offset += EXPORT_CHUNK_SIZE) {
+			const chunk = data.subarray(offset, Math.min(offset + EXPORT_CHUNK_SIZE, data.byteLength));
+			await invoke('export_file_write', { id, dataBase64: bytesToBase64(chunk) });
+		}
+		await invoke('export_file_close', { id });
+	} catch (error) {
+		// 失败时尽力关闭会话释放文件句柄，忽略关闭错误
+		try {
+			await invoke('export_file_close', { id });
+		} catch {
+			// 忽略
+		}
+		throw error;
+	}
 }
 
 function getBaseDir(): BaseDirectory {
@@ -131,7 +179,10 @@ export async function exportToFile(content: string, fileName: string): Promise<"
 }
 
 /**
- * 导出二进制文件（如 EPUB）：Tauri 保存对话框优先，失败回退浏览器下载
+ * 导出二进制文件（如 WAV、EPUB）：
+ * - Tauri 端由 Rust 命令写出（前端 fs 受 capabilities 写入范围限制，Android 保存路径为 content:// URI），
+ *   写入失败直接抛出错误，避免静默回退产生 0 字节文件
+ * - Web 端走浏览器下载
  */
 export async function exportBinaryToFile(
 	data: Uint8Array,
@@ -139,20 +190,31 @@ export async function exportBinaryToFile(
 	filterName: string,
 	extension: string,
 ): Promise<"success" | "fallback" | false> {
-	try {
-		const filePath = await save({
-			defaultPath: fileName,
-			filters: [{ name: filterName, extensions: [extension] }],
-		});
-		if (filePath) {
-			await writeFile(filePath, data);
+	if (data.byteLength === 0) {
+		throw new Error('导出数据为空，无法写入文件');
+	}
+	const filePath = await save({
+		defaultPath: fileName,
+		filters: [{ name: filterName, extensions: [extension] }],
+	});
+	if (!filePath) return false;
+	if (isTauriRuntime()) {
+		try {
+			await writeBinaryFileViaRust(filePath, data);
 			logger.file('Exported binary file to:', filePath);
 			return "success";
+		} catch (e) {
+			logger.errorGeneric('[fileExport]', 'Failed to export binary file:', e);
+			throw e instanceof Error ? e : new Error(String(e));
 		}
-		return false;
+	}
+	try {
+		await writeFile(filePath, data);
+		logger.file('Exported binary file to:', filePath);
+		return "success";
 	} catch (e) {
 		logger.errorGeneric('[fileExport]', 'Failed to export binary file:', e);
-		// 回退：浏览器直接下载
+		// 回退：浏览器直接下载（延迟释放对象 URL，避免下载尚未开始就被释放导致空文件）
 		const blob = new Blob([data as unknown as BlobPart], { type: 'application/octet-stream' });
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement('a');
@@ -161,7 +223,7 @@ export async function exportBinaryToFile(
 		document.body.appendChild(link);
 		link.click();
 		document.body.removeChild(link);
-		URL.revokeObjectURL(url);
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
 		return "fallback";
 	}
 }

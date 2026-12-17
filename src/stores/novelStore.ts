@@ -1,12 +1,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { Novel, Chapter } from "../types";
-import { saveNovelToStorage, loadNovelsFromStorage } from "../utils/fileExport";
-import { saveNovelText, getNovelStorageKey } from "../utils/novelStorage";
+import type { Novel, Chapter, NovelMetaPatch, NovelUpdateMark } from "../types";
+import { saveNovelToStorage, loadNovelsFromStorage, deleteNovelFromStorage } from "../utils/fileExport";
+import { saveNovelText, deleteNovelText, getNovelStorageKey } from "../utils/novelStorage";
 import { normalizeCJKVariants } from "../utils/normalizeCJK";
 import { generateId } from "../utils/id";
 import { normalizeWhitespace, findWhitespaceInsensitive } from "../utils/textSearch";
 import { logger } from "../utils/logger";
+import { useReadingProgressStore } from "./readingProgressStore";
 
 interface ScriptResult {
 	chapterId: number;
@@ -22,8 +23,12 @@ interface NovelState {
 	proofreadStatus: Record<number, boolean>;
 	scriptResults: Record<number, ScriptResult>;
 	lastCacheSaveTime: number | null;
+	/** 小说更新标记：按小说 id 记录新增/变更章节的待分析事项 */
+	novelUpdateMarks: Record<string, NovelUpdateMark>;
 
 	addNovel: (novel: Novel) => void;
+	/** 更新小说基本信息（名称 / 作者 / 简介 / 连载状态 / 封面） */
+	updateNovelMeta: (novelId: string, patch: NovelMetaPatch) => void;
 	removeNovel: (id: string) => void;
 	selectNovel: (id: string | null) => void;
 	setChapters: (chapters: Chapter[]) => void;
@@ -61,6 +66,19 @@ interface NovelState {
 
 	setScriptResult: (chapterId: number, segments: ScriptResult["segments"]) => void;
 	getScriptResult: (chapterId: number) => ScriptResult | undefined;
+
+	/** 用新版本全文替换指定小说内容（保留小说 id 与已有分析数据），并写入更新标记 */
+	replaceNovelContent: (novelId: string, fullText: string, chapters: Chapter[], mark: NovelUpdateMark) => void;
+	/** 将指定章节从待分析大事记列表中移除 */
+	removePendingEventChapters: (novelId: string, chapterTitles: string[]) => void;
+	/** 清空待分析大事记章节（全书重新生成大事记后调用） */
+	clearPendingEventChapters: (novelId: string) => void;
+	/** 清空待分析角色章节（完成新增内容角色分析后调用） */
+	clearPendingCharacterChapters: (novelId: string) => void;
+	/** 关闭角色页的小说更新提示条 */
+	dismissCharacterUpdateBanner: (novelId: string) => void;
+	/** 关闭大事记页的小说更新提示条 */
+	dismissEventUpdateBanner: (novelId: string) => void;
 
 	saveCache: () => void;
 	saveCurrentNovel: () => void;
@@ -222,6 +240,7 @@ export const useNovelStore = create<NovelState>()(
 			proofreadStatus: {},
 			scriptResults: {},
 			lastCacheSaveTime: null,
+			novelUpdateMarks: {},
 
 			addNovel: (novel) =>
 				set((state) => {
@@ -234,6 +253,37 @@ export const useNovelStore = create<NovelState>()(
 					};
 				}),
 
+			updateNovelMeta: (novelId, patch) => {
+				const state = get();
+				const target = state.novels.find((n) => n.id === novelId);
+				if (!target) return;
+				const trimmedName = patch.name?.trim();
+				if (patch.name !== undefined && !trimmedName) return;
+				const nextName = trimmedName ?? target.name;
+				const nextPatch: NovelMetaPatch = {
+					...patch,
+					...(trimmedName ? { name: trimmedName } : {}),
+				};
+				set({
+					novels: state.novels.map((n) => (n.id === novelId ? { ...n, ...nextPatch } : n)),
+				});
+				// 重命名时迁移磁盘 / IndexedDB 中的全文文件，避免刷新列表后出现重复旧条目
+				if (nextName !== target.name) {
+					if (pendingSave?.name === target.name) cancelPendingSave();
+					const fullText = target.fullText;
+					void (async () => {
+						try {
+							await saveNovelToStorage(`${nextName}.txt`, fullText);
+							await deleteNovelFromStorage(`${target.name}.txt`);
+							await saveNovelText(getNovelStorageKey(nextName), fullText);
+							await deleteNovelText(getNovelStorageKey(target.name));
+						} catch (error) {
+							logger.errorGeneric("[novelStore]", "重命名迁移小说存储失败:", error);
+						}
+					})();
+				}
+			},
+
 			removeNovel: (id) =>
 				set((state) => {
 					logger.info('[novelStore]', `删除小说: id=${id}`);
@@ -243,8 +293,11 @@ export const useNovelStore = create<NovelState>()(
 						cancelPendingSave();
 					}
 					const novels = state.novels.filter((n) => n.id !== id);
+					const novelUpdateMarks = { ...state.novelUpdateMarks };
+					delete novelUpdateMarks[id];
 					return {
 						novels,
+						novelUpdateMarks,
 						currentNovelId: state.currentNovelId === id ? (novels[0]?.id ?? null) : state.currentNovelId,
 					};
 				}),
@@ -270,7 +323,15 @@ export const useNovelStore = create<NovelState>()(
 
 			setCurrentChapterIndex: (index) => {
 				logger.info('[novelStore]', `设置章节索引: ${index}`);
+				const state = get();
 				set({ currentChapterIndex: index });
+				if (!state.currentNovelId) return;
+				const progressStore = useReadingProgressStore.getState();
+				const existing = progressStore.getReadingProgress(state.currentNovelId);
+				// 已是该章节的已保存进度（如切换小说时恢复）则不再重写，避免覆盖段落位置
+				if (existing?.currentChapterIndex === index) return;
+				// 章节切换即写入阅读进度，避免未点击段落时刷新后回到旧章节
+				progressStore.saveReadingProgress(state.currentNovelId, index, 0);
 			},
 
 			clearFile: () => {
@@ -458,6 +519,91 @@ export const useNovelStore = create<NovelState>()(
 
 			getScriptResult: (chapterId) => get().scriptResults[chapterId],
 
+			replaceNovelContent: (novelId, fullText, chapters, mark) => {
+				logger.info('[novelStore]', `更新小说内容: id=${novelId}, 新增 ${mark.addedChapterTitles.length} 章, 变更 ${mark.modifiedChapterTitles.length} 章`);
+				// 先落盘旧版待写入内容，避免旧内容稍后覆写新版本
+				flushPendingSave();
+				const state = get();
+				const target = state.novels.find((n) => n.id === novelId);
+				if (!target) return;
+				const isCurrent = state.currentNovelId === novelId;
+				const nextChapters = isCurrent ? chapters : state.chapters;
+				const nextIndex = isCurrent
+					? Math.max(0, Math.min(state.currentChapterIndex, Math.max(0, chapters.length - 1)))
+					: state.currentChapterIndex;
+				set({
+					novels: state.novels.map((n) => (n.id === novelId ? { ...n, fullText } : n)),
+					novelUpdateMarks: { ...state.novelUpdateMarks, [novelId]: mark },
+					...(isCurrent ? { chapters: nextChapters, currentChapterIndex: nextIndex } : {}),
+				});
+				// 立即把新版本全文写入持久化存储
+				void saveNovelToStorage(`${target.name}.txt`, fullText);
+				void saveNovelText(getNovelStorageKey(target.name), fullText);
+			},
+
+			removePendingEventChapters: (novelId, chapterTitles) =>
+				set((state) => {
+					const mark = state.novelUpdateMarks[novelId];
+					if (!mark || chapterTitles.length === 0) return state;
+					const done = new Set(chapterTitles);
+					const pendingEventChapters = mark.pendingEventChapters.filter((title) => !done.has(title));
+					if (pendingEventChapters.length === mark.pendingEventChapters.length) return state;
+					return {
+						novelUpdateMarks: {
+							...state.novelUpdateMarks,
+							[novelId]: { ...mark, pendingEventChapters },
+						},
+					};
+				}),
+
+			clearPendingEventChapters: (novelId) =>
+				set((state) => {
+					const mark = state.novelUpdateMarks[novelId];
+					if (!mark || mark.pendingEventChapters.length === 0) return state;
+					return {
+						novelUpdateMarks: {
+							...state.novelUpdateMarks,
+							[novelId]: { ...mark, pendingEventChapters: [] },
+						},
+					};
+				}),
+
+			clearPendingCharacterChapters: (novelId) =>
+				set((state) => {
+					const mark = state.novelUpdateMarks[novelId];
+					if (!mark || mark.pendingCharacterChapters.length === 0) return state;
+					return {
+						novelUpdateMarks: {
+							...state.novelUpdateMarks,
+							[novelId]: { ...mark, pendingCharacterChapters: [] },
+						},
+					};
+				}),
+
+			dismissCharacterUpdateBanner: (novelId) =>
+				set((state) => {
+					const mark = state.novelUpdateMarks[novelId];
+					if (!mark || mark.characterBannerDismissed) return state;
+					return {
+						novelUpdateMarks: {
+							...state.novelUpdateMarks,
+							[novelId]: { ...mark, characterBannerDismissed: true },
+						},
+					};
+				}),
+
+			dismissEventUpdateBanner: (novelId) =>
+				set((state) => {
+					const mark = state.novelUpdateMarks[novelId];
+					if (!mark || mark.eventBannerDismissed) return state;
+					return {
+						novelUpdateMarks: {
+							...state.novelUpdateMarks,
+							[novelId]: { ...mark, eventBannerDismissed: true },
+						},
+					};
+				}),
+
 			saveCache: () => {
 				const now = Date.now();
 				set((state) => ({
@@ -481,6 +627,7 @@ export const useNovelStore = create<NovelState>()(
 					nextBookId: 1,
 					proofreadStatus: {},
 					scriptResults: {},
+					novelUpdateMarks: {},
 				});
 			},
 
@@ -491,7 +638,7 @@ export const useNovelStore = create<NovelState>()(
 				const existingNovelId = get().currentNovelId;
 
 				if (storedFileNames.length === 0) {
-					set({ novels: [], currentNovelId: null, chapters: [], currentChapterIndex: 0 });
+					set({ novels: [], currentNovelId: null, chapters: [], currentChapterIndex: 0, novelUpdateMarks: {} });
 					return;
 				}
 
@@ -502,6 +649,12 @@ export const useNovelStore = create<NovelState>()(
 					loadedNovels.push({
 						id: existingNovel?.id ?? generateId("novel"),
 						name,
+						author: existingNovel?.author,
+						description: existingNovel?.description,
+						status: existingNovel?.status,
+						cover: existingNovel?.cover,
+						tags: existingNovel?.tags,
+						language: existingNovel?.language,
 						fullText: existingNovel?.fullText ?? '',
 						importedAt: existingNovel?.importedAt ?? Date.now(),
 						chapters: existingNovel?.chapters ?? [],
@@ -513,12 +666,18 @@ export const useNovelStore = create<NovelState>()(
 					if (!loadedNovels.find((n) => n.id === existingNovelId)) {
 						selectedId = loadedNovels[0].id;
 					}
+					// 清理已不存在小说的更新标记
+					const validIds = new Set(loadedNovels.map((n) => n.id));
+					const novelUpdateMarks = Object.fromEntries(
+						Object.entries(get().novelUpdateMarks).filter(([id]) => validIds.has(id)),
+					);
 					set({
 						novels: loadedNovels,
 						currentNovelId: selectedId,
+						novelUpdateMarks,
 					});
 				} else {
-					set({ novels: [], currentNovelId: null, chapters: [], currentChapterIndex: 0 });
+					set({ novels: [], currentNovelId: null, chapters: [], currentChapterIndex: 0, novelUpdateMarks: {} });
 				}
 			},
 		}),
@@ -534,6 +693,7 @@ export const useNovelStore = create<NovelState>()(
 					chapters: Array.isArray(state.chapters) ? state.chapters : [],
 					proofreadStatus: state.proofreadStatus ?? {},
 					scriptResults: state.scriptResults ?? {},
+					novelUpdateMarks: state.novelUpdateMarks ?? {},
 				} as NovelState;
 			},
 			// 排除 fullText 和 chapters content，避免 localStorage 溢出

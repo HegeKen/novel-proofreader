@@ -7,6 +7,8 @@ import {
 	applyDialectLabel,
 	applyEmotionAnalysis,
 	applyEmotionTag,
+	assessAudiobookSegmentDuration,
+	assessParagraphSfxOverflow,
 	buildAudiobookSegments,
 	buildSceneAssignments,
 	buildSegmentsFromAnalysis,
@@ -14,6 +16,9 @@ import {
 	canonicalSpeaker,
 	chunkParagraphsForAI,
 	encodeWav,
+	estimateChapterSeconds,
+	estimateSpeechSeconds,
+	findChapterTitleParagraphIndex,
 	formatClock,
 	hasSpeakableContent,
 	layoutAudiobookTimeline,
@@ -21,6 +26,8 @@ import {
 	normalizeSfxCandidates,
 	paragraphTextCoverage,
 	resolveSceneTracks,
+	resolveTrackTrimRange,
+	sanitizeTrackTrim,
 	sceneParagraphRanges,
 	shiftAnalysisIndexes,
 	type AmbienceTrack,
@@ -489,6 +496,122 @@ describe("layoutAudiobookTimeline", () => {
 		);
 		expect(timeline.segments.map((segment) => segment.start)).toEqual([0, 1200, 2600]);
 	});
+
+	it("章节标题段落朗读结束后追加更长停顿", () => {
+		const timeline = layoutAudiobookTimeline(
+			speechLengths,
+			[0, 1],
+			gapFrames,
+			[],
+			tailFrames,
+			rate,
+			{ titleParagraphIndex: 0 },
+		);
+		// 1000 语音 + (100 基础停顿 + 900 标题额外停顿)
+		expect(timeline.segments[1].start).toBe(2000);
+		expect(timeline.totalFrames).toBe(4050);
+	});
+
+	it("标题段落跨多个片段时在整段结束后才延长停顿", () => {
+		const timeline = layoutAudiobookTimeline(
+			[1000, 1000, 1000],
+			[0, 0, 1],
+			400,
+			[],
+			0,
+			rate,
+			{ titleParagraphIndex: 0 },
+		);
+		expect(timeline.segments[0].start).toBe(0);
+		expect(timeline.segments[1].start).toBe(1400);
+		expect(timeline.segments[2].start).toBe(1400 + 1000 + 400 + 900);
+	});
+
+});
+
+describe("findChapterTitleParagraphIndex", () => {
+	it("按标题文本精确匹配标题段落", () => {
+		const paragraphs = ["第一章 初见", "夜色渐深。", "他推门而入。"];
+		expect(findChapterTitleParagraphIndex(paragraphs, "第一章 初见")).toBe(0);
+	});
+
+	it("忽略空白与书名号等包裹符号", () => {
+		const paragraphs = ["【第 1 章】 雨夜", "正文内容"];
+		expect(findChapterTitleParagraphIndex(paragraphs, "第1章 雨夜")).toBe(0);
+	});
+
+	it("标题不匹配时识别首段章节标题行", () => {
+		const paragraphs = ["第十二章 重逢", "正文内容"];
+		expect(findChapterTitleParagraphIndex(paragraphs, "第十二章")).toBe(0);
+	});
+
+	it("首段不是标题行时不误判", () => {
+		const paragraphs = ["夜色渐深，雨下得很大。", "他推门而入。"];
+		expect(findChapterTitleParagraphIndex(paragraphs, "第一章")).toBeUndefined();
+	});
+});
+
+describe("estimateChapterSeconds 标题停顿", () => {
+	const makeSegment = (overrides: Partial<AudiobookSegment>): AudiobookSegment => ({
+		id: "s",
+		order: 0,
+		type: "narration",
+		text: "正文",
+		speaker: "旁白",
+		status: "done",
+		paragraphIndex: 0,
+		duration: 1,
+		...overrides,
+	});
+
+	it("传入标题段落序号时计入额外停顿", () => {
+		const segments = [
+			makeSegment({ id: "s1", paragraphIndex: 0, duration: 2 }),
+			makeSegment({ id: "s2", paragraphIndex: 1, duration: 3 }),
+		];
+		expect(estimateChapterSeconds(segments, 300)).toBeCloseTo(5.3, 5);
+		expect(estimateChapterSeconds(segments, 300, { titleParagraphIndex: 0 })).toBeCloseTo(6.2, 5);
+	});
+
+	it("标题段落为最后一段时不计入额外停顿", () => {
+		const segments = [makeSegment({ id: "s1", paragraphIndex: 0, duration: 2 })];
+		expect(estimateChapterSeconds(segments, 300, { titleParagraphIndex: 0 })).toBeCloseTo(2, 5);
+	});
+});
+
+describe("resolveTrackTrimRange", () => {
+	it("缺省使用完整素材区间", () => {
+		expect(resolveTrackTrimRange(12)).toEqual({ start: 0, end: 12 });
+	});
+
+	it("按裁剪起止时间截取素材片段", () => {
+		const range = resolveTrackTrimRange(12, 3.5, 7.2);
+		expect(range.start).toBeCloseTo(3.5, 5);
+		expect(range.end).toBeCloseTo(7.2, 5);
+	});
+
+	it("裁剪越界时收敛到素材范围并保留最小区间", () => {
+		expect(resolveTrackTrimRange(5, -2, 99)).toEqual({ start: 0, end: 5 });
+		const nearEnd = resolveTrackTrimRange(5, 4.95, 4.99);
+		expect(nearEnd.start).toBeCloseTo(4.8, 5);
+		expect(nearEnd.end).toBeCloseTo(5, 5);
+		expect(resolveTrackTrimRange(0, 1, 2)).toEqual({ start: 0, end: 0 });
+	});
+
+	it("明显超出素材时长的历史裁剪值视为未设置，回退整段素材", () => {
+		// 旧数据中 remote.duration 被错误写成章节总长，导致 trim 落在 15 分钟处
+		expect(resolveTrackTrimRange(11, 919.3, 919.5)).toEqual({ start: 0, end: 11 });
+		expect(sanitizeTrackTrim(11, 919.3, 919.5)).toEqual({
+			trimStart: undefined,
+			trimEnd: undefined,
+		});
+	});
+
+	it("仅轻微超出时长的浮点误差仍按区间钳制", () => {
+		const range = resolveTrackTrimRange(10.96, undefined, 11.0);
+		expect(range.start).toBe(0);
+		expect(range.end).toBeCloseTo(10.96, 5);
+	});
 });
 
 describe("sceneParagraphRanges", () => {
@@ -607,5 +730,123 @@ describe("resolveSceneTracks", () => {
 		const orphan = { ...baseTrack, id: "orphan", sceneId: "scene-none" };
 		const result = resolveSceneTracks([plain, orphan], { 0: "scene-a" });
 		expect(result).toEqual([plain]);
+	});
+
+});
+
+describe("assessAudiobookSegmentDuration", () => {
+	it("未生成音频时返回按字数估算的时长且不标记异常", () => {
+		const result = assessAudiobookSegmentDuration({ text: "夜色渐深，雨下得很大。" });
+		expect(result.expectedSeconds).toBeCloseTo(11 / 4.6, 5);
+		expect(result.actualSeconds).toBeUndefined();
+		expect(result.anomaly).toBeNull();
+	});
+
+	it("实际时长接近预估时不标记异常", () => {
+		const text = "夜色渐深，雨下得很大。";
+		const expected = estimateSpeechSeconds(text);
+		const result = assessAudiobookSegmentDuration({ text, duration: expected * 1.1 });
+		expect(result.anomaly).toBeNull();
+		expect(result.ratio).toBeCloseTo(1.1, 5);
+	});
+
+	it("实际时长明显偏短时标记 short", () => {
+		const text = "夜色渐深，雨下得很大，远处的灯光在雨幕中忽明忽暗。";
+		const expected = estimateSpeechSeconds(text);
+		const result = assessAudiobookSegmentDuration({ text, duration: expected * 0.3 });
+		expect(result.anomaly).toBe("short");
+	});
+
+	it("实际时长明显偏长时标记 long", () => {
+		const text = "夜色渐深，雨下得很大，远处的灯光在雨幕中忽明忽暗。";
+		const expected = estimateSpeechSeconds(text);
+		const result = assessAudiobookSegmentDuration({ text, duration: expected * 2.5 });
+		expect(result.anomaly).toBe("long");
+	});
+
+	it("实际时长为 0 时标记 short", () => {
+		const result = assessAudiobookSegmentDuration({ text: "短句。", duration: 0 });
+		expect(result.anomaly).toBe("short");
+	});
+});
+
+describe("assessParagraphSfxOverflow", () => {
+	const baseSegment = (overrides: Partial<AudiobookSegment>): AudiobookSegment => ({
+		id: "s1",
+		order: 0,
+		type: "narration",
+		text: "夜色渐深，雨下得很大。",
+		speaker: "旁白",
+		status: "done",
+		paragraphIndex: 0,
+		...overrides,
+	});
+
+	const baseTrack = (overrides: Partial<AmbienceTrack>) => ({
+		id: "track-1",
+		volume: 0.5,
+		fadeIn: 0.5,
+		fadeOut: 0.5,
+		position: "during" as const,
+		paragraphIndex: 0,
+		remote: { id: "sfx-1", name: "雨声", url: "https://example.com/rain.mp3", duration: 8 },
+		...overrides,
+	});
+
+	it("音效时长超出段落配音时长时标记异常", () => {
+		const result = assessParagraphSfxOverflow(
+			baseTrack({}),
+			[baseSegment({ duration: 3 })],
+			300,
+		);
+		expect(result).not.toBeNull();
+		expect(result?.voiceSeconds).toBeCloseTo(3, 5);
+		expect(result?.sfxSeconds).toBeCloseTo(8, 5);
+		expect(result?.overflowSeconds).toBeCloseTo(5, 5);
+		expect(result?.overflow).toBe(true);
+	});
+
+	it("裁剪后的音效时长不超过配音时不标记异常", () => {
+		const result = assessParagraphSfxOverflow(
+			baseTrack({ trimEnd: 2.5 }),
+			[baseSegment({ duration: 3 })],
+			300,
+		);
+		expect(result?.sfxSeconds).toBeCloseTo(2.5, 5);
+		expect(result?.overflow).toBe(false);
+	});
+
+	it("段落内多片段计入内部停顿，同角色使用半停顿", () => {
+		const segments = [
+			baseSegment({ id: "s1", duration: 2 }),
+			baseSegment({ id: "s2", duration: 3 }),
+		];
+		const result = assessParagraphSfxOverflow(
+			baseTrack({ remote: { id: "sfx-1", name: "雨声", url: "https://example.com/rain.mp3", duration: 5.6 } }),
+			segments,
+			400,
+		);
+		// 2 + 3 + 400ms * 0.5 = 5.2s
+		expect(result?.voiceSeconds).toBeCloseTo(5.2, 5);
+		expect(result?.overflowSeconds).toBeCloseTo(0.4, 5);
+		expect(result?.overflow).toBe(true);
+	});
+
+	it("非段落中位置或缺少段落序号时返回 null", () => {
+		const segments = [baseSegment({ duration: 3 })];
+		expect(assessParagraphSfxOverflow(baseTrack({ position: "before" }), segments, 300)).toBeNull();
+		expect(assessParagraphSfxOverflow(baseTrack({ position: "chapter" }), segments, 300)).toBeNull();
+		expect(assessParagraphSfxOverflow(baseTrack({ paragraphIndex: undefined }), segments, 300)).toBeNull();
+	});
+
+	it("段落未生成音频时按文本字数估算配音时长", () => {
+		const segment = baseSegment({ status: "pending", duration: undefined });
+		const result = assessParagraphSfxOverflow(
+			baseTrack({ remote: { id: "sfx-1", name: "雨声", url: "https://example.com/rain.mp3", duration: 10 } }),
+			[segment],
+			300,
+		);
+		expect(result?.voiceSeconds).toBeCloseTo(11 / 4.6, 5);
+		expect(result?.overflow).toBe(true);
 	});
 });

@@ -13,10 +13,12 @@
 // ============================================================
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::events::EventSink;
 
@@ -130,6 +132,118 @@ pub fn library_dir() -> PathBuf {
     crate::paths::data_dir().join("sfx")
 }
 
+/// 已下载音效的本地缓存目录
+pub fn download_cache_dir() -> PathBuf {
+    crate::paths::data_dir().join("sfx-cache")
+}
+
+/// 已下载音效的缓存条目：已下载标记与本地存储地址
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SfxCacheEntry {
+    pub url: String,
+    pub file: String,
+    /// 本地存储地址（绝对路径）
+    pub path: String,
+    pub size: u64,
+    pub downloaded_at: u64,
+}
+
+fn cache_index_path() -> PathBuf {
+    download_cache_dir().join("index.json")
+}
+
+fn read_cache_index() -> Vec<SfxCacheEntry> {
+    std::fs::read_to_string(cache_index_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_cache_index(entries: &[SfxCacheEntry]) -> Result<(), String> {
+    let dir = download_cache_dir();
+    std::fs::create_dir_all(&dir).map_err(|error| format!("创建音效缓存目录失败: {error}"))?;
+    let content = serde_json::to_string(entries)
+        .map_err(|error| format!("序列化音效缓存索引失败: {error}"))?;
+    write_atomic(&cache_index_path(), &content)
+}
+
+/// 依据 URL 生成稳定的缓存文件名，确保同一地址始终命中同一份本地文件
+fn cache_file_for_url(url: &str, ext: &str) -> String {
+    let digest = Sha256::digest(url.as_bytes());
+    let mut hash = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hash, "{byte:02x}");
+    }
+    format!("{hash}.{ext}")
+}
+
+/// 从 URL 路径推断音频扩展名，无法识别时按 mp3 处理
+fn audio_extension_from_url(parsed: &reqwest::Url) -> String {
+    let ext = Path::new(parsed.path())
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    if AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+        ext
+    } else {
+        "mp3".to_string()
+    }
+}
+
+fn cached_audio_path(url: &str, parsed: &reqwest::Url) -> PathBuf {
+    download_cache_dir().join(cache_file_for_url(url, &audio_extension_from_url(parsed)))
+}
+
+fn read_cached_audio(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() as usize > MAX_BYTES {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
+fn save_cached_audio(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = download_cache_dir();
+    std::fs::create_dir_all(&dir).map_err(|error| format!("创建音效缓存目录失败: {error}"))?;
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, bytes).map_err(|error| format!("写入音效缓存失败: {error}"))?;
+    std::fs::rename(&temp, path).map_err(|error| format!("保存音效缓存失败: {error}"))
+}
+
+/// 写入缓存索引：标记该 URL 已下载并标定本地存储地址
+fn mark_downloaded(url: &str, path: &Path, size: u64) -> Result<(), String> {
+    let mut entries = read_cache_index();
+    let entry = SfxCacheEntry {
+        url: url.to_string(),
+        file: path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string(),
+        path: path.to_string_lossy().to_string(),
+        size,
+        downloaded_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0),
+    };
+    if let Some(existing) = entries.iter_mut().find(|item| item.url == url) {
+        *existing = entry;
+    } else {
+        entries.push(entry);
+    }
+    write_cache_index(&entries)
+}
+
+/// 查询已下载音效缓存列表（含已下载标记与本地存储地址）
+#[tauri::command]
+pub fn sfx_cache_list() -> Vec<SfxCacheEntry> {
+    read_cache_index()
+}
+
 /// 拉取音效文件，返回 base64 字符串
 #[tauri::command]
 pub async fn audiobook_fetch_sfx(url: String) -> Result<String, String> {
@@ -146,6 +260,13 @@ pub async fn audiobook_fetch_sfx(url: String) -> Result<String, String> {
     if !ALLOWED_HOSTS.contains(&host) {
         return Err(format!("不支持的音效来源: {host}"));
     }
+
+    // 已下载过的音效直接从本地缓存读取，不再重复请求网络
+    let cache_path = cached_audio_path(&url, &parsed);
+    if let Some(cached) = read_cached_audio(&cache_path) {
+        return Ok(BASE64.encode(cached));
+    }
+
     // 部分站点校验 Referer，按来源补上对应站内页
     let referer = if host.contains("freesound") {
         "https://freesound.org/"
@@ -183,47 +304,131 @@ pub async fn audiobook_fetch_sfx(url: String) -> Result<String, String> {
     if bytes.len() > MAX_BYTES {
         return Err("音效文件过大".to_string());
     }
+    if save_cached_audio(&cache_path, &bytes).is_ok() {
+        let _ = mark_downloaded(&url, &cache_path, bytes.len() as u64);
+    }
     Ok(BASE64.encode(bytes))
 }
 
-/// 导出有声书剪辑工程 ZIP（base64 传入）。
-/// 桌面写普通文件路径（兼容 file:// URL）；Android 保存对话框返回 content:// URI，
-/// 无法拼接目录写多个文件，统一由前端打成 ZIP 后在这里经 SAF 流式写出。
+/// 分块导出会话：前端按小块经 IPC 传 base64，逐块写入同一文件句柄。
+/// 避免把整段大 base64 字符串一次性通过 WebView 桥接传到 Java 堆
+/// （Android 上 Java String 为 UTF-16，数百 MB 的 base64 会直接 OOM 崩溃）。
+pub struct ExportSessions {
+    next_id: AtomicU64,
+    files: StdMutex<HashMap<u64, std::fs::File>>,
+}
+
+impl ExportSessions {
+    pub fn new() -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            files: StdMutex::new(HashMap::new()),
+        }
+    }
+}
+
+/// 打开导出目标：桌面写普通文件路径（兼容 file:// URL）；
+/// Android 保存对话框返回 content:// URI，经 plugin-fs 绕开 scope 走 SAF 打开。
+fn open_export_file(app: &tauri::AppHandle, path: &str) -> Result<std::fs::File, String> {
+    use std::str::FromStr;
+    let candidate = path.strip_prefix('/').unwrap_or(path);
+    if candidate.starts_with("content://") {
+        use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+        let file_path = FilePath::from_str(candidate).expect("FilePath 接受任意字符串");
+        let mut options = OpenOptions::new();
+        options.read(false).write(true).truncate(true);
+        return app
+            .fs()
+            .open(file_path, options)
+            .map_err(|error| format!("打开文件保存位置失败: {error}"));
+    }
+    let local = tauri_plugin_fs::FilePath::from_str(path)
+        .expect("FilePath 接受任意字符串")
+        .into_path()
+        .map_err(|error| format!("文件保存路径无效: {error}"))?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&local)
+        .map_err(|error| format!("打开文件保存位置失败: {error}"))
+}
+
+/// 开启一个导出会话，返回会话 id
 #[tauri::command]
-pub async fn audiobook_export_project(
+pub async fn export_file_open(
     app: tauri::AppHandle,
+    sessions: tauri::State<'_, Arc<ExportSessions>>,
     path: String,
+) -> Result<u64, String> {
+    let file = tokio::task::spawn_blocking(move || open_export_file(&app, &path))
+        .await
+        .map_err(|error| format!("打开导出文件任务失败: {error}"))??;
+    let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
+    sessions
+        .files
+        .lock()
+        .map_err(|_| "导出会话状态异常".to_string())?
+        .insert(id, file);
+    Ok(id)
+}
+
+/// 向指定会话追加写入一块 base64 数据
+#[tauri::command]
+pub async fn export_file_write(
+    sessions: tauri::State<'_, Arc<ExportSessions>>,
+    id: u64,
     data_base64: String,
 ) -> Result<(), String> {
+    let sessions = Arc::clone(&sessions);
     tokio::task::spawn_blocking(move || {
         let bytes = BASE64
             .decode(data_base64.as_bytes())
-            .map_err(|error| format!("工程数据解码失败: {error}"))?;
-        // Android 文件对话框可能返回带前导 / 的 content URI
-        let candidate = path.strip_prefix('/').unwrap_or(&path);
-        if candidate.starts_with("content://") {
-            use std::str::FromStr;
-            use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
-            let file_path = FilePath::from_str(candidate).expect("FilePath 接受任意字符串");
-            let mut options = OpenOptions::new();
-            options.read(false).write(true).truncate(true);
-            let mut file = app
-                .fs()
-                .open(file_path, options)
-                .map_err(|error| format!("打开工程保存位置失败: {error}"))?;
-            std::io::Write::write_all(&mut file, &bytes)
-                .map_err(|error| format!("写入工程 ZIP 失败: {error}"))?;
-            return Ok(());
+            .map_err(|error| format!("导出数据解码失败: {error}"))?;
+        if bytes.is_empty() {
+            return Err("导出数据为空，无法写入文件".to_string());
         }
-        use std::str::FromStr;
-        let local = tauri_plugin_fs::FilePath::from_str(&path)
-            .expect("FilePath 接受任意字符串")
-            .into_path()
-            .map_err(|error| format!("工程保存路径无效: {error}"))?;
-        std::fs::write(&local, bytes).map_err(|error| format!("写入工程 ZIP 失败: {error}"))
+        let result = match sessions.files.lock() {
+            Ok(mut files) => match files.get_mut(&id) {
+                Some(file) => std::io::Write::write_all(file, &bytes)
+                    .map_err(|error| format!("写入文件失败: {error}")),
+                None => Err("导出会话已失效".to_string()),
+            },
+            Err(_) => Err("导出会话状态异常".to_string()),
+        };
+        if result.is_err() {
+            // 写入失败时及时释放句柄
+            if let Ok(mut files) = sessions.files.lock() {
+                files.remove(&id);
+            }
+        }
+        result
     })
     .await
-    .map_err(|error| format!("工程导出任务执行失败: {error}"))?
+    .map_err(|error| format!("写入导出文件任务失败: {error}"))?
+}
+
+/// 结束导出会话并释放文件句柄
+#[tauri::command]
+pub async fn export_file_close(
+    sessions: tauri::State<'_, Arc<ExportSessions>>,
+    id: u64,
+) -> Result<(), String> {
+    let sessions = Arc::clone(&sessions);
+    tokio::task::spawn_blocking(move || {
+        let file = sessions
+            .files
+            .lock()
+            .map_err(|_| "导出会话状态异常".to_string())?
+            .remove(&id);
+        match file {
+            Some(mut file) => std::io::Write::flush(&mut file)
+                .map_err(|error| format!("完成文件写入失败: {error}")),
+            None => Err("导出会话已失效".to_string()),
+        }
+    })
+    .await
+    .map_err(|error| format!("关闭导出文件任务失败: {error}"))?
 }
 
 // ------------------------------------------------------------

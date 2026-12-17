@@ -613,10 +613,7 @@
 	min-width: 0;
 }
 
-.diff-modal {
-	width: min(1520px, calc(100vw - 32px));
-}
-
+/* md 断点（960px）的反向条件：仅桌面/平板横屏保留大弹窗高度 */
 @media (min-width: 961px) {
 	.diff-modal .diff-body {
 		min-height: min(68vh, 720px);

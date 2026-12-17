@@ -6,8 +6,12 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button, IconButton, Input } from "./ui";
 import { Icons } from "./Icons";
 import { useAudiobookStore } from "../stores/audiobookStore";
-import type { SfxSound } from "../utils/sfxLibrary";
-import { getRemoteSfxDuration } from "../utils/sfxLibrary";
+import { MIN_SFX_DURATION, type SfxSound } from "../utils/sfxLibrary";
+import {
+	getRemoteSfxDuration,
+	resolveSfxDownload,
+	useSfxDownloadVersion,
+} from "../utils/sfxLibrary";
 import { formatClock } from "../utils/audiobook";
 import {
 	FREESOUND_KEY_URL,
@@ -62,12 +66,27 @@ function SoundRow({
 	onAdd: () => void;
 	onRemove?: () => void;
 }) {
+	useSfxDownloadVersion();
+	const download = resolveSfxDownload(sound);
 	return (
 		<div className={`audiobook-sfx-item${added ? " is-added" : ""}`}>
 			<div className="audiobook-sfx-item-main">
 				<strong title={sound.name}>{sound.name}</strong>
 				<span>
 					{detail}
+					{download.downloaded && (
+						<em
+							className="audiobook-sfx-badge audiobook-sfx-downloaded"
+							title={
+								download.storagePath
+									? `已下载到本地：${download.storagePath}`
+									: "已下载到本地"
+							}
+						>
+							<Icons.check size={11} />
+							已下载
+						</em>
+					)}
 					{sound.license && (
 						<em className="audiobook-sfx-badge audiobook-sfx-badge-license">
 							{sound.license}
@@ -256,6 +275,13 @@ export function SfxSourcePanel({
 
 	if (!meta) return null;
 
+	// 时长解码完成后过滤掉不足 1 秒的本地音频，避免试听与循环轨高频重复
+	const usableLocalItems = localItems.filter((item) => {
+		const duration = durations[item.file];
+		return duration === undefined || duration >= MIN_SFX_DURATION;
+	});
+	const shortLocalCount = localItems.length - usableLocalItems.length;
+
 	// ── 外部站点：只能外链搜索 + 本地导入兜底 ──
 	if (meta.kind === "external") {
 		const keyword = query.trim();
@@ -350,9 +376,12 @@ export function SfxSourcePanel({
 					</div>
 				) : (
 					<>
-						<div className="audiobook-sfx-count">已导入 {localItems.length} 条本地音效</div>
+						<div className="audiobook-sfx-count">
+							已导入 {usableLocalItems.length} 条本地音效
+							{shortLocalCount > 0 ? `（已过滤 ${shortLocalCount} 条不足 ${MIN_SFX_DURATION} 秒的音频）` : ""}
+						</div>
 						<div className="audiobook-sfx-list">
-							{localItems.map((item) => {
+							{usableLocalItems.map((item) => {
 								const duration = durations[item.file] ?? 0;
 								const sound = { ...localSfxToSound(item), duration };
 								return (

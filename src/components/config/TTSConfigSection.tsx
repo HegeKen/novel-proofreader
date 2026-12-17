@@ -9,6 +9,7 @@ import { LocalTTSConfigSection } from "./LocalTTSConfigSection";
 import { ExternalTTSConfigSection } from "./ExternalTTSConfigSection";
 import { VOICE_DESIGN_PRESETS, MIMO_VOICE_OPTIONS } from "../../utils/ttsVoice";
 import { DIALECT_LABELS } from "../../utils/emotionLexicon";
+import { getBuildTarget } from "../../lib/backend/runtime";
 
 const TTS_PROVIDER_OPTIONS = [
 	{ value: "local", label: "本地内置模型（离线，无需 API Key）" },
@@ -26,8 +27,14 @@ export function TTSConfigSection() {
 	const ttsConfig = useConfigStore((s) => s.ttsConfig);
 	const updateTTSConfig = useConfigStore((s) => s.updateTTSConfig);
 	const [showApiKey, setShowApiKey] = useState(false);
-	const isLocal = ttsConfig.provider === "local";
-	const isExternal = ttsConfig.provider === "external";
+	/** Web 端无法加载本地模型，仅保留云端 TTS */
+	const isWebBuild = getBuildTarget() === "web";
+	const provider = isWebBuild ? "cloud" : ttsConfig.provider;
+	const providerOptions = isWebBuild
+		? TTS_PROVIDER_OPTIONS.filter((option) => option.value === "cloud")
+		: TTS_PROVIDER_OPTIONS;
+	const isLocal = provider === "local";
+	const isExternal = provider === "external";
 	/** MiMo 云端是否使用文本音色设计模型 */
 	const isCloudVoiceDesign = ttsConfig.cloudVoiceMode === "voicedesign";
 	/** MiMo 云端是否使用音色复刻模型 */
@@ -50,29 +57,31 @@ export function TTSConfigSection() {
 
 	return (
 		<>
-			<div className="cfg-group">
-				<div className="cfg-group-head">
-					<div className="cfg-group-heading">
-						<div className="cfg-group-title"><Icons.volume size={14} />语音引擎</div>
-						<p className="cfg-group-desc">
-							{isLocal
-								? "使用应用内置的本地模型引擎，响应速度取决于电脑性能，不产生 API 费用。"
-								: isExternal
-									? "连接你自行运行的 OpenAI 兼容 TTS 服务；应用只调用 /v1/audio/speech，不包含任何模型特定代码。"
-									: "使用 Xiaomi MiMo TTS API 将文本转换为语音，需要联网与 API Key。"}
-						</p>
+			{!isWebBuild && (
+				<div className="cfg-group">
+					<div className="cfg-group-head">
+						<div className="cfg-group-heading">
+							<div className="cfg-group-title"><Icons.volume size={14} />语音引擎</div>
+							<p className="cfg-group-desc">
+								{isLocal
+									? "使用应用内置的本地模型引擎，响应速度取决于电脑性能，不产生 API 费用。"
+									: isExternal
+										? "连接你自行运行的 OpenAI 兼容 TTS 服务；应用只调用 /v1/audio/speech，不包含任何模型特定代码。"
+										: "使用 Xiaomi MiMo TTS API 将文本转换为语音，需要联网与 API Key。"}
+							</p>
+						</div>
+					</div>
+					<div className="cfg-group-body">
+						<Field label="语音引擎">
+							<Select
+								value={provider}
+								onChange={(value) => updateTTSConfig({ provider: value as "cloud" | "local" })}
+								options={providerOptions}
+							/>
+						</Field>
 					</div>
 				</div>
-				<div className="cfg-group-body">
-					<Field label="语音引擎">
-						<Select
-							value={ttsConfig.provider}
-							onChange={(value) => updateTTSConfig({ provider: value as "cloud" | "local" })}
-							options={TTS_PROVIDER_OPTIONS}
-						/>
-					</Field>
-				</div>
-			</div>
+			)}
 
 			{isLocal ? (
 				<LocalTTSConfigSection />

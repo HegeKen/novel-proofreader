@@ -29,6 +29,10 @@ import { analyzeCharactersInBatches, analyzeCharactersFromKnowledge, reanalyzeCh
 import type { CharacterAnalysisResult, ChatMessage } from "../utils/aiClient";
 import { generateId } from "../utils/id";
 import { normalizeEventChapter } from "../utils/chapterMatch";
+import { splitChapters } from "../utils/chapterSplit";
+import { findChaptersByTitles } from "../utils/novelUpdate";
+import { loadNovelContent } from "../utils/fileExport";
+import { loadNovelText, getNovelStorageKey } from "../utils/novelStorage";
 import { NovelEventModal } from "./NovelEventModal";
 import { formatDateTime } from "../utils/formatters";
 import { sendTaskNotification } from "../utils/notifications";
@@ -46,6 +50,7 @@ import { useElapsedTime } from "../hooks/useElapsedTime";
 import { formatElapsedTime } from "../utils/formatters";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { CharacterSortingSection } from "./CharacterSortingSection";
+import { NovelInfoSection } from "./character-settings/NovelInfoSection";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeTextFile as writeTextFileFs } from "@tauri-apps/plugin-fs";
 
@@ -713,6 +718,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 				setWbAnalyzeError("未能从小说内容中提取世界观信息");
 			}
 		} catch (err) {
+			logger.errorGeneric("[CharacterSettings]", "世界观分析失败:", err);
 			setWbAnalyzeError(err instanceof Error ? err.message : String(err));
 		} finally {
 			setWbIsAnalyzing(false);
@@ -732,6 +738,14 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	const novels = useNovelStore((s) => s.novels);
 	const currentNovel = useMemo(() => novels.find(n => n.id === novelId), [novels, novelId]);
 	const chapters = useNovelStore((s) => s.chapters);
+	// 小说更新标记：记录本次更新后尚未分析角色的章节
+	const updateMark = useNovelStore((s) => s.novelUpdateMarks[novelId]);
+	const clearPendingCharacterChapters = useNovelStore((s) => s.clearPendingCharacterChapters);
+	const dismissCharacterUpdateBanner = useNovelStore((s) => s.dismissCharacterUpdateBanner);
+	const pendingCharacterTitles = useMemo(
+		() => updateMark?.pendingCharacterChapters ?? [],
+		[updateMark],
+	);
 
 	// 检测新角色弹窗状态
 	const [showDetectModal, setShowDetectModal] = useState(false);
@@ -744,6 +758,8 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	const [isAnalyzing, setIsAnalyzing] = useState(false);
 	const [analyzeProgress, setAnalyzeProgress] = useState({ current: 0, total: 0, phase: "knowledge" as "knowledge" | "analyze" | "summarize" });
 	const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+	// 是否仅分析小说更新后新增/变更的章节
+	const [analyzeUpdateOnly, setAnalyzeUpdateOnly] = useState(false);
 	// 全角色分析已耗时（进行中动态更新）
 	const analyzeElapsed = useElapsedTime(isAnalyzing);
 	// 记录上一分析阶段，用于阶段完成时推送系统通知
@@ -924,8 +940,8 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		useUIStore.getState().showToast(`已将「${fromChar.name}」合并到「${toChar.name}」，转移 ${mergedRels.length} 条关系`, "success");
 	}, [novelId, characters, getRelationshipsForNovel, setRelationshipsForNovel, updateCharacter, removeCharacter]);
 
-	// 小说设置标签页状态：'list' | 'graph' | 'worldbuilding'
-	const [activeTab, setActiveTab] = useState<"list" | "graph" | "worldbuilding">("list");
+	// 小说设置标签页状态：'info' | 'list' | 'graph' | 'worldbuilding'
+	const [activeTab, setActiveTab] = useState<"info" | "list" | "graph" | "worldbuilding">("info");
 
 	// 角色小传重新分析状态
 	const [showReanalyzeModal, setShowReanalyzeModal] = useState(false);
@@ -1593,6 +1609,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 						(importedEvents.length > 0 ? `，导入 ${importedEvents.length} 个大事记` : "");
 					useUIStore.getState().showToast(msg, "success");
 				} catch (err) {
+					logger.errorGeneric("[CharacterSettings]", "导入文件解析失败:", err);
 					useUIStore.getState().showToast("文件解析失败：" + (err instanceof Error ? err.message : String(err)), "error");
 				} finally {
 					setIsImporting(false);
@@ -1605,7 +1622,16 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 
 	// 使用AI分析整本小说提取角色和关系
 	const handleAnalyzeCharacters = useCallback(async () => {
-		if (!currentNovel?.fullText) {
+		// 解析小说全文：非当前小说可能尚未把 fullText 载入内存，需从存储恢复
+		const targetNovel = useNovelStore.getState().novels.find((n) => n.id === novelId) ?? currentNovel;
+		let fullText = targetNovel?.fullText ?? "";
+		if (!fullText && targetNovel) {
+			fullText =
+				(await loadNovelContent(`${targetNovel.name}.txt`)) ||
+				(await loadNovelText(getNovelStorageKey(targetNovel.name))) ||
+				"";
+		}
+		if (!targetNovel || !fullText) {
 			useUIStore.getState().showToast("无法获取小说内容", "error");
 			return;
 		}
@@ -1615,9 +1641,29 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			return;
 		}
 
+		// 仅分析更新章节时：从全文中定位新增/变更章节，只把这些章节交给 AI
+		let analysisText = fullText;
+		let updateChapterCount = 0;
+		if (analyzeUpdateOnly) {
+			const pendingTitles = useNovelStore.getState().novelUpdateMarks[novelId]?.pendingCharacterChapters ?? [];
+			if (pendingTitles.length === 0) {
+				useUIStore.getState().showToast("没有待分析的新增章节", "info");
+				setShowAnalyzeModal(false);
+				return;
+			}
+			const allChapters = splitChapters(fullText);
+			const targetChapters = findChaptersByTitles(allChapters, pendingTitles);
+			analysisText = targetChapters.map((ch) => ch.content.trim()).join("\n\n");
+			updateChapterCount = targetChapters.length;
+			if (!analysisText) {
+				useUIStore.getState().showToast("无法定位新增章节内容，请重新更新小说后再试", "error");
+				return;
+			}
+		}
+
 		setIsAnalyzing(true);
 		setAnalyzeError(null);
-		setAnalyzeProgress({ current: 0, total: 0, phase: "knowledge" });
+		setAnalyzeProgress({ current: 0, total: 0, phase: analyzeUpdateOnly ? "analyze" : "knowledge" });
 		prevAnalyzePhaseRef.current = null;
 
 		const abortController = new AbortController();
@@ -1627,25 +1673,28 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			const config = buildRequestConfig(aiConfig);
 
 			// 先尝试仅凭书名让模型回忆角色信息：命中则跳过全文分析，大幅节省 token
+			// 仅分析更新章节时跳过该步骤，避免返回全书角色而忽略新内容
 			let knowledgeResult: CharacterAnalysisResult | null = null;
-			try {
-				const known = await analyzeCharactersFromKnowledge(currentNovel.name, config, {
-					author: currentNovel.author,
-					language: currentNovel.language ?? "zh",
-					signal: abortController.signal,
-				});
-				if (known.known && known.characters.length > 0) {
-					knowledgeResult = known;
-					logger.proofread("[CharacterSettings] 命中模型已知知识，跳过全文分析:", {
-						charactersCount: known.characters.length,
-						relationshipsCount: known.relationships.length,
-						confidence: known.confidence,
+			if (!analyzeUpdateOnly) {
+				try {
+					const known = await analyzeCharactersFromKnowledge(targetNovel.name, config, {
+						author: targetNovel.author,
+						language: targetNovel.language ?? "zh",
+						signal: abortController.signal,
 					});
+					if (known.known && known.characters.length > 0) {
+						knowledgeResult = known;
+						logger.proofread("[CharacterSettings] 命中模型已知知识，跳过全文分析:", {
+							charactersCount: known.characters.length,
+							relationshipsCount: known.relationships.length,
+							confidence: known.confidence,
+						});
+					}
+				} catch (err) {
+					// 用户主动取消时直接抛出，其余错误静默回退全文分析
+					if (err instanceof Error && err.message === "分析已取消") throw err;
+					logger.warn("[CharacterSettings] 书名识别失败，回退全文分析:", err);
 				}
-			} catch (err) {
-				// 用户主动取消时直接抛出，其余错误静默回退全文分析
-				if (err instanceof Error && err.message === "分析已取消") throw err;
-				logger.warn("[CharacterSettings] 书名识别失败，回退全文分析:", err);
 			}
 
 			const usedKnowledge = knowledgeResult !== null;
@@ -1654,9 +1703,9 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			if (knowledgeResult) {
 				result = knowledgeResult;
 			} else {
-				setAnalyzeProgress({ current: 0, total: 0, phase: "analyze" });
+				setAnalyzeProgress({ current: 0, total: analyzeUpdateOnly ? updateChapterCount : 0, phase: "analyze" });
 				result = await analyzeCharactersInBatches(
-					currentNovel.fullText,
+					analysisText,
 					config,
 					80000, // 80K字符每批次
 					abortController.signal,
@@ -1836,6 +1885,10 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 			// 保存跳过的关系供手动整理（附带稳定 id，供列表渲染与删除定位）
 			setSkippedRelationships(currentSkippedRelationships.map((rel) => ({ ...rel, id: generateId("rel") })));
 
+			// 本次分析已完成，清除“待分析角色”标记
+			clearPendingCharacterChapters(novelId);
+			setAnalyzeUpdateOnly(false);
+
 			// 根据结果显示不同消息
 			if (currentSkippedRelationships.length > 0) {
 				await new Promise<void>((resolve) => {
@@ -1876,7 +1929,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		} finally {
 			setIsAnalyzing(false);
 		}
-	}, [currentNovel, aiConfig, novelId, characters, addCharacter, getRelationshipsForNovel, setRelationshipsForNovel, setSkippedRelationships, setShowAnalyzeModal, setShowOrganizeRelationsModal, setIsAnalyzing, setAnalyzeError, setAnalyzeProgress, promptConfig]);
+	}, [currentNovel, aiConfig, novelId, characters, addCharacter, getRelationshipsForNovel, setRelationshipsForNovel, setSkippedRelationships, setShowAnalyzeModal, setShowOrganizeRelationsModal, setIsAnalyzing, setAnalyzeError, setAnalyzeProgress, promptConfig, analyzeUpdateOnly, clearPendingCharacterChapters]);
 
 	// 打开角色合并弹窗
 	const handleOpenMergeModal = () => {
@@ -2450,7 +2503,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 					{novelName && <span className="char-dialog-novel">《{novelName}》</span>}
 				</>
 			}
-			footer={
+			footer={activeTab === "info" ? undefined : (
 				<div className="char-actionbar">
 					{activeTab === "list" && !showAddForm && (
 						<div className="char-actionbar-right">
@@ -2499,7 +2552,10 @@ ${JSON.stringify(existingInfo, null, 2)}
 							<Button
 								size="sm"
 								variant="ghost"
-								onClick={() => setShowAnalyzeModal(true)}
+								onClick={() => {
+									setAnalyzeUpdateOnly(false);
+									setShowAnalyzeModal(true);
+								}}
 								disabled={isAnalyzing}
 								title="AI 分析角色"
 							>
@@ -2603,19 +2659,53 @@ ${JSON.stringify(existingInfo, null, 2)}
 						</div>
 					)}
 				</div>
-			}
+			)}
 		>
 			<div className="char-tabbar">
 				<Segmented
 					value={activeTab}
-					onChange={(v) => setActiveTab(v as "list" | "graph" | "worldbuilding")}
+					onChange={(v) => setActiveTab(v as "info" | "list" | "graph" | "worldbuilding")}
 					options={[
+						{ value: "info", label: "小说信息", icon: <Icons.book size={14} /> },
 						{ value: "list", label: "角色列表", icon: <Icons.list size={14} /> },
 						{ value: "graph", label: "关系图谱", icon: <Icons.sparkle size={14} /> },
 						{ value: "worldbuilding", label: "世界观", icon: <Icons.globe size={14} /> },
 					]}
 				/>
 			</div>
+
+			{activeTab === "info" && <NovelInfoSection key={novelId} novelId={novelId} />}
+
+			{/* 小说更新提示：本次更新后尚未分析新加入角色的章节 */}
+			{activeTab === "list" && !showAddForm && pendingCharacterTitles.length > 0 && !updateMark?.characterBannerDismissed && (
+				<div className="char-update-banner">
+					<div className="char-update-banner-text">
+						<Icons.sparkle size={14} />
+						<span>小说已更新，有 {pendingCharacterTitles.length} 章尚未分析新加入的角色</span>
+					</div>
+					<button
+						type="button"
+						className="char-update-banner-close"
+						onClick={() => dismissCharacterUpdateBanner(novelId)}
+						aria-label="关闭更新提示"
+						title="关闭"
+					>
+						<Icons.x size={14} />
+					</button>
+					<Button
+						size="sm"
+						variant="secondary"
+						onClick={() => {
+							setAnalyzeUpdateOnly(true);
+							setShowAnalyzeModal(true);
+						}}
+						disabled={isAnalyzing}
+					>
+						<Icons.brain size={14} />
+						<span>分析更新内容</span>
+					</Button>
+				</div>
+			)}
 
 			{activeTab === "graph" && !showAddForm && (
 				<div className="char-graph-wrap">
@@ -2898,7 +2988,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 				)}
 
 				{/* 空状态 */}
-				{characters.length === 0 && !showAddForm && (
+				{activeTab === "list" && characters.length === 0 && !showAddForm && (
 					<div className="char-empty">
 						<Icons.user size={24} />
 						<p>还没有添加角色</p>
@@ -3232,9 +3322,15 @@ ${JSON.stringify(existingInfo, null, 2)}
 							</div>
 						) : (
 							<div className="analyze-intro">
-								<p className="analyze-lead">
-									开始后会先根据小说名称让 AI 判断是否已知该作品；已知则直接生成角色档案，未知再自动分批分析整本小说。
-								</p>
+								{analyzeUpdateOnly ? (
+									<p className="analyze-lead">
+										将仅分析本次小说更新后新增或变更的 {pendingCharacterTitles.length} 章内容，从中识别新加入的角色及关系；已存在的角色不会被重复添加。
+									</p>
+								) : (
+									<p className="analyze-lead">
+										开始后会先根据小说名称让 AI 判断是否已知该作品；已知则直接生成角色档案，未知再自动分批分析整本小说。
+									</p>
+								)}
 								<div className="analyze-features">
 									<p className="analyze-features-title">
 										<Icons.list size={14} />

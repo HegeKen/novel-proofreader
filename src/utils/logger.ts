@@ -32,6 +32,16 @@ export function setLoggerEnabled(v: boolean) {
 	enabled = v;
 }
 
+// Error 实例经 JSON.stringify 会变成 {}，统一转为可读对象，避免日志里只显示空对象
+function normalizeLogArg(arg: unknown): unknown {
+	if (arg instanceof Error) {
+		return arg.cause !== undefined
+			? { name: arg.name, message: arg.message, cause: normalizeLogArg(arg.cause) }
+			: { name: arg.name, message: arg.message };
+	}
+	return arg;
+}
+
 function addLogEntry(level: LogLevel, category: string, message: string, data?: unknown[]) {
 	const entry: LogEntry = {
 		id: generateId("log", 7),
@@ -39,7 +49,7 @@ function addLogEntry(level: LogLevel, category: string, message: string, data?: 
 		level,
 		category,
 		message,
-		data,
+		data: data?.map(normalizeLogArg),
 	};
 	logHistory.unshift(entry);
 	if (logHistory.length > MAX_LOG_ENTRIES) {

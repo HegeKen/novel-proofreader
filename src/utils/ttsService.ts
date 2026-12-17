@@ -284,8 +284,15 @@ async function _synthesizeSpeech(
 	speedOverride?: number,
 	signal?: AbortSignal,
 	deliveryHint?: string,
+	skippedWordReplacements?: ReadonlyArray<string>,
 ): Promise<ArrayBuffer> {
-	let processedText = applyWordReplacements(text);
+	// skippedWordReplacements 中的敏感词按原文朗读，其余规则仍正常替换
+	let processedText = applyWordReplacements(
+		text,
+		skippedWordReplacements && skippedWordReplacements.length > 0
+			? new Set(skippedWordReplacements)
+			: undefined,
+	);
 
 	// 本地 Qwen3-TTS：只朗读正文，去掉开头的（情绪/方言/语速）表演标签；
 	// 音色由参考音频控制，方言标签对 Base 模型无效。
@@ -502,8 +509,19 @@ export async function synthesizeSpeechWithVoice(
 	speedOverride?: number,
 	signal?: AbortSignal,
 	deliveryHint?: string,
+	skippedWordReplacements?: ReadonlyArray<string>,
 ): Promise<ArrayBuffer> {
-	return _synthesizeSpeech(text, config, voice, voiceDesignPrompt, "发起 TTS 请求（角色配音）", speedOverride, signal, deliveryHint);
+	return _synthesizeSpeech(
+		text,
+		config,
+		voice,
+		voiceDesignPrompt,
+		"发起 TTS 请求（角色配音）",
+		speedOverride,
+		signal,
+		deliveryHint,
+		skippedWordReplacements,
+	);
 }
 
 export interface AudioPlayOptions {

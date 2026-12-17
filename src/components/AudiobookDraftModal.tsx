@@ -104,6 +104,7 @@ export function AudiobookDraftModal({ open, novelId, lastSavedAt, onClose, onLoa
 			onClose={onClose}
 			title="有声书草稿箱"
 			icon={<Icons.history size={16} />}
+			size="lg"
 			className="audiobook-draft-dialog"
 			bodyClassName="audiobook-draft-body"
 			footer={

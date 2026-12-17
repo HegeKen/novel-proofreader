@@ -24,6 +24,11 @@
 	z-index: var(--z-header);
 }
 
+/* Web 端顶栏 48px（见设计稿画板②） */
+.shell--web .shell-header {
+	height: calc(48px + var(--safe-top));
+}
+
 .shell-brand {
 	display: flex;
 	align-items: center;
@@ -204,6 +209,21 @@
 	flex-direction: column;
 }
 
+/* ── 移动端内嵌 tab 面板（配音 / 角色）─────────────────────── */
+.shell-embed {
+	display: none;
+	width: 100%;
+	min-width: 0;
+	min-height: 0;
+	flex: 1;
+	background: var(--surface);
+	overflow: hidden;
+}
+
+.shell-embed.is-active {
+	display: flex;
+}
+
 /* ── 移动端底部导航 ─────────────────────────────────────── */
 .shell-mobile-nav {
 	display: flex;
@@ -225,7 +245,7 @@
 	min-width: 0;
 	font-size: var(--fs-xs);
 	font-weight: 500;
-	color: var(--fg-2);
+	color: var(--fg-3);
 	transition: color var(--duration) var(--ease);
 }
 
@@ -237,12 +257,77 @@
 }
 
 .shell-mobile-tab.is-active {
-	color: var(--fg);
+	color: var(--accent);
 	font-weight: 600;
 }
 
-.shell-mobile-tab.is-active svg {
-	color: var(--accent);
+/* ── 移动端「更多」页面（设计稿画板③④五 Tab 的第五项）──────── */
+.mobile-more {
+	flex-direction: column;
+	gap: var(--sp-6);
+	padding-bottom: var(--sp-8);
+	background: var(--bg);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.mobile-more-title {
+	margin: 0;
+	padding: var(--sp-6) var(--sp-8) 0;
+	font-size: var(--fs-2xl);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.mobile-more-group {
+	display: flex;
+	flex-direction: column;
+	margin: 0 var(--sp-8);
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--surface);
+	overflow: hidden;
+	flex: none;
+}
+
+.mobile-more-item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-6);
+	width: 100%;
+	min-height: 52px;
+	padding: 0 var(--sp-8);
+	background: transparent;
+	color: var(--fg);
+	font-size: var(--fs-md);
+	text-align: left;
+	transition: background var(--duration) var(--ease);
+}
+
+.mobile-more-item + .mobile-more-item {
+	border-top: 1px solid var(--line);
+}
+
+.mobile-more-item:active {
+	background: var(--surface-hover);
+}
+
+.mobile-more-item > svg:first-child {
+	flex: none;
+	color: var(--fg-2);
+}
+
+.mobile-more-item > svg:last-child {
+	flex: none;
+	color: var(--fg-3);
+}
+
+.mobile-more-item-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 /* ── 平板：收窄侧栏，操作按钮只留图标 ───────────────────── */

@@ -35,6 +35,7 @@ import { WordReplacementModal } from "./WordReplacementModal";
 import { getLogHistory, clearLogHistory, type LogEntry } from "../utils/logger";
 import { detectProvider, DUAL_FORMAT_PROVIDERS, ANTHROPIC_BASE_URLS } from "../utils/aiClient";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { getBuildTarget } from "../lib/backend/runtime";
 
 const PROVIDERS: { value: AIProvider; label: string; logo: string }[] = [
 	{ value: "openai", label: "OpenAI", logo: "https://avatars.githubusercontent.com/u/14957082?s=200&v=4" },
@@ -123,6 +124,9 @@ function ConfigModalContent({
 	const setLocalModelConfig = useAIConfigStore((s) => s.setLocalModelConfig);
 	const updateProofreadConfig = useConfigStore((s) => s.updateProofreadConfig);
 	const modelSource = localModelConfig.modelSource;
+	/** Web 端无法加载本地模型，仅保留云端 API */
+	const isWebBuild = getBuildTarget() === "web";
+	const effectiveSource: ModelSource = isWebBuild ? "cloud" : modelSource;
 
 	/** 切换推理模型来源 */
 	const handleSourceChange = useCallback((source: ModelSource) => {
@@ -228,7 +232,7 @@ function ConfigModalContent({
 			onClose={onClose}
 			title="设置"
 			icon={<Icons.settings size={16} />}
-			size="xl"
+			size="lg"
 			bodyClassName="cfg-body"
 			footerAlign="between"
 			footer={footer}
@@ -249,32 +253,34 @@ function ConfigModalContent({
 
 				{/* ── AI 模型 ───────────────────────────────────── */}
 				<TabsContent value="ai" className="cfg-pane">
-					<div className="cfg-group">
-						<div className="cfg-group-head">
-							<div className="cfg-group-heading">
-								<div className="cfg-group-title"><Icons.server size={14} />推理模型来源</div>
-								<p className="cfg-group-desc">决定校对与情感分析调用哪里的模型：云端 API、本机外部服务，或应用内置的推理引擎。</p>
+					{!isWebBuild && (
+						<div className="cfg-group">
+							<div className="cfg-group-head">
+								<div className="cfg-group-heading">
+									<div className="cfg-group-title"><Icons.server size={14} />推理模型来源</div>
+									<p className="cfg-group-desc">决定校对与情感分析调用哪里的模型：云端 API、本机外部服务，或应用内置的推理引擎。</p>
+								</div>
+							</div>
+							<div className="cfg-group-body">
+								<div className="cfg-provider-grid">
+									{SOURCE_OPTIONS.map((option) => (
+										<button
+											key={option.value}
+											type="button"
+											aria-pressed={modelSource === option.value}
+											className={cn("cfg-provider-card", "cfg-provider-card--stack", modelSource === option.value && "is-active")}
+											onClick={() => handleSourceChange(option.value)}
+										>
+											<span className="cfg-provider-name">{option.label}</span>
+											<span className="cfg-provider-hint">{option.hint}</span>
+										</button>
+									))}
+								</div>
 							</div>
 						</div>
-						<div className="cfg-group-body">
-							<div className="cfg-provider-grid">
-								{SOURCE_OPTIONS.map((option) => (
-									<button
-										key={option.value}
-										type="button"
-										aria-pressed={modelSource === option.value}
-										className={cn("cfg-provider-card", "cfg-provider-card--stack", modelSource === option.value && "is-active")}
-										onClick={() => handleSourceChange(option.value)}
-									>
-										<span className="cfg-provider-name">{option.label}</span>
-										<span className="cfg-provider-hint">{option.hint}</span>
-									</button>
-								))}
-							</div>
-						</div>
-					</div>
+					)}
 
-					{modelSource === "cloud" ? (
+					{effectiveSource === "cloud" ? (
 						<>
 							<div className="cfg-group">
 								<div className="cfg-group-head">
@@ -385,7 +391,7 @@ function ConfigModalContent({
 				{/* ── 语音朗读 ──────────────────────────────────── */}
 				<TabsContent value="tts" className="cfg-pane">
 					<TTSConfigSection />
-					<LocalEmotionConfigSection />
+					{!isWebBuild && <LocalEmotionConfigSection />}
 					<WordReplacementModal open={showWordReplacementModal} onClose={() => setShowWordReplacementModal(false)} />
 				</TabsContent>
 
