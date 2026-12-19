@@ -29,8 +29,42 @@ fn proofread_service_plugin() -> TauriPlugin<tauri::Wry> {
         .build()
 }
 
+/// 注册全局 panic 钩子：默认钩子只输出到 stderr，桌面 GUI 启动下无法留存；
+/// 追加写入 panic 日志并保留原钩子行为，便于线上崩溃归因。
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "未知 panic 载荷".to_string()
+        };
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "未知位置".to_string());
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let entry = format!("[panic] {payload}\n  at {location}\n{backtrace}\n");
+        // 日志写入失败不能反过来触发 panic
+        let dir = paths::logs_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("panic.log"))
+        {
+            use std::io::Write;
+            let _ = writeln!(f, "{entry}");
+        }
+        default_hook(info);
+    }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_panic_hook();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -55,6 +89,7 @@ pub fn run() {
             commands::update_tts_notification,
             commands::start_proofread_service,
             commands::stop_proofread_service,
+            commands::open_external_url,
             commands::macos_open_full_disk_access_settings,
             commands::macos_check_full_disk_access,
             // 全量备份与恢复

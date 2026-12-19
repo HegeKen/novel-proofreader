@@ -6,7 +6,7 @@ import { useNovelStore } from "../stores/novelStore";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useCharacterStore } from "../stores/characterStore";
 import { useProofreadMetaStore } from "../stores/proofreadMetaStore";
-import { useProofreadStore } from "../stores/proofreadStore";
+import { useProofreadStore, proofreadResultKey } from "../stores/proofreadStore";
 import { useConfigStore } from "../stores/configStore";
 import { splitParagraphs } from "../utils/chapterSplit";
 import { buildParagraphIndexMap } from "../utils/chapterSplit";
@@ -24,7 +24,7 @@ import {
 	buildProofreadUserPrompt,
 	buildProofreadSystemPrompt,
 	buildDualParagraphUserPrompt,
-	extractJSON,
+	extractJSONResult,
 	normalizeErrors,
 } from "../utils/aiClient";
 import type { ChatMessage } from "../utils/aiClient";
@@ -32,7 +32,7 @@ import {
 	makeNetworkError,
 	parseChapterErrors,
 	parseDualParagraphErrors,
-	resolveProofreadReply,
+	resolveProofreadReplyWithStatus,
 	mergeErrorsIntoStore,
 } from "../utils/proofreadPipeline";
 import { logger } from "../utils/logger";
@@ -60,6 +60,30 @@ const getMaxConcurrentBatches = (enableParallel: boolean, configuredMax: number)
  * 新请求开始时取消旧请求，避免跨实例并发向同一章节写入结果互相覆盖。
  */
 let sharedAbortRef: AbortController | null = null;
+
+/** AI 响应无法解析时写入的可见错误（避免静默当作「没有错误」） */
+const PARSE_FAILURE_MESSAGE = "AI 返回内容无法解析（可能被截断或模型未按格式输出），建议重试该段";
+
+/** 把指定段落标记为解析失败，让用户看到问题而不是 0 个错误 */
+function markParseFailure(chapterId: number, paragraphIndex: number, text: string): void {
+	useProofreadStore.getState().updateParagraphResult(chapterId, paragraphIndex, {
+		errors: [makeNetworkError(chapterId, paragraphIndex, PARSE_FAILURE_MESSAGE, text)],
+		status: "error",
+		errorMessage: PARSE_FAILURE_MESSAGE,
+	});
+}
+
+/** 把章节内仍处于 checking 的段落重置为 pending（取消/中断后调用，避免永久转圈） */
+function resetCheckingParagraphs(chapterId: number): void {
+	const state = useProofreadStore.getState();
+	const results = state.results[chapterId];
+	if (!results) return;
+	results.forEach((result, index) => {
+		if (result?.status === "checking") {
+			state.updateParagraphResult(chapterId, index, { status: "pending" });
+		}
+	});
+}
 
 /** 读取当前小说的语言（缺省按中文处理） */
 function resolveNovelLanguage(novelId?: string | null): "zh" | "en" {
@@ -136,6 +160,7 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 	const language = resolveNovelLanguage(currentNovelId);
 	const chapterId = chapter.id;
 	const { setResults, updateParagraphResult } = useProofreadStore.getState();
+	const { saveProofreadProgress } = useProofreadMetaStore.getState();
 
 	// 分批次发送（每批字符数不超过450，防止请求过大导致失败）
 	// 重要：保留原始段落索引（包含空段落），与阅读区保持一致
@@ -206,26 +231,34 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 			// 内置纠错模型不支持章节级 JSON 输入，改为逐段处理
 			if (isBuiltinModel) {
 				const errorsByLine: ProofreadError[][] = paragraphs.map(() => []);
+				const failedLines = new Set<number>();
 				for (const lineIdxStr of Object.keys(textByLine)) {
 					const lineIdx = parseInt(lineIdxStr, 10);
 					const item = paragraphs[lineIdx];
 					const messages = buildSingleParagraphMessages(item, ignoredWords, localModelConfig, promptConfig, language);
 					const reply = await sendChatCompletionAuto(messages, aiConfig, localModelConfig, controller.signal);
-					errorsByLine[lineIdx] = resolveProofreadReply(reply, {
+					const parsed = resolveProofreadReplyWithStatus(reply, {
 						chapterId,
 						paragraphIndex: lineIdx,
 						paragraphs,
 						ignoredWords,
 						correctedTextMode: true,
 					});
+					errorsByLine[lineIdx] = parsed.errors;
+					if (!parsed.parsed) failedLines.add(lineIdx);
 				}
 				// 更新该批次每个段落的结果
 				for (let lineIdx = batch.start; lineIdx < batch.end; lineIdx++) {
 					if (paragraphs[lineIdx].trim() === "") continue;
+					// 解析失败的段落已在 markParseFailure 中写入错误状态，避免被覆盖为 done
+					if (failedLines.has(lineIdx)) continue;
 					updateParagraphResult(chapterId, lineIdx, {
 						errors: errorsByLine[lineIdx],
 						status: "done",
 					});
+				}
+				for (const lineIdx of failedLines) {
+					markParseFailure(chapterId, lineIdx, paragraphs[lineIdx]);
 				}
 				return;
 			}
@@ -254,7 +287,17 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 				localModelConfig,
 				controller.signal,
 			);
-			const raw = normalizeErrors(extractJSON(reply));
+			const extracted = extractJSONResult(reply);
+			if (!extracted.ok) {
+				// 响应无法解析（截断/格式异常）：逐段标记错误，避免整批静默当作 0 个错误
+				logger.warn("[AI]", `章节批次 ${batch.start}-${batch.end} 响应无法解析，已逐段标记待重试`);
+				for (let lineIdx = batch.start; lineIdx < batch.end; lineIdx++) {
+					if (paragraphs[lineIdx].trim() === "") continue;
+					markParseFailure(chapterId, lineIdx, paragraphs[lineIdx]);
+				}
+				return;
+			}
+			const raw = normalizeErrors(extracted.value);
 			const errorsByLine = parseChapterErrors(raw, {
 				chapterId,
 				paragraphs,
@@ -272,7 +315,10 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 				});
 			}
 		} catch (err: unknown) {
-			if (err instanceof DOMException && err.name === "AbortError") return;
+			if (err instanceof DOMException && err.name === "AbortError") {
+				resetCheckingParagraphs(chapterId);
+				return;
+			}
 			const msg = err instanceof Error ? err.message : String(err);
 			// 更新该批次非空段落为错误状态
 			for (let lineIdx = batch.start; lineIdx < batch.end; lineIdx++) {
@@ -301,6 +347,18 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 	}
 	// 等待所有批次完成
 	await Promise.all(results);
+
+	// 被取消时不能标记为已完成，并把残留的 checking 复位
+	if (controller.signal.aborted) {
+		resetCheckingParagraphs(chapterId);
+		return;
+	}
+
+	// 章节模式全部批次完成 → 记录完成进度（此前章节模式从不写完成标记）
+	if (currentNovelId) {
+		const nonEmptyCount = paragraphs.filter((p) => p.trim() !== "").length;
+		saveProofreadProgress(currentNovelId, chapterId, nonEmptyCount, true);
+	}
 }
 
 // ============================================================
@@ -394,23 +452,33 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 			const reply = await sendChatCompletionAuto(messages, aiConfig, localModelConfig, controller.signal);
 
 			// JSON 错误列表 / 内置模型纠正后句子，统一由管线解析
-			const errors = resolveProofreadReply(reply, {
+			const parsed = resolveProofreadReplyWithStatus(reply, {
 				chapterId,
 				paragraphIndex: originalIndex,
 				paragraphs: allLines,
 				ignoredWords: relevantIgnoredWords,
 				correctedTextMode: isBuiltinModel,
 			});
+			if (!parsed.parsed) {
+				// 响应无法解析时显式报错，不再静默当作「没有错误」
+				markParseFailure(chapterId, originalIndex, item);
+				onLineChecking?.(null);
+				return;
+			}
 
 			// 主段落合并去重 + 跨段落错误分发
-			mergeErrorsIntoStore(chapterId, originalIndex, errors);
+			mergeErrorsIntoStore(chapterId, originalIndex, parsed.errors);
 
 			// 保存校对进度
 			if (currentNovelId) {
 				saveProofreadProgress(currentNovelId, chapterId, filteredIdx, false);
 			}
 		} catch (err: unknown) {
-			if (err instanceof DOMException && err.name === "AbortError") return;
+			if (err instanceof DOMException && err.name === "AbortError") {
+				// 取消后把该段复位为 pending，避免永久停留在 checking
+				updateParagraphResult(chapterId, originalIndex, { status: "pending" });
+				return;
+			}
 			const msg = err instanceof Error ? err.message : String(err);
 			// 获取当前段落文本
 			const currentItem = filteredItems[filteredIdx] || "";
@@ -502,11 +570,18 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 
 			const reply = await sendChatCompletionAuto(messages, aiConfig, localModelConfig, controller.signal);
 			logger.proofread(`双段落AI原始返回: ${reply.slice(0, 500)}${reply.length > 500 ? '...' : ''}`);
-			const parsed = extractJSON(reply);
+			const extracted = extractJSONResult(reply);
+			if (!extracted.ok) {
+				// 双段落响应无法解析：两段都标记为待重试，避免静默 0 错误
+				markParseFailure(chapterId, origIdx1, item1);
+				markParseFailure(chapterId, origIdx2, item2);
+				onLineChecking?.(null);
+				return;
+			}
 
 			// 统一解析：对象格式（含合并建议）或数组格式（按文本归属分配）
 			const result = parseDualParagraphErrors(
-				parsed,
+				extracted.value,
 				chapterId,
 				origIdx1,
 				origIdx2,
@@ -541,7 +616,12 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 				saveProofreadProgress(currentNovelId, chapterId, idx2, false);
 			}
 		} catch (err: unknown) {
-			if (err instanceof DOMException && err.name === "AbortError") return;
+			if (err instanceof DOMException && err.name === "AbortError") {
+				// 取消后把两段复位为 pending，避免永久停留在 checking
+				updateParagraphResult(chapterId, origIdx1, { status: "pending" });
+				updateParagraphResult(chapterId, origIdx2, { status: "pending" });
+				return;
+			}
 			const msg = err instanceof Error ? err.message : String(err);
 			logger.proofread(`双段落检测失败: ${msg}, 改为分别处理`);
 
@@ -587,6 +667,12 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 	await Promise.all(paragraphTasks);
 	// 全部处理完成，清除单行检测状态
 	onLineChecking?.(null);
+
+	// 被取消的章节不能标记为已完成，并把残留的 checking 复位
+	if (controller.signal.aborted) {
+		resetCheckingParagraphs(chapterId);
+		return;
+	}
 
 	// 章节校对完成，标记为完成
 	if (currentNovelId) {
@@ -707,21 +793,22 @@ export function useAICheck() {
 		sharedAbortRef = null;
 		abortRef.current = null;
 
-		// 立即更新所有正在检查的段落状态为 pending
+		// 只把仍在检测中的段落复位为 pending，已完成/已出错的结果保持不变
 		const { chapters: latestChapters, currentChapterIndex: latestChapterIndex } = useNovelStore.getState();
 		const chapter = latestChapters[latestChapterIndex];
 		if (chapter) {
-			const paragraphs = splitParagraphs(chapter.content);
-			paragraphs.forEach((para, index) => {
-				if (para.trim() !== "") {
-					updateParagraphResult(chapter.id, index, { status: "pending" });
+			const state = useProofreadStore.getState();
+			const results = state.results[chapter.id] ?? [];
+			results.forEach((result, index) => {
+				if (result?.status === "checking") {
+					state.updateParagraphResult(chapter.id, index, { status: "pending" });
 				}
 			});
-			logger.proofread(`已将所有段落状态重置为 pending`);
+			logger.proofread(`已将检测中的段落状态重置为 pending`);
 		}
 
 		stopProofreadService().catch((err) => logger.warn("[Proofread]", "停止熄屏校对服务失败:", err));
-	}, [updateParagraphResult]);
+	}, []);
 
 	const checkSingleLine = useCallback(
 		async (
@@ -760,7 +847,7 @@ export function useAICheck() {
 			const ignoredWords = getIgnoredWords(currentNovelId ?? "");
 
 			// 如果该行还没有结果或结果数组长度不足，先初始化
-			const existing = useProofreadStore.getState().results[chapter.id];
+			const existing = useProofreadStore.getState().results[proofreadResultKey(currentNovelId, chapter.id)];
 			if (!existing || existing.length === 0 || existing.length < allParagraphs.length) {
 				// 创建与原始段落数相同长度的数组（保持索引对齐）
 				const initial: ParagraphResult[] = allParagraphs.map((p, i) => {
@@ -799,16 +886,20 @@ export function useAICheck() {
 				const reply = await sendChatCompletionAuto(messages, aiConfig, localModelConfig, sharedAbortRef?.signal);
 
 				// JSON 错误列表 / 内置模型纠正后句子，统一由管线解析
-				const errors = resolveProofreadReply(reply, {
+				const parsed = resolveProofreadReplyWithStatus(reply, {
 					chapterId: chapter.id,
 					paragraphIndex: originalIndex,
 					paragraphs: allParagraphs,
 					ignoredWords,
 					correctedTextMode: localModelConfig.modelSource === "local-builtin",
 				});
-
-				// 主段落合并去重 + 跨段落错误分发
-				mergeErrorsIntoStore(chapter.id, originalIndex, errors);
+				if (!parsed.parsed) {
+					// 单行检测无法解析时同样显式报错，避免看起来“没有错误”
+					markParseFailure(chapter.id, originalIndex, lineText);
+				} else {
+					// 主段落合并去重 + 跨段落错误分发
+					mergeErrorsIntoStore(chapter.id, originalIndex, parsed.errors);
+				}
 			} catch (err: unknown) {
 				// 取消时不写错误状态
 				if (err instanceof DOMException && err.name === "AbortError") {

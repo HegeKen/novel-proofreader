@@ -9,6 +9,12 @@ import { Button } from "./Button";
 interface Props {
 	children: ReactNode;
 	fallback?: ReactNode;
+	/** 边界内组件名，用于错误提示与日志定位 */
+	name?: string;
+	/** 发生渲染异常时回调，外层可据此展示 Toast 等全局提示 */
+	onError?: (error: Error) => void;
+	/** 局部崩溃时展示的可重试文案，优先级低于显式 fallback */
+	fallbackLabel?: string;
 }
 
 interface State {
@@ -24,7 +30,10 @@ export class ErrorBoundary extends Component<Props, State> {
 	}
 
 	componentDidCatch(error: Error, info: React.ErrorInfo) {
-		logger.errorGeneric("[ErrorBoundary]", error, info.componentStack);
+		const label = this.props.name ? `[ErrorBoundary:${this.props.name}]` : "[ErrorBoundary]";
+		logger.errorGeneric(label, error, info.componentStack);
+		// fallback 会被直接使用，此处必须显式通知，避免弹窗崩溃后静默消失
+		this.props.onError?.(error);
 	}
 
 	handleReset = () => {
@@ -43,6 +52,18 @@ export class ErrorBoundary extends Component<Props, State> {
 	render() {
 		if (this.state.hasError) {
 			if (this.props.fallback) return this.props.fallback;
+
+			// 局部兜底：不再静默消失，给出可点击重试的轻量提示
+			if (this.props.fallbackLabel) {
+				return (
+					<button type="button" className="err-inline" onClick={this.handleReset}>
+						<span className="err-inline-icon">
+							<Icons.alertCircle size={16} />
+						</span>
+						<span>{this.props.fallbackLabel}加载失败，点击重试</span>
+					</button>
+				);
+			}
 
 			return (
 				<div className="err-page">

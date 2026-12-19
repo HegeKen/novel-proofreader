@@ -318,4 +318,11 @@
 	.chapter-row-btn {
 		padding: var(--sp-3);
 	}
+
+	/* 移动端筛选 chip 触控区不小于 44px */
+	.chapter-nav-filter {
+		height: var(--control-h-touch);
+		min-width: var(--control-h-touch);
+		justify-content: center;
+	}
 }

@@ -297,7 +297,11 @@ export async function deleteNovelFromStorage(fileName: string): Promise<boolean>
 	}
 }
 
-export async function loadNovelsFromStorage(): Promise<string[]> {
+/**
+ * 列出存储目录下的小说文件名。
+ * 读取失败时返回 null（与"目录为空"区分开），避免调用方把读取失败当成书库为空。
+ */
+export async function loadNovelsFromStorage(): Promise<string[] | null> {
 	try {
 		await ensureNovelsDirectory();
 		const novelsPath = getNovelsSubDir();
@@ -308,7 +312,7 @@ export async function loadNovelsFromStorage(): Promise<string[]> {
 		return txtFiles;
 	} catch (e) {
 		logger.errorGeneric('[fileExport]', 'Failed to load novels:', e);
-		return [];
+		return null;
 	}
 }
 

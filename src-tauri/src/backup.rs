@@ -405,7 +405,8 @@ pub async fn app_backup_export(
         if let Some(uri) = normalized_content_uri(&path) {
             export_to_content_uri(&app, uri, &data)
         } else {
-            export_to_path(Path::new(&path), &data)
+            let target = crate::paths::validate_user_file_path(&path, "备份导出")?;
+            export_to_path(&target, &data)
         }
     })
     .await
@@ -418,7 +419,8 @@ pub async fn app_backup_import(app: tauri::AppHandle, path: String) -> Result<St
         if let Some(uri) = normalized_content_uri(&path) {
             import_from_content_uri(&app, uri)
         } else {
-            restore_app_archive(Path::new(&path))
+            let target = crate::paths::validate_user_file_path(&path, "备份导入")?;
+            restore_app_archive(&target)
         }
     })
     .await

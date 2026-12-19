@@ -255,7 +255,7 @@ export function HomePage({ onStart }: HomePageProps) {
 		{
 			icon: Icons.search,
 			title: "AI 智能校对",
-			description: "自动检测排版错误、标点问题与用词不当",
+			description: "云端 API、本地服务与内置模型三引擎，检测错别字、排版与病句",
 		},
 		{
 			icon: Icons.compare,
@@ -285,6 +285,16 @@ export function HomePage({ onStart }: HomePageProps) {
 			description: "基于 TTS 的情感朗读，支持多种角色音色",
 		},
 		{
+			icon: Icons.headphones,
+			title: "有声书制作",
+			description: "AI 切分角色批量配音，可导出 Premiere / 达芬奇剪辑工程",
+		},
+		{
+			icon: Icons.music,
+			title: "音效库",
+			description: "按情绪自动匹配环境音，混入朗读与有声书",
+		},
+		{
 			icon: Icons.users,
 			title: "人物关系图",
 			description: "可视化展示角色之间的联系与阵营",
@@ -293,6 +303,11 @@ export function HomePage({ onStart }: HomePageProps) {
 			icon: Icons.grammar,
 			title: "变体字检查",
 			description: "检测康熙变体字、全角半角与繁体字",
+		},
+		{
+			icon: Icons.network,
+			title: "多端同步",
+			description: "局域网直连同步角色、音色与配音数据",
 		},
 		{
 			icon: Icons.saveOriginal,

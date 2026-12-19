@@ -116,6 +116,38 @@ pub fn tts_dir() -> PathBuf {
     data_dir().join("tts")
 }
 
+/// 校验用户选择的文件路径。
+///
+/// 桌面端这些导出/导入命令由 WebView 直接调用，参数来自前端，
+/// 加一层纵深防御：必须是绝对路径、父目录必须存在、且不落在系统关键目录内，
+/// 避免误传路径导致系统文件被覆盖。
+pub fn validate_user_file_path(path: &str, purpose: &str) -> Result<PathBuf, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{purpose}路径为空"));
+    }
+    let candidate = PathBuf::from(trimmed);
+    if !candidate.is_absolute() {
+        return Err(format!("{purpose}路径必须是绝对路径: {trimmed}"));
+    }
+    let normalized = trimmed.replace('\\', "/");
+    const DENIED_ROOTS: [&str; 8] = [
+        "/etc", "/usr", "/bin", "/sbin", "/boot", "/dev", "/System", "C:/Windows",
+    ];
+    for root in DENIED_ROOTS {
+        let prefix = format!("{root}/");
+        if normalized.eq_ignore_ascii_case(root) || normalized.starts_with(&prefix) {
+            return Err(format!("{purpose}路径不允许位于系统目录 {root} 下"));
+        }
+    }
+    if let Some(parent) = candidate.parent() {
+        if !parent.as_os_str().is_empty() && !parent.is_dir() {
+            return Err(format!("{purpose}所在目录不存在: {}", parent.display()));
+        }
+    }
+    Ok(candidate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

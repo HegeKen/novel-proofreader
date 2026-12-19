@@ -5,7 +5,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { LocalModelState } from "../types";
 import { invoke } from "@tauri-apps/api/core";
-import { normalizeLocalEndpoint } from "../utils/aiClient";
+import { normalizeLocalEndpoint } from "../utils/localEndpoint";
 import { logger } from "../utils/logger";
 
 /** 内置模型信息（与 Rust 侧 ModelInfo 对应） */

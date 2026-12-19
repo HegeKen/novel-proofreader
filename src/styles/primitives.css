@@ -862,7 +862,7 @@ div.ui-dialog.ui-dialog--inline {
 .ui-toast-viewport {
 	position: fixed;
 	right: var(--sp-4);
-	bottom: var(--sp-4);
+	bottom: calc(var(--sp-4) + var(--safe-bottom));
 	z-index: var(--z-toast);
 	display: flex;
 	flex-direction: column;

@@ -99,6 +99,9 @@ async function ensureKey(): Promise<CryptoKey | null> {
 	return cryptoKey;
 }
 
+/** 密文标记：用于区分「已加密的值」与「非安全上下文下存的明文」 */
+const CIPHER_PREFIX = 'enc1:';
+
 async function encrypt(plaintext: string): Promise<string> {
 	const key = await ensureKey();
 	// 降级：非安全上下文下直接存储明文
@@ -111,13 +114,16 @@ async function encrypt(plaintext: string): Promise<string> {
 	const combined = new Uint8Array(iv.length + ciphertext.byteLength);
 	combined.set(iv, 0);
 	combined.set(new Uint8Array(ciphertext), iv.length);
-	return btoa(String.fromCharCode(...combined));
+	return CIPHER_PREFIX + btoa(String.fromCharCode(...combined));
 }
 
-async function decrypt(cipherBase64: string): Promise<string> {
+async function decrypt(stored: string): Promise<string> {
 	const key = await ensureKey();
-	// 降级：非安全上下文下按明文读取
-	if (!key) return cipherBase64;
+	// 没有密钥时不能把密文当明文返回，交给调用方按「无法解密」处理
+	if (!key) throw new Error('当前环境不支持解密（非安全上下文）');
+	const cipherBase64 = stored.startsWith(CIPHER_PREFIX)
+		? stored.slice(CIPHER_PREFIX.length)
+		: stored;
 	const combined = Uint8Array.from(atob(cipherBase64), c => c.charCodeAt(0));
 	const iv = combined.slice(0, 12);
 	const ciphertext = combined.slice(12);
@@ -125,6 +131,11 @@ async function decrypt(cipherBase64: string): Promise<string> {
 		{ name: 'AES-GCM', iv }, key, ciphertext,
 	);
 	return new TextDecoder().decode(plaintext);
+}
+
+/** 值是否像 AES 密文（base64 容器），用于区分「历史密文」与「历史明文」 */
+function isLikelyCiphertext(value: string): boolean {
+	return /^[A-Za-z0-9+/=]+$/.test(value) && value.length >= 24 && value.length % 4 === 0;
 }
 
 /**
@@ -136,10 +147,17 @@ async function readAndDecrypt(
 	encrypted: string,
 ): Promise<{ value: string; needsRewrite: boolean } | null> {
 	const key = await ensureKey();
-	// 非安全上下文：数据本身就是明文
-	if (!key) return { value: encrypted, needsRewrite: false };
+	// 非安全上下文：只能读明文；带密文标记的记录明确返回不可用，
+	// 避免把 base64 密文当成 API Key 发给模型接口
+	if (!key) {
+		if (encrypted.startsWith(CIPHER_PREFIX)) {
+			logger.warn('[SecureStorage] 当前为非安全上下文，无法解密已加密的配置；请使用 HTTPS 或 localhost 访问');
+			return null;
+		}
+		return { value: encrypted, needsRewrite: false };
+	}
 	try {
-		return { value: await decrypt(encrypted), needsRewrite: false };
+		return { value: await decrypt(encrypted), needsRewrite: !encrypted.startsWith(CIPHER_PREFIX) };
 	} catch {
 		// 旧版 XOR 密文通常含控制字符；AES 的 base64 容器与明文都不含，可安全区分
 		if (hasControlChars(encrypted)) {
@@ -148,6 +166,10 @@ async function readAndDecrypt(
 				logger.warn('[SecureStorage] 检测到旧版加密数据，已自动迁移为 AES-GCM');
 				return { value: legacy, needsRewrite: true };
 			}
+		}
+		// 非安全上下文时期写入的明文：按明文返回并标记重写为密文
+		if (!encrypted.startsWith(CIPHER_PREFIX) && !isLikelyCiphertext(encrypted)) {
+			return { value: encrypted, needsRewrite: true };
 		}
 		logger.warn('[SecureStorage] 存在无法解密的历史数据，已保留原值；重新填写该配置后会自动覆盖');
 		return null;

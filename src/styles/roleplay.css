@@ -1675,7 +1675,7 @@
 
 .roleplay-mobile .roleplay-picker-fab {
 	right: var(--sp-6);
-	bottom: var(--sp-8);
+	bottom: calc(var(--sp-8) + var(--safe-bottom));
 }
 
 .roleplay-mobile .roleplay-picker {
@@ -1982,7 +1982,7 @@
 
 	.roleplay-picker-fab {
 		right: var(--sp-6);
-		bottom: var(--sp-8);
+		bottom: calc(var(--sp-8) + var(--safe-bottom));
 	}
 
 	.roleplay-branch-modal.ui-dialog {

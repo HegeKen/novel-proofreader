@@ -10,7 +10,7 @@ import { ScriptPanel } from "./components/ScriptPanel";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { ToastContainer } from "./components/Toast";
 import { CJKVariantsModal } from "./components/CJKVariantsModal";
-import { useNovelStore } from "./stores/novelStore";
+import { useNovelStore, hydrateScriptResults } from "./stores/novelStore";
 import { useUIStore } from "./stores/uiStore";
 import { useAppMetaStore } from "./stores/appMetaStore";
 import { useReadingProgressStore } from "./stores/readingProgressStore";
@@ -46,6 +46,7 @@ import { isSecureStorageEncrypted } from "./utils/secureStorage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { getBuildTarget } from "./lib/backend/runtime";
 import { runBackHandlers, setFallbackBackHandler } from "./utils/mobileBack";
+import { openExternalLink } from "./utils/openExternalLink";
 
 const ConfigModal = lazy(() => import("./components/ConfigModal").then(m => ({ default: m.ConfigModal })));
 type ConfigTab = import("./components/ConfigModal").ConfigTab;
@@ -204,7 +205,7 @@ export default function App() {
 		import("@tauri-apps/api/window")
 			.then(({ getCurrentWindow }) => {
 				if (cancelled) return;
-				getCurrentWindow().setTitle(title);
+				getCurrentWindow().setTitle(title).catch(() => { /* 窗口已关闭等场景忽略 */ });
 			})
 			.catch(() => { /* 非 Tauri 环境忽略 */ });
 		return () => { cancelled = true; };
@@ -216,9 +217,12 @@ export default function App() {
 		const currentNovelId = state.currentNovelId;
 		if (state.novels.length === 0) return;
 
+		// 恢复当前小说的剧本结果（存于 IndexedDB，localStorage 只放元数据）
+		if (currentNovelId) void hydrateScriptResults(currentNovelId);
+
 		// Tauri 环境下尝试获取 FS 文件列表（Web 端为空，直接走 IndexedDB 恢复）
 		const isTauriEnv = typeof window !== "undefined" && "__TAURI__" in window;
-		const storedFileNames = isTauriEnv ? await loadNovelsFromStorage() : [];
+		const storedFileNames = isTauriEnv ? ((await loadNovelsFromStorage()) ?? []) : [];
 
 		let updated = false;
 		const updatedNovels = await Promise.all(state.novels.map(async (novel) => {
@@ -263,7 +267,7 @@ export default function App() {
 			// 同时从 Tauri FS 与 IndexedDB 收集小说列表（Web 端依赖 IndexedDB）
 			Promise.all([loadNovelsFromStorage(), listNovelKeys()]).then(async ([storedFileNames, idbKeys]) => {
 				const names = new Set<string>();
-				for (const f of storedFileNames) {
+				for (const f of storedFileNames ?? []) {
 					if (f.toLowerCase().endsWith(".txt")) names.add(f.replace(/\.txt$/i, ""));
 				}
 				for (const key of idbKeys) {
@@ -721,6 +725,23 @@ export default function App() {
 		return () => setFallbackBackHandler(null);
 	}, [handleAppBack]);
 
+	// 移动端外链统一交给系统浏览器：避免 target="_blank" 在应用 WebView 内导航后无法返回
+	useEffect(() => {
+		if (getBuildTarget() !== "android") return;
+		const handleExternalLinkClick = (event: MouseEvent) => {
+			if (event.defaultPrevented) return;
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			const anchor = target.closest("a[href]");
+			if (!(anchor instanceof HTMLAnchorElement)) return;
+			if (!/^https?:\/\//i.test(anchor.getAttribute("href") ?? "")) return;
+			event.preventDefault();
+			void openExternalLink(anchor.href);
+		};
+		document.addEventListener("click", handleExternalLinkClick, true);
+		return () => document.removeEventListener("click", handleExternalLinkClick, true);
+	}, []);
+
 	// Android 返回键：注册后接管系统默认行为，连续两次返回退出 App
 	useEffect(() => {
 		if (getBuildTarget() !== "android") return;
@@ -1025,7 +1046,7 @@ export default function App() {
 							{isMobile && currentNovelId && mobileTab === "audiobook" && (
 								<div className="shell-embed is-active">
 									<Suspense fallback={null}>
-										<ErrorBoundary fallback={null}>
+										<ErrorBoundary name="配音面板" fallbackLabel="配音面板">
 											<AudiobookPanel
 												novelId={currentNovelId}
 												novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}
@@ -1039,7 +1060,7 @@ export default function App() {
 							{isMobile && currentNovelId && mobileTab === "roleplay" && (
 								<div className="shell-embed is-active">
 									<Suspense fallback={null}>
-										<ErrorBoundary fallback={null}>
+										<ErrorBoundary name="角色扮演" fallbackLabel="角色扮演">
 											<RoleplayModal
 												novelId={currentNovelId}
 												novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}
@@ -1184,7 +1205,7 @@ export default function App() {
 
 				<Suspense fallback={null}>
 					{/* key 随开关变化重挂载，崩溃后重新打开可自愈；fallback=null 避免弹窗崩溃导致整页白屏 */}
-					<ErrorBoundary key={String(configOpen)} fallback={null}>
+					<ErrorBoundary key={String(configOpen)} name="设置弹窗" fallbackLabel="设置">
 						<ConfigModal open={configOpen} initialTab={configTab} onClose={() => setConfigOpen(false)} />
 					</ErrorBoundary>
 				</Suspense>
@@ -1199,7 +1220,7 @@ export default function App() {
 				/>
 				{showCharacterSettings && (
 					<Suspense fallback={null}>
-						<ErrorBoundary fallback={null}>
+						<ErrorBoundary name="角色信息" fallbackLabel="角色信息">
 							<CharacterSettings
 								novelId={showCharacterSettings}
 								novelName={novels.find((n) => n.id === showCharacterSettings)?.name || ""}
@@ -1210,7 +1231,7 @@ export default function App() {
 				)}
 				{!isMobile && currentNovelId && showAudiobook && (
 					<Suspense fallback={null}>
-						<ErrorBoundary fallback={null}>
+						<ErrorBoundary name="配音面板" fallbackLabel="配音面板">
 							<AudiobookPanel
 								novelId={currentNovelId}
 								novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}
@@ -1221,7 +1242,7 @@ export default function App() {
 				)}
 				{!isMobile && currentNovelId && showRoleplay && (
 					<Suspense fallback={null}>
-						<ErrorBoundary fallback={null}>
+						<ErrorBoundary name="角色扮演" fallbackLabel="角色扮演">
 							<RoleplayModal
 								novelId={currentNovelId}
 								novelName={novels.find((n) => n.id === currentNovelId)?.name ?? ""}

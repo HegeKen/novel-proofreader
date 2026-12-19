@@ -1,0 +1,98 @@
+/* ============================================================
+   校对报告导出选项
+   ============================================================ */
+.proof-export-options {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+}
+
+.proof-export-option {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	width: 100%;
+	min-height: 56px;
+	padding: var(--sp-2) var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	color: var(--fg);
+	text-align: left;
+	cursor: pointer;
+}
+
+.proof-export-option:hover {
+	background: var(--surface-hover);
+	border-color: var(--line-strong);
+}
+
+.proof-export-option > span {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.proof-export-option strong {
+	font-size: var(--fs-md);
+	font-weight: 600;
+}
+
+.proof-export-option small {
+	margin-top: 2px;
+	color: var(--fg-3);
+	font-size: var(--fs-xs);
+}
+
+/* ── 整章快照列表 ───────────────────────────────────────── */
+.proof-snapshot-empty {
+	margin: 0;
+	padding: var(--sp-4) 0;
+	color: var(--fg-3);
+	font-size: var(--fs-sm);
+	text-align: center;
+}
+
+.proof-snapshot-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.proof-snapshot-item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	padding: var(--sp-2) var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+}
+
+.proof-snapshot-info {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+
+.proof-snapshot-info strong {
+	font-size: var(--fs-sm);
+	font-weight: 600;
+}
+
+.proof-snapshot-info small {
+	color: var(--fg-3);
+	font-size: var(--fs-xs);
+}
+
+.proof-snapshot-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	flex-shrink: 0;
+}

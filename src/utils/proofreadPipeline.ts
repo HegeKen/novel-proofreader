@@ -7,8 +7,9 @@ import type { MergeSuggestion, ProofreadError } from "../types";
 import { processAnomalyError } from "./punctuationCheck";
 import { findWhitespaceInsensitive } from "./textSearch";
 import { diffChars } from "./textDiff";
-import { extractJSON, normalizeErrors } from "./aiClient";
-import { useProofreadStore } from "../stores/proofreadStore";
+import { extractJSONResult, normalizeErrors } from "./aiClient";
+import { useProofreadStore, proofreadResultKey } from "../stores/proofreadStore";
+import { useNovelStore } from "../stores/novelStore";
 import { logger } from "./logger";
 
 /** 在段落文本中定位 AI 返回的错误位置 */
@@ -651,6 +652,41 @@ export function buildErrorsFromCorrectedText(
 	return errors;
 }
 
+/** 校对响应解析结果 */
+export interface ProofreadReplyResult {
+	errors: ProofreadError[];
+	/** false 表示响应为空或无法解析（常见于输出被截断、模型未按格式输出），调用方需提示用户 */
+	parsed: boolean;
+}
+
+/**
+ * 解析一次校对请求的 AI 响应，并返回「是否解析成功」。
+ * 相比 resolveProofreadReply，额外区分了「确实没有错误」与「响应没解析出来」。
+ */
+export function resolveProofreadReplyWithStatus(
+	reply: string,
+	params: ParseProofreadParams & { correctedTextMode?: boolean },
+): ProofreadReplyResult {
+	const extracted = extractJSONResult(reply);
+	const raw = normalizeErrors(extracted.value);
+	if (raw.length > 0) {
+		return { errors: parseProofreadErrors(raw, params), parsed: true };
+	}
+	if (params.correctedTextMode && reply.trim()) {
+		return {
+			errors: buildErrorsFromCorrectedText(
+				params.paragraphs[params.paragraphIndex] ?? "",
+				reply.trim(),
+				params.chapterId,
+				params.paragraphIndex,
+			),
+			parsed: true,
+		};
+	}
+	// 合法空数组（[]）视为解析成功；空响应或完全无法解析的响应视为失败
+	return { errors: [], parsed: extracted.ok };
+}
+
 /**
  * 解析一次校对请求的 AI 响应，统一三种返回形态：
  * 1. JSON 数组/对象 → 标准错误解析
@@ -661,19 +697,7 @@ export function resolveProofreadReply(
 	reply: string,
 	params: ParseProofreadParams & { correctedTextMode?: boolean },
 ): ProofreadError[] {
-	const raw = normalizeErrors(extractJSON(reply));
-	if (raw.length > 0) {
-		return parseProofreadErrors(raw, params);
-	}
-	if (params.correctedTextMode && reply.trim()) {
-		return buildErrorsFromCorrectedText(
-			params.paragraphs[params.paragraphIndex] ?? "",
-			reply.trim(),
-			params.chapterId,
-			params.paragraphIndex,
-		);
-	}
-	return [];
+	return resolveProofreadReplyWithStatus(reply, params).errors;
 }
 
 // ============================================================
@@ -689,12 +713,14 @@ export function mergeErrorsIntoStore(
 	chapterId: number,
 	primaryIndex: number,
 	errors: ProofreadError[],
+	novelId?: string | null,
 ): void {
 	const state = useProofreadStore.getState();
 	const groupedErrors = groupErrorsByParagraph(errors, primaryIndex);
+	const key = proofreadResultKey(novelId ?? useNovelStore.getState().currentNovelId, chapterId);
 
 	// 更新主段落（标记为完成），合并已有错误
-	const existingForPrimary = state.results[chapterId]?.[primaryIndex];
+	const existingForPrimary = state.results[key]?.[primaryIndex];
 	const newErrorsForPrimary = groupedErrors.get(primaryIndex) ?? [];
 	const existingIdsForPrimary = new Set((existingForPrimary?.errors ?? []).map(e => e.id));
 	state.updateParagraphResult(chapterId, primaryIndex, {
@@ -703,18 +729,18 @@ export function mergeErrorsIntoStore(
 			...newErrorsForPrimary.filter(e => !existingIdsForPrimary.has(e.id)),
 		],
 		status: "done",
-	});
+	}, novelId);
 
 	// 将跨段落 errors 合并到对应段落（保留已有错误）
 	for (const [paraIdx, paraErrors] of groupedErrors) {
 		if (paraIdx === primaryIndex) continue;
-		const existingResult = state.results[chapterId]?.[paraIdx];
+		const existingResult = state.results[key]?.[paraIdx];
 		const existingIds = new Set((existingResult?.errors ?? []).map(e => e.id));
 		state.updateParagraphResult(chapterId, paraIdx, {
 			errors: [
 				...(existingResult?.errors ?? []),
 				...paraErrors.filter(e => !existingIds.has(e.id)),
 			],
-		});
+		}, novelId);
 	}
 }

@@ -99,6 +99,8 @@
 	--control-h-sm: 28px;
 	--control-h-md: 34px;
 	--control-h-lg: 40px;
+	/* 移动端最小触控高度 */
+	--control-h-touch: 44px;
 	--touch-min: 44px;
 	--header-h: 52px;
 	--mobile-nav-h: 56px;

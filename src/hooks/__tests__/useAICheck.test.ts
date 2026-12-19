@@ -32,7 +32,7 @@ vi.mock("../../utils/secureStorage", () => ({
 import { useAICheck } from "../useAICheck";
 import { useNovelStore } from "../../stores/novelStore";
 import { useConfigStore } from "../../stores/configStore";
-import { useProofreadStore } from "../../stores/proofreadStore";
+import { useProofreadStore, proofreadResultKey } from "../../stores/proofreadStore";
 import { useProofreadMetaStore } from "../../stores/proofreadMetaStore";
 import { useCharacterStore } from "../../stores/characterStore";
 
@@ -81,7 +81,8 @@ const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 
 
 /** 读取指定段落的校对结果 */
 function paragraphOf(index: number) {
-	return useProofreadStore.getState().results[CHAPTER_ID]?.[index];
+	const novelId = useNovelStore.getState().currentNovelId;
+	return useProofreadStore.getState().results[proofreadResultKey(novelId, CHAPTER_ID)]?.[index];
 }
 
 beforeEach(() => {

@@ -666,7 +666,8 @@ pub async fn sync_export_zip(app: tauri::AppHandle, path: String) -> Result<(), 
         if let Some(uri) = crate::backup::normalized_content_uri(&path) {
             export_zip_to_content_uri(&app, uri, &dir)
         } else {
-            export_zip_to_path(Path::new(&path), &dir)
+            let target = crate::paths::validate_user_file_path(&path, "同步导出")?;
+            export_zip_to_path(&target, &dir)
         }
     })
     .await
@@ -681,7 +682,8 @@ pub async fn sync_import_zip(app: tauri::AppHandle, path: String) -> Result<Stri
         if let Some(uri) = crate::backup::normalized_content_uri(&path) {
             import_zip_from_content_uri(&app, uri, &dir)
         } else {
-            let file = File::open(&path).map_err(|e| format!("打开 ZIP 文件失败: {e}"))?;
+            let target = crate::paths::validate_user_file_path(&path, "同步导入")?;
+            let file = File::open(&target).map_err(|e| format!("打开 ZIP 文件失败: {e}"))?;
             extract_sync_zip(file, &dir)
         }
     })

@@ -430,87 +430,115 @@ export async function applySyncPackage(
 	manifest: SyncManifest,
 ): Promise<SyncSummary> {
 	const { payload } = manifest;
-	const installed = await invoke<InstalledReference[]>("sync_install_reference_audio", {
-		novelId,
-	});
-	const referencePaths = new Map(
-		installed.map((item) => [item.characterId, item.path] as const),
-	);
 
-	// 角色与音色：参考音频路径换成本机安装后的绝对路径
-	const characters = payload.characters.map((character) => ({
-		...character,
-		localVoiceRefPath: referencePaths.get(character.id),
-	}));
-	const characterStore = useCharacterStore.getState();
-	characterStore.setCharactersForNovel(novelId, characters);
-	characterStore.setRelationshipsForNovel(
-		novelId,
-		payload.relationships.map((relationship) => ({ ...relationship, novelId })),
-	);
-	characterStore.setNodePositions(novelId, payload.nodePositions ?? {});
-	characterStore.setIgnoredCharacterNames(novelId, payload.ignoredCharacterNames ?? []);
-	characterStore.setEvents(novelId, payload.events ?? []);
-	if (payload.worldbuilding) {
-		characterStore.setWorldbuilding(novelId, payload.worldbuilding);
-	}
+	// 先给内存状态做快照：任一步失败时回滚，避免留下半新半旧的混合数据
+	const characterSnapshot = useCharacterStore.getState();
+	const audiobookSnapshot = useAudiobookStore.getState();
+	const roleplaySnapshot = useRoleplayStore.getState();
 
-	// 配音编排：先移除该书已有项目，再写入母本项目（章节序号与段落 ID 保持母本一致）
-	const audiobookStore = useAudiobookStore.getState();
-	const nextProjects: Record<string, AudiobookProject> = {};
-	for (const [key, project] of Object.entries(audiobookStore.projects)) {
-		if (key.startsWith(`${novelId}:`) || project.novelId === novelId) continue;
-		nextProjects[key] = project;
-	}
-	for (const [chapterIndex, project] of Object.entries(payload.audiobookProjects ?? {})) {
-		nextProjects[audiobookProjectKey(novelId, Number(chapterIndex))] = {
-			...project,
+	try {
+		const installed = await invoke<InstalledReference[]>("sync_install_reference_audio", {
 			novelId,
-		};
-	}
-	useAudiobookStore.setState({ projects: nextProjects });
-
-	// 配音音频：逐段写入 IndexedDB，键按本地小说 ID 重新拼接
-	let audioCount = 0;
-	for (const asset of manifest.assets) {
-		if (asset.kind !== "audio" || asset.chapterIndex === undefined || !asset.segmentId) {
-			continue;
-		}
-		const buffer = await readInboxAsset(asset.name);
-		const key = audiobookAudioKey(
-			audiobookProjectKey(novelId, asset.chapterIndex),
-			asset.segmentId,
+		});
+		const referencePaths = new Map(
+			installed.map((item) => [item.characterId, item.path] as const),
 		);
-		await saveSegmentAudio(key, buffer, asset.duration ?? 0);
-		audioCount += 1;
-	}
 
-	// 角色扮演：整体替换该书的会话与激活会话
-	const roleplayStore = useRoleplayStore.getState();
-	useRoleplayStore.setState({
-		sessions: {
-			...roleplayStore.sessions,
-			[novelId]: (payload.roleplay?.sessions ?? []).map((session) => ({
-				...session,
+		// 角色与音色：参考音频路径换成本机安装后的绝对路径
+		const characters = payload.characters.map((character) => ({
+			...character,
+			localVoiceRefPath: referencePaths.get(character.id),
+		}));
+		const characterStore = useCharacterStore.getState();
+		characterStore.setCharactersForNovel(novelId, characters);
+		characterStore.setRelationshipsForNovel(
+			novelId,
+			payload.relationships.map((relationship) => ({ ...relationship, novelId })),
+		);
+		characterStore.setNodePositions(novelId, payload.nodePositions ?? {});
+		characterStore.setIgnoredCharacterNames(novelId, payload.ignoredCharacterNames ?? []);
+		characterStore.setEvents(novelId, payload.events ?? []);
+		if (payload.worldbuilding) {
+			characterStore.setWorldbuilding(novelId, payload.worldbuilding);
+		}
+
+		// 配音编排：先移除该书已有项目，再写入母本项目（章节序号与段落 ID 保持母本一致）
+		const audiobookStore = useAudiobookStore.getState();
+		const nextProjects: Record<string, AudiobookProject> = {};
+		for (const [key, project] of Object.entries(audiobookStore.projects)) {
+			if (key.startsWith(`${novelId}:`) || project.novelId === novelId) continue;
+			nextProjects[key] = project;
+		}
+		for (const [chapterIndex, project] of Object.entries(payload.audiobookProjects ?? {})) {
+			nextProjects[audiobookProjectKey(novelId, Number(chapterIndex))] = {
+				...project,
 				novelId,
-			})),
-		},
-		activeSessionId: {
-			...roleplayStore.activeSessionId,
-			[novelId]: payload.roleplay?.activeSessionId ?? null,
-		},
-	});
+			};
+		}
+		useAudiobookStore.setState({ projects: nextProjects });
 
-	await invoke("sync_inbox_clear");
-	const summary: SyncSummary = {
-		characterCount: characters.length,
-		relationshipCount: payload.relationships.length,
-		projectCount: Object.keys(payload.audiobookProjects ?? {}).length,
-		sessionCount: payload.roleplay?.sessions?.length ?? 0,
-		audioCount,
-		referenceCount: installed.length,
-		totalBytes: manifest.assets.reduce((total, asset) => total + (asset.size ?? 0), 0),
-	};
-	logger.info(`[LocalSync] 已写入本地书籍 ${novelId}: ${JSON.stringify(summary)}`);
-	return summary;
+		// 配音音频：逐段写入 IndexedDB，键按本地小说 ID 重新拼接
+		let audioCount = 0;
+		for (const asset of manifest.assets) {
+			if (asset.kind !== "audio" || asset.chapterIndex === undefined || !asset.segmentId) {
+				continue;
+			}
+			const buffer = await readInboxAsset(asset.name);
+			const key = audiobookAudioKey(
+				audiobookProjectKey(novelId, asset.chapterIndex),
+				asset.segmentId,
+			);
+			await saveSegmentAudio(key, buffer, asset.duration ?? 0);
+			audioCount += 1;
+		}
+
+		// 角色扮演：整体替换该书的会话与激活会话
+		const roleplayStore = useRoleplayStore.getState();
+		useRoleplayStore.setState({
+			sessions: {
+				...roleplayStore.sessions,
+				[novelId]: (payload.roleplay?.sessions ?? []).map((session) => ({
+					...session,
+					novelId,
+				})),
+			},
+			activeSessionId: {
+				...roleplayStore.activeSessionId,
+				[novelId]: payload.roleplay?.activeSessionId ?? null,
+			},
+		});
+
+		await invoke("sync_inbox_clear");
+		const summary: SyncSummary = {
+			characterCount: characters.length,
+			relationshipCount: payload.relationships.length,
+			projectCount: Object.keys(payload.audiobookProjects ?? {}).length,
+			sessionCount: payload.roleplay?.sessions?.length ?? 0,
+			audioCount,
+			referenceCount: installed.length,
+			totalBytes: manifest.assets.reduce((total, asset) => total + (asset.size ?? 0), 0),
+		};
+		logger.info(`[LocalSync] 已写入本地书籍 ${novelId}: ${JSON.stringify(summary)}`);
+		return summary;
+	} catch (error) {
+		// 回滚到同步前的内存状态，避免用户看到「部分数据已是母本版本」的混合态
+		useCharacterStore.setState({
+			novelCharacters: characterSnapshot.novelCharacters,
+			characterRelationships: characterSnapshot.characterRelationships,
+			nodePositions: characterSnapshot.nodePositions,
+			ignoredCharacterNames: characterSnapshot.ignoredCharacterNames,
+			worldbuilding: characterSnapshot.worldbuilding,
+			novelEvents: characterSnapshot.novelEvents,
+		}, false);
+		useAudiobookStore.setState({ projects: audiobookSnapshot.projects }, false);
+		useRoleplayStore.setState({
+			sessions: roleplaySnapshot.sessions,
+			activeSessionId: roleplaySnapshot.activeSessionId,
+		}, false);
+		logger.errorGeneric("[LocalSync]", "同步数据写入失败，已回滚内存状态:", error);
+		throw new Error(
+			`同步数据写入失败，已回滚到同步前状态：${error instanceof Error ? error.message : String(error)}`,
+			{ cause: error },
+		);
+	}
 }

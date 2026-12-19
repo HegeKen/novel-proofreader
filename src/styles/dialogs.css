@@ -615,18 +615,8 @@
 
 /* md 断点（960px）的反向条件：仅桌面/平板横屏保留大弹窗高度 */
 @media (min-width: 961px) {
-	.diff-modal .diff-body {
-		min-height: min(68vh, 720px);
-	}
-
 	.diff-text-display {
 		min-height: 180px;
-		max-height: 30vh;
-	}
-
-	.diff-result-content,
-	.diff-result-col {
-		max-height: 48vh;
 	}
 }
 
@@ -761,17 +751,27 @@
 }
 
 /* ── 文本对比弹窗 ───────────────────────────────────────── */
+/* 弹窗占满视口（保留 32px 边距与安全区） */
+.diff-modal.ui-dialog {
+	height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 32px);
+	max-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 32px);
+}
+
 .diff-body {
 	display: flex;
 	flex-direction: column;
 	gap: var(--sp-3);
+	overflow: hidden;
 }
 
+/* 输入区撑满剩余高度，使操作按钮贴底、输入框铺满版面 */
 .diff-input-section {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
 	align-items: stretch;
 	gap: var(--sp-2);
+	flex: 1;
+	min-height: 0;
 }
 
 .diff-input-collapsed {
@@ -821,6 +821,7 @@
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
+	min-height: 0;
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
 	background: var(--surface);
@@ -873,18 +874,25 @@
 
 .diff-text-display {
 	position: relative;
-	min-height: 132px;
-	max-height: 220px;
+	flex: 1;
+	min-height: 0;
 	overflow-y: auto;
 }
 
+.diff-text-display.empty {
+	display: flex;
+}
+
 .diff-text-display.paste-mode {
+	display: flex;
 	padding: var(--sp-2);
 }
 
 .diff-paste-textarea {
+	flex: 1;
 	width: 100%;
-	min-height: 116px;
+	height: 100%;
+	min-height: 0;
 	border: none;
 	background: transparent;
 	resize: none;
@@ -894,6 +902,7 @@
 
 .diff-text-placeholder {
 	display: flex;
+	flex: 1;
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
@@ -921,6 +930,7 @@
 	align-items: center;
 	flex-wrap: wrap;
 	gap: var(--sp-2);
+	flex: none;
 }
 
 .diff-filter-toggle {
@@ -955,6 +965,7 @@
 .diff-result {
 	display: flex;
 	flex-direction: column;
+	flex: 1;
 	min-height: 0;
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
@@ -967,6 +978,15 @@
 	gap: var(--sp-2);
 	padding: var(--sp-2) var(--sp-3);
 	border-bottom: 1px solid var(--line);
+	background: var(--surface-2);
+}
+
+/* 大批量对比结果的分批加载入口 */
+.diff-load-more {
+	display: flex;
+	justify-content: center;
+	padding: var(--sp-2);
+	border-top: 1px solid var(--line);
 	background: var(--surface-2);
 }
 
@@ -983,12 +1003,13 @@
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	gap: var(--sp-2);
-	max-height: 44vh;
+	flex: 1;
+	min-height: 0;
 	overflow: hidden;
 }
 
 .diff-result-col {
-	max-height: 44vh;
+	min-height: 0;
 	overflow-y: auto;
 	font-size: var(--fs-sm);
 }
@@ -1005,12 +1026,9 @@
 	color: var(--fg-2);
 }
 
-.diff-result-mobile {
-	max-height: 44vh;
-}
-
 .diff-result-content:has(.diff-result-mobile) {
 	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
 }
 
 .diff-line {
@@ -1106,6 +1124,7 @@
 
 	.diff-result-content {
 		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr);
 	}
 
 	.diff-result-header {

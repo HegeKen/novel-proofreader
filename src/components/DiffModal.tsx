@@ -19,6 +19,9 @@ interface Props {
 	onClose: () => void;
 }
 
+/** 对比结果单批渲染行数（超出后点击「显示更多」继续加载） */
+const DIFF_RENDER_STEP = 800;
+
 
 export function DiffModal({ open, onClose }: Props) {
 	const novels = useNovelStore((s) => s.novels);
@@ -32,6 +35,8 @@ export function DiffModal({ open, onClose }: Props) {
 	const [diffLines1, setDiffLines1] = useState<DiffLine[]>([]);
 	const [diffLines2, setDiffLines2] = useState<DiffLine[]>([]);
 	const [mergedLines, setMergedLines] = useState<DiffLine[]>([]);
+	// 结果行分批渲染：整本对比可能产生数万行，一次全量挂载会卡死页面
+	const [renderLimit, setRenderLimit] = useState(DIFF_RENDER_STEP);
 	const [comparing, setComparing] = useState(false);
 	const [showDiffOnly, setShowDiffOnly] = useState(false);
 	const [fineMode, setFineMode] = useState(false);
@@ -229,6 +234,8 @@ export function DiffModal({ open, onClose }: Props) {
 		}
 		setComparing(true);
 		setFineMode(mode === "fine");
+		// 新一轮对比从首批行开始渲染
+		setRenderLimit(DIFF_RENDER_STEP);
 		setTimeout(() => {
 			const lines = mode === "fine" ? diffLinesFine(text1, text2) : diffLines(text1, text2);
 			const { left, right } = splitDiffColumns(lines);
@@ -300,6 +307,15 @@ export function DiffModal({ open, onClose }: Props) {
 		[mergedLines, showDiffOnly],
 	);
 
+	// 结果行分批渲染：整本对比可能产生数万行，一次全量挂载会卡死页面
+	const visibleLines1 = useMemo(() => filteredLines1.slice(0, renderLimit), [filteredLines1, renderLimit]);
+	const visibleLines2 = useMemo(() => filteredLines2.slice(0, renderLimit), [filteredLines2, renderLimit]);
+	const visibleMobileLines = useMemo(() => mobileLines.slice(0, renderLimit), [mobileLines, renderLimit]);
+	const hasMoreLines =
+		filteredLines1.length > renderLimit ||
+		filteredLines2.length > renderLimit ||
+		mobileLines.length > renderLimit;
+
 	// 移动端结果渲染后定位到第一处差异，避免用户先看到大段相同内容
 	useEffect(() => {
 		if (!isMobile) return;
@@ -318,7 +334,7 @@ export function DiffModal({ open, onClose }: Props) {
 	if (!open) return null;
 
 	return (
-		<Modal open onClose={onClose} title="文本对比" icon={<Icons.compare size={16} />} size="xl" className="diff-modal" bodyClassName="diff-body">
+		<Modal open onClose={onClose} title="文本对比" icon={<Icons.compare size={16} />} size="full" className="diff-modal" bodyClassName="diff-body">
 					{/* 输入区 - 有结果时折叠 */}
 					{inputCollapsed ? (
 						<div className="diff-input-collapsed">
@@ -436,7 +452,7 @@ export function DiffModal({ open, onClose }: Props) {
 										className="diff-result-col diff-result-mobile"
 									>
 										<div className="diff-result-col-label">{name1} → {name2}</div>
-										{mobileLines.map((line, idx) => (
+										{visibleMobileLines.map((line, idx) => (
 											<DiffLineView
 												key={idx}
 												line={line}
@@ -457,7 +473,7 @@ export function DiffModal({ open, onClose }: Props) {
 											className="diff-result-col diff-result-left"
 											onScroll={() => handleSyncScroll("left")}
 										>
-											{filteredLines1.map((line, idx) => (
+											{visibleLines1.map((line, idx) => (
 												<DiffLineView key={idx} line={line} side="left" />
 											))}
 										</div>
@@ -466,12 +482,24 @@ export function DiffModal({ open, onClose }: Props) {
 											className="diff-result-col diff-result-right"
 											onScroll={() => handleSyncScroll("right")}
 										>
-											{filteredLines2.map((line, idx) => (
+											{visibleLines2.map((line, idx) => (
 												<DiffLineView key={idx} line={line} side="right" />
 											))}
 										</div>
 									</div>
 								</>
+							)}
+							{hasMoreLines && (
+								<div className="diff-load-more">
+									<Button
+										size="sm"
+										variant="secondary"
+										onClick={() => setRenderLimit((v) => v + DIFF_RENDER_STEP)}
+										title="继续加载后续差异行"
+									>
+										显示更多（已显示 {renderLimit} 行）
+									</Button>
+								</div>
 							)}
 						</div>
 					)}

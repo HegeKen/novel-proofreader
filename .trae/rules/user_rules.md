@@ -37,6 +37,11 @@ alwaysApply: true
 
 ## TypeScript 规范
 
+- 始终启用严格类型（`strict: true` 已开启），避免 `any`，必要时用 `unknown` 替代
+- 接口与类型定义放在文件顶部或 `src/types/index.ts`
+- 组件 Props 必须显式定义 `interface Props`
+- 优先使用 `type` 导入：`import type { ... }`
+
 - 始终启用严格类型，避免 `any`，必要时用 `unknown` 替代
 - 接口与类型定义放在文件顶部或 `src/types/index.ts`
 - 组件 Props 必须显式定义 `interface Props`
@@ -75,11 +80,12 @@ alwaysApply: true
 - 层级与浮层：`--z-ground` … `--z-max`；遮罩 `--scrim-*`；安全区 `--safe-top` / `--safe-bottom`。
 - 动效：`--duration`（140ms）/ `--duration-slow`（220ms），缓动 `--ease`。
 
-## 兼容别名（待迁移）
+## 令牌使用约定
 
-- `design-tokens.css` 末尾「兼容别名」区共 **59 个**（如 `--glass-bg`、`--accent-gradient`、`--text-primary`、`--bg-surface`、`--border`、`--danger`），仅供历史代码读取。
-- **新代码禁止引用兼容别名**，一律使用上面的新语义令牌；改动到相关样式时顺手替换为新名，逐步清空该区。
-- 迁移现状：59 个中 **53 个已零引用可直接删除**；仍被引用的 6 个是 `--on-accent`、`--text-color`、`--toast-color`、`--text-indent`、`--line-height`、`--font-size`（后 3 个由 `ReaderPanel` 动态写入阅读容器，须连同组件一起改）。完整清单见 `design-tokens.css` 的「兼容别名」区块。
+- **禁止引用兼容别名**：历史遗留的 `--glass-*`、`--bg-surface`、`--text-primary`、`--border`、`--danger`、`--on-accent` 等别名已全部从 `design-tokens.css` 删除，引用会导致样式失效。
+- 一律使用上面的新语义令牌（`--bg` / `--surface-*` / `--fg*` / `--line*` / `--accent*` / `--red` 等）。
+- `ReaderPanel` 的动态阅读参数使用 `--reader-*` 前缀，不占用全局令牌命名空间。
+- 新增样式若需要 `rgba()` 形式的透明色，使用令牌文件内提供的 `--*-rgb` 分量变量组合，不得在业务 CSS 里写裸 `rgba()`。
 
 ## 组件结构约定
 
@@ -145,6 +151,13 @@ alwaysApply: true
 - 大文本（>2000 字符）的逐字符 diff 会降级处理，避免 O(n*m) 性能问题
 - 大列表渲染注意虚拟化或分页
 - Zustand persist 的数据注意控制体积，超大内容（如小说全文）单独存储
+
+## 变更日志（强制）
+
+- **每次代码改动都要在 `CHANGELOG.md` 顶部的 `## 未发布` 区块追加条目**，按「新增 / 修复 / 优化」等分类归入对应小节，并写明影响的功能与文件行为变化
+- `## 未发布` 区块常驻，多次改动持续累加到同一区块，不重复新建
+- **只有用户明确说明「提升版本号」时**，才把 `## 未发布` 改名为 `## vX.Y.Z (YYYY-MM-DD)`，并同步更新 4 处版本号（见下节）；在此之前不得自行改版本号
+- 纯讨论、代码审查、诊断且未改动代码时无需写日志
 
 ## 版本号更新
 

@@ -79,24 +79,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+          # 与 toolchain 同批安装目标架构，避免单独 rustup target add 的重复下载与竞争
+          targets: ${{ matrix.target }}
 
-      - name: Install Windows targets and tools
+      - name: Install Windows tools (NuGet)
         if: matrix.platform == 'windows-latest'
-        run: |
-          rustup target add ${{ matrix.target }}
-          choco install nuget.commandline
+        run: choco install nuget.commandline
         shell: powershell
-
-      - name: Install Android targets
-        if: matrix.android
-        # 单架构构建（--target matrix.android_arch）只需对应 target；
-        # 不要再把三个 target 全集与 matrix.target 并列，重复安装同一组件
-        # 曾触发 rustup partial 文件 rename 竞争失败
-        run: rustup target add ${{ matrix.target }}
-
-      - name: Install non-Android targets
-        if: "!matrix.android"
-        run: rustup target add ${{ matrix.target }}
 
       - name: Setup Java for Android
         if: matrix.android
@@ -131,8 +120,8 @@ jobs:
         if: matrix.android
         run: |
           sudo apt-get update
-          # cmake 供 llama.cpp / CrispASR 交叉编译使用
-          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev cmake
+          # cmake 供 llama.cpp / CrispASR 交叉编译使用；JDK 由 setup-java 提供，无需再装 openjdk
+          sudo apt-get install -y libc6-dev libstdc++-10-dev cmake
 
       # --frozen-lockfile：依赖版本必须由 pnpm-lock.yaml 唯一确定，否则产物不可复现
       - name: Install frontend dependencies
@@ -276,9 +265,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-
-      - name: Install targets
-        run: rustup target add ${{ matrix.target }}
+          targets: ${{ matrix.target }}
 
       - name: Install cmake (llama.cpp 编译依赖)
         if: matrix.platform == 'windows-latest'
@@ -401,8 +388,8 @@ jobs:
       - name: Install Android Linux dependencies
         run: |
           sudo apt-get update
-          # cmake 供 llama.cpp 交叉编译使用
-          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev cmake
+          # cmake 供 llama.cpp 交叉编译使用；JDK 由 setup-java 提供，无需再装 openjdk
+          sudo apt-get install -y libc6-dev libstdc++-10-dev cmake
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile

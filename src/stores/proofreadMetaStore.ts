@@ -1,6 +1,55 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import type { ProofreadQueueItem, ProofreadProgress, DictionaryWord } from "../types";
+import { logger } from "../utils/logger";
+
+// ------------------------------------------------------------
+// 进度写入防抖：校对时每处理一个段落都会调用 saveProofreadProgress，
+// 若每次都全量序列化写 localStorage，长章节会造成大量重复写入。
+// 这里合并 300ms 内的多次写入，并在页面隐藏/卸载时立即落盘。
+// ------------------------------------------------------------
+const PROGRESS_WRITE_DELAY = 300;
+const pendingWrites = new Map<string, string>();
+let writeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 立即把待写入的持久化数据落盘 */
+export function flushProofreadMetaWrites(): void {
+	if (writeTimer !== null) {
+		clearTimeout(writeTimer);
+		writeTimer = null;
+	}
+	if (pendingWrites.size === 0) return;
+	pendingWrites.forEach((value, name) => {
+		try {
+			localStorage.setItem(name, value);
+		} catch (e) {
+			logger.errorGeneric("[Proofread]", "保存校对进度失败:", e);
+		}
+	});
+	pendingWrites.clear();
+}
+
+function scheduleWrite(name: string, value: string): void {
+	pendingWrites.set(name, value);
+	if (writeTimer !== null) clearTimeout(writeTimer);
+	writeTimer = setTimeout(flushProofreadMetaWrites, PROGRESS_WRITE_DELAY);
+}
+
+if (typeof window !== "undefined") {
+	window.addEventListener("pagehide", flushProofreadMetaWrites);
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") flushProofreadMetaWrites();
+	});
+}
+
+const debouncedStorage = createJSONStorage(() => ({
+	getItem: (name: string) => localStorage.getItem(name),
+	setItem: (name: string, value: string) => scheduleWrite(name, value),
+	removeItem: (name: string) => {
+		pendingWrites.delete(name);
+		localStorage.removeItem(name);
+	},
+}));
 
 interface ProofreadMetaState {
 	// 词典：novelId → 词条列表（忽略词 + 替换词）
@@ -167,6 +216,7 @@ export const useProofreadMetaStore = create<ProofreadMetaState>()(
 		{
 			name: "novel-proofreader-proofread-meta",
 			version: 1,
+			storage: debouncedStorage,
 			// 旧版本持久化的是 ignoredWords: Record<string, string[]>，迁移为 dictionary
 			migrate: (persisted) => {
 				const p = (persisted ?? {}) as Record<string, unknown>;
