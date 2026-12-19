@@ -20,9 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
-          version: 9
+          # 与其他构建工作流保持一致；项目 overrides 位于 pnpm-workspace.yaml（pnpm 10+ 布局），
+          # pnpm 9 只从 package.json 读取会导致 frozen 安装报 ERR_PNPM_LOCKFILE_CONFIG_MISMATCH
+          version: 12.18.0
 
       - uses: actions/setup-node@v4
         with:
@@ -60,4 +62,8 @@ jobs:
 
       - name: cargo check
         working-directory: src-tauri
-        run: cargo check --all-targets
+        # rsproxy 国内镜像在 GitHub 境外 runner 持续超时（transfer too slow, exit 101），
+        # 按配置文件内注释的指引临时禁用源替换，改走官方 crates.io 索引（runner 直连更快）
+        run: |
+          sed -i 's/^replace-with = "rsproxy-sparse"$/# CI 临时禁用：境外 runner 访问 rsproxy.cn 超时/' .cargo/config.toml
+          cargo check --all-targets
