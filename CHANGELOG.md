@@ -4,7 +4,7 @@
 
 ### 🛠️ 工程与质量门禁
 
-- **修复 CI 首次运行失败**：① 前端检查 `ci.yml` 钉定的 pnpm 9 只从 package.json 读取 overrides，与项目 `pnpm-workspace.yaml`（pnpm 10+ 配置布局）不匹配，`--frozen-lockfile` 报 `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`，升级为 `pnpm/action-setup@v6` + pnpm 12.18.0（与其他构建工作流一致）；② Rust 检查因 `src-tauri/.cargo/config.toml` 强制 rsproxy 国内镜像，在 GitHub 境外 runner 拉取索引持续超时（exit 101），检查步骤按配置文件注释指引临时禁用源替换，改走官方 crates.io 索引
+- **修复 CI 首次运行失败**：① 前端检查 `ci.yml` 钉定的 pnpm 9 只从 package.json 读取 overrides，与项目 `pnpm-workspace.yaml`（pnpm 10+ 配置布局）不匹配，`--frozen-lockfile` 报 `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`，升级为 `pnpm/action-setup@v6` + pnpm 12.18.0（与其他构建工作流一致）；② Rust 检查因 `src-tauri/.cargo/config.toml` 强制 rsproxy 国内镜像，在 GitHub 境外 runner 拉取索引持续超时（exit 101），检查步骤按配置文件注释指引临时禁用源替换，改走官方 crates.io 索引；③ `ci.yml` 对齐仓库其余工作流，`actions/checkout` / `actions/setup-node` 升级 v4 → v7，消除 Node.js 20 弃用警告
 
 ## v0.26.0 (2026-12-19)
 
