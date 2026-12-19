@@ -1,5 +1,68 @@
 # Proof Reader Changelog
 
+## v0.26.0 (2026-12-19)
+
+### 🐛 问题修复
+
+- **修复移动端 Toast 遮挡底部 Tab 栏**：Toast 视口原先固定在屏幕最底（`bottom: sp-4 + 安全区`），与底部导航同位且层级更高，整条盖住导航项；≤960px 且导航可见时（`body:has(.shell-mobile-nav)`）上移让出 `--mobile-nav-h`，阅读模式隐藏导航时保持原位
+- **修复 `window|set_title not allowed by ACL` 报错**：按系统语言切换窗口标题的 `setTitle()` 调用未在 Tauri capabilities 中授权（`core:default` 不含该权限），被 ACL 拦截后产生 UnhandledRejection 日志；`default.json` 新增 `core:window:allow-set-title`，并对 `setTitle()` Promise 补充 catch 兜底
+
+### 🛠️ 工程质量
+
+- **消除模块循环依赖**：`normalizeLocalEndpoint` 从 `aiClient.ts` 抽出为独立模块 `src/utils/localEndpoint.ts`，打破 `localModelStore → aiClient → modelLoadGate → localModelStore` 三文件循环依赖；全仓相对导入图检测确认 `src/` 内已无循环
+- **README 与代码同步**：修正情感分析入口描述（已并入「语音朗读」标签页，非独立标签）、技术栈样式说明（design-tokens 分层 CSS，非 Apple Liquid Glass）；项目结构树移除已删除文件（`TaskPanel` / `appStore` / `App.css` 等）、补配有声书、音效库、多端同步等新模块；新增有声书制作、音效库、小说大事记、多端同步的亮点与功能详情
+- **开启 TypeScript 严格模式**：`tsconfig.app.json` 与 `tsconfig.node.json` 启用 `strict`，为后续代码提供空值与隐式类型门禁（现有代码实测零报错）。
+- **全局异常可观测性**：新增 `src/utils/globalErrorHandler.ts`，捕获未处理异常与 Promise 拒绝并写入日志、节流提示用户；`src-tauri` 新增 `panic` 钩子，将崩溃堆栈落盘到 `logs/panic.log`，补齐桌面端崩溃归因能力。
+- **ErrorBoundary 不再静默吞错**：14 处 `fallback={null}` 改为可点击重试的轻量错误提示（`err-inline` 样式），弹窗或面板崩溃后不再无声消失。
+- **补齐核心模块测试**：新增 `novelStorage`、`secureStorage`、`localSync`、`ttsService`、`proofreadReport`、`proofreadSnapshot` 共 6 组测试；`vitest.config.ts` 补充 `__APP_VERSION__` / `__PROOFREADER_WEB__` 编译期常量注入，修复测试中读取 `localSync` 时的报错。新增开发依赖 `fake-indexeddb`。
+- **规则文档同步**：删除 `user_rules.md` 中已失效的「兼容别名」说明区块（别名已从 `design-tokens.css` 移除）。
+
+### ✨ 校对报告与快照
+
+- **新增校对报告导出**：校对面板工具栏新增导出按钮，支持 Markdown（错误分布 + 章节分布 + 问题清单）与 CSV（可导入 Excel 统计）两种格式，报告仅汇总当前小说的问题，按章节、段落、原文位置排序。
+- **新增整章校对快照与回滚**：采纳第一条修订前自动保存章节快照（每章最多保留 10 份），可在校对面板的「整章快照回滚」中查看、回滚或删除；回滚后自动清理该章节的校对结果。快照存于独立 IndexedDB 库，删除小说与清空缓存时同步清理。
+
+### 🧭 校对流程可靠性
+
+- 「停止校对」语义修正：中断后不再把章节标记为已完成，残留的「检测中」段落统一复位为待处理，已完成/已出错的结果不会被覆盖
+- 章节模式校对完成后会正常记录完成进度（此前只在段落模式写入完成标记，导致「隐藏已校对章节」与断点续校判定失效）
+- 批量校对队列新增「停止校对」入口：中断后当前章节保持待处理，不再被误标为已完成并继续跑下一章
+- 队列任务执行前校验所属小说与章节是否存在，跨书或重新断章后的失效项直接报错跳过，避免在错误章节上校对
+- AI 响应为空、被截断或无法解析时不再静默按「0 个错误」完成：段落/双段落/章节批次均写入可见错误并提示重试，新增 `extractJSONResult` 与 `resolveProofreadReplyWithStatus` 区分「确实无错」与「解析失败」
+
+### 🔐 数据安全与持久化
+
+- 导入同名小说自动追加序号并提示，重命名撞名直接拒绝，避免书名（存储键）相同导致正文被覆盖
+- 小说全文写盘与 IndexedDB 写入失败时弹出错误提示（带节流），不再出现「看起来已保存」的假反馈
+- 「刷新小说列表」读取目录失败时保留现有书库并提示，仅在目录确实为空时才清空
+- 单本导入增加 200MB 体积上限与导入中提示；EPUB 解压后总体积超限时中止解析，规避高压缩比压缩包拖垮内存
+- EPUB 缺少 spine 时的兜底解析排除导航页、目录页与封面页，避免把目录当正文导入
+- 校对结果支持持久化（刷新/重启后不再丢失），结果键改为「小说ID:章节ID」，修复不同小说同序号章节互相串结果的问题
+- 校对结果与校对进度写入改为防抖合并（500ms / 300ms）并在页面隐藏时立即落盘；校对结果超过 3MB 时跳过持久化，避免撑爆 localStorage 配额
+- 剧本结果全文改存 IndexedDB：localStorage 只保留元数据，切换小说时清空并按需恢复，删除小说时同步清理
+- 同步包写入失败时回滚角色、配音与角色扮演的内存状态，并在错误信息中说明已回滚
+- 安全存储为密文增加 `enc1:` 标记：非安全上下文读取已加密配置时返回「不可用」，不再把 base64 密文当作 API Key 发送；历史明文数据会在安全上下文中自动重写为密文
+
+### 🖥️ 平台与性能
+
+- 修复 Android 朗读前台服务未接通的问题：Rust 侧改为调用 `ProofreadPlugin` 的 `startTts` / `stopTts` / `updateTtsNotification`，朗读通知、媒体控制与 WakeLock 防息屏生效
+- 桌面端导出/备份/同步命令增加路径校验（绝对路径、父目录存在、拒绝系统目录），并移除两处 `expect` 引起的 panic 风险
+- 文本对比结果改为分批渲染（每批 800 行 + 「显示更多」），修复整本对比时一次性挂载数万行导致卡死
+
+### 🎨 交互与可访问性
+
+- **首页核心功能亮点更新**：`HomePage` 功能卡片由 9 张增至 12 张，新增有声书制作、音效库、多端同步三项亮点；「AI 智能校对」卡片文案改为「云端 API、本地服务与内置模型三引擎」描述，如实反映多引擎校对能力
+- 修复移动端按钮在未传 `icon` 时被收敛成纯图标、渲染出空按钮的问题
+- 小说卡片支持键盘选中（Enter / 空格）与 `aria-current`；章节「AI 推荐章节名」补键盘触发；角色关系中的昵称添加按钮补可访问名称
+- 角色扮演悬浮按钮与 Toast 叠加底部安全区；移动端章节筛选 chip 触控区提升至 44px（新增 `--control-h-touch` 令牌）
+
+### 🛠️ 工程与质量门禁
+
+- 新增 CI 工作流：PR 与主分支提交时自动执行 `typecheck`、`eslint`、`vitest` 与 `cargo check`
+- `package.json` 新增独立 `typecheck` 脚本
+- 新增校对管线与校对结果 store 单元测试（解析状态判定、小说隔离、持久化字段）
+- 版本号提升至 `0.26.0`
+
 ## v0.25.1 (2026-12-17)
 
 ### 🎨 设计体系统一对齐

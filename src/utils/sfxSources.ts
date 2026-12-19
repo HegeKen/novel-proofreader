@@ -7,6 +7,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { MIN_SFX_DURATION } from "./sfxLibrary";
 import type { SfxSound } from "./sfxLibrary";
+import { openExternalLink } from "./openExternalLink";
 
 /** 音效来源 id */
 export type SfxSourceId = "sounddino" | "freesound" | "tosound" | "aigei" | "local";
@@ -106,10 +107,10 @@ export async function openExternalUrl(url: string): Promise<void> {
 			await invoke("sfx_open_source_page", { url });
 			return;
 		} catch {
-			// 移动端没有 open / xdg-open，退化为新窗口
+			// 移动端没有 open / xdg-open，改走统一外链命令（系统浏览器）
 		}
 	}
-	window.open(url, "_blank", "noopener,noreferrer");
+	await openExternalLink(url);
 }
 
 /** Freesound 站内检索（结果直接指向官方 CDN 的高清预览） */

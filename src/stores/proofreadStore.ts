@@ -2,7 +2,10 @@
 // 校对结果状态
 // ============================================================
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 import type { ParagraphResult, ProofreadError } from "../types";
+import { useNovelStore } from "./novelStore";
+import { logger } from "../utils/logger";
 
 /** 采纳动画阶段 */
 interface ApplyAnimation {
@@ -17,8 +20,8 @@ interface ApplyAnimation {
 }
 
 interface ProofreadState {
-	// 每个章节的段落检测结果，key = chapterId
-	results: Record<number, ParagraphResult[]>;
+	// 每个章节的段落检测结果，key = `${novelId}:${chapterId}`
+	results: Record<string, ParagraphResult[]>;
 	// 当前高亮的段落索引
 	highlightedParagraph: number | null;
 	// 校对起始行（从 0 开始），null 表示从头开始
@@ -27,11 +30,12 @@ interface ProofreadState {
 	applyAnimation: ApplyAnimation | null;
 
 	// Actions
-	setResults: (chapterId: number, results: ParagraphResult[]) => void;
+	setResults: (chapterId: number, results: ParagraphResult[], novelId?: string | null) => void;
 	updateParagraphResult: (
 		chapterId: number,
 		paragraphIndex: number,
 		result: Partial<ParagraphResult>,
+		novelId?: string | null,
 	) => void;
 	toggleErrorApplied: (
 		chapterId: number,
@@ -53,141 +57,226 @@ interface ProofreadState {
 	updateErrorIndices: (chapterId: number, paragraphIndex: number, startIndex: number, lengthDiff: number) => void;
 }
 
+/**
+ * 结果存储键：按小说隔离。
+ * 不同小说的章节序号都从 0 开始，若只用 chapterId 做键，
+ * 切换小说后会读到另一本小说同序号章节的校对结果。
+ */
+export function proofreadResultKey(novelId: string | null | undefined, chapterId: number): string {
+	return `${novelId ?? "none"}:${chapterId}`;
+}
+
+/** 当前小说下的结果键（UI 交互默认作用于当前小说） */
+export function currentProofreadResultKey(chapterId: number): string {
+	return proofreadResultKey(useNovelStore.getState().currentNovelId, chapterId);
+}
+
 /** 获取章节结果副本，自动扩展数组长度 */
-function getChapterResults(results: Record<number, ParagraphResult[]>, chapterId: number, paragraphIndex: number): ParagraphResult[] {
-	const arr = [...(results[chapterId] ?? [])];
+function getChapterResults(results: Record<string, ParagraphResult[]>, key: string, paragraphIndex: number): ParagraphResult[] {
+	const arr = [...(results[key] ?? [])];
 	while (arr.length <= paragraphIndex) {
 		arr.push({ paragraphIndex: arr.length, originalText: "", errors: [], status: "pending" as const });
 	}
 	return arr;
 }
 
-export const useProofreadStore = create<ProofreadState>((set) => ({
-	results: {},
-	highlightedParagraph: null,
-	startLine: null,
-	applyAnimation: null,
+/** 校对结果持久化上限（字节），超过后放弃本次写入，避免撑爆 localStorage 配额 */
+const PERSIST_LIMIT_BYTES = 3_000_000;
+/** 结果写入防抖：逐段校对会高频更新，合并 500ms 内的写入 */
+const PERSIST_WRITE_DELAY = 500;
 
-	setResults: (chapterId, results) =>
-		set((state) => ({
-			results: { ...state.results, [chapterId]: results },
-		})),
+const pendingResultWrites = new Map<string, string>();
+let resultWriteTimer: ReturnType<typeof setTimeout> | null = null;
 
-	updateParagraphResult: (chapterId, paragraphIndex, result) =>
-		set((state) => {
-			const updated = getChapterResults(state.results, chapterId, paragraphIndex);
-			updated[paragraphIndex] = {
-				...updated[paragraphIndex],
-				...result,
-				paragraphIndex,
-			};
-			return { results: { ...state.results, [chapterId]: updated } };
-		}),
+/** 立即把待写入的校对结果落盘 */
+export function flushProofreadResultWrites(): void {
+	if (resultWriteTimer !== null) {
+		clearTimeout(resultWriteTimer);
+		resultWriteTimer = null;
+	}
+	if (pendingResultWrites.size === 0) return;
+	pendingResultWrites.forEach((value, name) => {
+		try {
+			localStorage.setItem(name, value);
+		} catch (e) {
+			logger.errorGeneric("[Proofread]", "保存校对结果失败:", e);
+		}
+	});
+	pendingResultWrites.clear();
+}
 
-	toggleErrorApplied: (chapterId, paragraphIndex, errorId) =>
-		set((state) => {
-			const updated = getChapterResults(state.results, chapterId, paragraphIndex);
-			const para = updated[paragraphIndex];
-			if (para) {
-				updated[paragraphIndex] = {
-					...para,
-					paragraphIndex,
-					errors: para.errors.map((e: ProofreadError) =>
-						e.id === errorId ? { ...e, applied: !e.applied } : e,
-					),
-				};
-			}
-			return { results: { ...state.results, [chapterId]: updated } };
-		}),
-
-	applyAllErrors: (chapterId: number, paragraphIndex: number) =>
-		set((state) => {
-			const updated = getChapterResults(state.results, chapterId, paragraphIndex);
-			const para = updated[paragraphIndex];
-			if (para) {
-				updated[paragraphIndex] = {
-					...para,
-					paragraphIndex,
-					errors: para.errors.map((e: ProofreadError) => ({
-						...e,
-						applied: true,
-						skipped: false,
-					})),
-				};
-			}
-			return { results: { ...state.results, [chapterId]: updated } };
-		}),
-
-	// 批量忽略章节内所有未处理错误（已采纳的不动）
-	skipAllErrors: (chapterId) =>
-		set((state) => {
-			const chapterResults = state.results[chapterId] ?? [];
-			let changed = false;
-			const updated = chapterResults.map((para) => {
-				if (!para.errors.some((e) => !e.applied && !e.skipped)) return para;
-				changed = true;
-				return {
-					...para,
-					errors: para.errors.map((e) =>
-						!e.applied && !e.skipped ? { ...e, skipped: true } : e,
-					),
-				};
-			});
-			return changed ? { results: { ...state.results, [chapterId]: updated } } : state;
-		}),
-
-	toggleErrorSkipped: (chapterId, paragraphIndex, errorId) =>
-		set((state) => {
-			const updated = getChapterResults(state.results, chapterId, paragraphIndex);
-			const para = updated[paragraphIndex];
-			if (para) {
-				updated[paragraphIndex] = {
-					...para,
-					paragraphIndex,
-					errors: para.errors.map((e: ProofreadError) =>
-						e.id === errorId ? { ...e, skipped: !e.skipped } : e,
-					),
-				};
-			}
-			return { results: { ...state.results, [chapterId]: updated } };
-		}),
-
-	clearResults: (chapterId) =>
-		set((state) => {
-			const newResults = { ...state.results };
-			delete newResults[chapterId];
-			return { results: newResults };
-		}),
-
-	clearAllResults: () => set({ results: {} }),
-
-	setHighlightedParagraph: (index) => set({ highlightedParagraph: index }),
-
-	setStartLine: (line) => set({ startLine: line }),
-
-	setApplyAnimation: (anim) => set({ applyAnimation: anim }),
-
-	/** 更新段落中剩余错误的索引（当文本被修改后） */
-	updateErrorIndices: (chapterId: number, paragraphIndex: number, startIndex: number, lengthDiff: number) =>
-		set((state) => {
-			const chapterResults = state.results[chapterId] ?? [];
-			const updated = [...chapterResults];
-			const para = updated[paragraphIndex];
-			if (para) {
-				updated[paragraphIndex] = {
-					...para,
-					errors: para.errors.map((e: ProofreadError) => {
-						if (e.startIndex > startIndex) {
-							return {
-								...e,
-								startIndex: e.startIndex + lengthDiff,
-								endIndex: e.endIndex + lengthDiff,
-							};
-						}
-						return e;
-					}),
-				};
-			}
-			return { results: { ...state.results, [chapterId]: updated } };
-		}),
+const resultStorage = createJSONStorage<Partial<ProofreadState>>(() => ({
+	getItem: (name: string) => localStorage.getItem(name),
+	setItem: (name: string, value: string) => {
+		if (value.length > PERSIST_LIMIT_BYTES) {
+			logger.warn("[Proofread]", `校对结果体积 ${value.length} 字节超过持久化上限，本次不写入`);
+			return;
+		}
+		pendingResultWrites.set(name, value);
+		if (resultWriteTimer !== null) clearTimeout(resultWriteTimer);
+		resultWriteTimer = setTimeout(flushProofreadResultWrites, PERSIST_WRITE_DELAY);
+	},
+	removeItem: (name: string) => {
+		pendingResultWrites.delete(name);
+		localStorage.removeItem(name);
+	},
 }));
+
+if (typeof window !== "undefined") {
+	window.addEventListener("pagehide", flushProofreadResultWrites);
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") flushProofreadResultWrites();
+	});
+}
+
+export const useProofreadStore = create<ProofreadState>()(
+	persist(
+		(set) => ({
+			results: {},
+			highlightedParagraph: null,
+			startLine: null,
+			applyAnimation: null,
+
+			setResults: (chapterId, results, novelId) =>
+				set((state) => ({
+					results: {
+						...state.results,
+						[proofreadResultKey(novelId ?? useNovelStore.getState().currentNovelId, chapterId)]: results,
+					},
+				})),
+
+			updateParagraphResult: (chapterId, paragraphIndex, result, novelId) =>
+				set((state) => {
+					const key = proofreadResultKey(
+						novelId ?? useNovelStore.getState().currentNovelId,
+						chapterId,
+					);
+					const updated = getChapterResults(state.results, key, paragraphIndex);
+					updated[paragraphIndex] = {
+						...updated[paragraphIndex],
+						...result,
+						paragraphIndex,
+					};
+					return { results: { ...state.results, [key]: updated } };
+				}),
+
+			toggleErrorApplied: (chapterId, paragraphIndex, errorId) =>
+				set((state) => {
+					const key = currentProofreadResultKey(chapterId);
+					const updated = getChapterResults(state.results, key, paragraphIndex);
+					const para = updated[paragraphIndex];
+					if (para) {
+						updated[paragraphIndex] = {
+							...para,
+							paragraphIndex,
+							errors: para.errors.map((e: ProofreadError) =>
+								e.id === errorId ? { ...e, applied: !e.applied } : e,
+							),
+						};
+					}
+					return { results: { ...state.results, [key]: updated } };
+				}),
+
+			applyAllErrors: (chapterId: number, paragraphIndex: number) =>
+				set((state) => {
+					const key = currentProofreadResultKey(chapterId);
+					const updated = getChapterResults(state.results, key, paragraphIndex);
+					const para = updated[paragraphIndex];
+					if (para) {
+						updated[paragraphIndex] = {
+							...para,
+							paragraphIndex,
+							errors: para.errors.map((e: ProofreadError) => ({
+								...e,
+								applied: true,
+								skipped: false,
+							})),
+						};
+					}
+					return { results: { ...state.results, [key]: updated } };
+				}),
+
+			// 批量忽略章节内所有未处理错误（已采纳的不动）
+			skipAllErrors: (chapterId) =>
+				set((state) => {
+					const key = currentProofreadResultKey(chapterId);
+					const chapterResults = state.results[key] ?? [];
+					let changed = false;
+					const updated = chapterResults.map((para) => {
+						if (!para.errors.some((e) => !e.applied && !e.skipped)) return para;
+						changed = true;
+						return {
+							...para,
+							errors: para.errors.map((e) =>
+								!e.applied && !e.skipped ? { ...e, skipped: true } : e,
+							),
+						};
+					});
+					return changed ? { results: { ...state.results, [key]: updated } } : state;
+				}),
+
+			toggleErrorSkipped: (chapterId, paragraphIndex, errorId) =>
+				set((state) => {
+					const key = currentProofreadResultKey(chapterId);
+					const updated = getChapterResults(state.results, key, paragraphIndex);
+					const para = updated[paragraphIndex];
+					if (para) {
+						updated[paragraphIndex] = {
+							...para,
+							paragraphIndex,
+							errors: para.errors.map((e: ProofreadError) =>
+								e.id === errorId ? { ...e, skipped: !e.skipped } : e,
+							),
+						};
+					}
+					return { results: { ...state.results, [key]: updated } };
+				}),
+
+			clearResults: (chapterId) =>
+				set((state) => {
+					const newResults = { ...state.results };
+					delete newResults[currentProofreadResultKey(chapterId)];
+					return { results: newResults };
+				}),
+
+			clearAllResults: () => set({ results: {} }),
+
+			setHighlightedParagraph: (index) => set({ highlightedParagraph: index }),
+
+			setStartLine: (line) => set({ startLine: line }),
+
+			setApplyAnimation: (anim) => set({ applyAnimation: anim }),
+
+			/** 更新段落中剩余错误的索引（当文本被修改后） */
+			updateErrorIndices: (chapterId: number, paragraphIndex: number, startIndex: number, lengthDiff: number) =>
+				set((state) => {
+					const key = currentProofreadResultKey(chapterId);
+					const chapterResults = state.results[key] ?? [];
+					const updated = [...chapterResults];
+					const para = updated[paragraphIndex];
+					if (!para) return state;
+					updated[paragraphIndex] = {
+						...para,
+						errors: para.errors.map((e: ProofreadError) => {
+							if (e.startIndex > startIndex) {
+								return {
+									...e,
+									startIndex: e.startIndex + lengthDiff,
+									endIndex: e.endIndex + lengthDiff,
+								};
+							}
+							return e;
+						}),
+					};
+					return { results: { ...state.results, [key]: updated } };
+				}),
+		}),
+		{
+			name: "novel-proofreader-proofread-results",
+			version: 1,
+			storage: resultStorage,
+			// 只持久化结果本身，动画/高亮等瞬时状态不落盘
+			partialize: (state) => ({ results: state.results }),
+		},
+	),
+);

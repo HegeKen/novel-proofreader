@@ -5,38 +5,103 @@ use tauri::command;
 pub struct ProofreadPluginHandle(pub tauri::plugin::PluginHandle<tauri::Wry>);
 
 #[command]
-pub fn start_tts_service() -> Result<(), String> {
+pub async fn start_tts_service(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        android_service::start_tts_service().map_err(|e| e.to_string())
+        use tauri::Manager;
+        let handle = app.state::<ProofreadPluginHandle>().0.clone();
+        handle
+            .run_mobile_plugin_async::<()>("startTts", serde_json::json!({}))
+            .await
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
+        let _ = app;
         Ok(())
     }
 }
 
 #[command]
-pub fn stop_tts_service() -> Result<(), String> {
+pub async fn stop_tts_service(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        android_service::stop_tts_service().map_err(|e| e.to_string())
+        use tauri::Manager;
+        let handle = app.state::<ProofreadPluginHandle>().0.clone();
+        handle
+            .run_mobile_plugin_async::<()>("stopTts", serde_json::json!({}))
+            .await
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
+        let _ = app;
         Ok(())
     }
 }
 
 #[command]
-pub fn update_tts_notification(_title: String, _is_playing: bool) -> Result<(), String> {
+pub async fn update_tts_notification(
+    app: tauri::AppHandle,
+    title: String,
+    is_playing: bool,
+) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        android_service::update_tts_notification(_title, _is_playing).map_err(|e| e.to_string())
+        use tauri::Manager;
+        let handle = app.state::<ProofreadPluginHandle>().0.clone();
+        handle
+            .run_mobile_plugin_async::<()>(
+                "updateTtsNotification",
+                serde_json::json!({ "title": title, "isPlaying": is_playing }),
+            )
+            .await
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
+        let _ = (app, title, is_playing);
         Ok(())
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn open_in_system_browser(target: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(target).spawn();
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("cmd")
+        .args(["/C", "start", "", target])
+        .spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(target).spawn();
+    result
+        .map(|_| ())
+        .map_err(|error| format!("打开浏览器失败: {error}"))
+}
+
+/// 在系统浏览器中打开外部链接（Android 走原生 Intent，避免 target="_blank" 占用应用 WebView）
+#[command]
+pub async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(&url).map_err(|error| format!("地址无效: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("仅支持 http/https 地址".to_string());
+    }
+    let target = parsed.as_str().to_string();
+
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        let handle = app.state::<ProofreadPluginHandle>().0.clone();
+        handle
+            .run_mobile_plugin_async::<()>("openExternalUrl", serde_json::json!({ "url": target }))
+            .await
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        open_in_system_browser(&target)
     }
 }
 
@@ -110,21 +175,6 @@ pub async fn stop_proofread_service(app: tauri::AppHandle) -> Result<(), String>
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;
-        Ok(())
-    }
-}
-
-#[cfg(target_os = "android")]
-mod android_service {
-    pub fn start_tts_service() -> Result<(), Box<dyn std::error::Error>> {
-        Ok(())
-    }
-
-    pub fn stop_tts_service() -> Result<(), Box<dyn std::error::Error>> {
-        Ok(())
-    }
-
-    pub fn update_tts_notification(_title: String, _is_playing: bool) -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
 }

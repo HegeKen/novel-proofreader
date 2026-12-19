@@ -2,16 +2,54 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { Novel, Chapter, NovelMetaPatch, NovelUpdateMark } from "../types";
 import { saveNovelToStorage, loadNovelsFromStorage, deleteNovelFromStorage } from "../utils/fileExport";
-import { saveNovelText, deleteNovelText, getNovelStorageKey } from "../utils/novelStorage";
+import { saveNovelText, loadNovelText, deleteNovelText, getNovelStorageKey, listNovelKeys } from "../utils/novelStorage";
 import { normalizeCJKVariants } from "../utils/normalizeCJK";
 import { generateId } from "../utils/id";
 import { normalizeWhitespace, findWhitespaceInsensitive } from "../utils/textSearch";
 import { logger } from "../utils/logger";
 import { useReadingProgressStore } from "./readingProgressStore";
+import { useUIStore } from "./uiStore";
+import { saveChapterSnapshot, clearNovelSnapshots, clearAllSnapshots } from "../utils/proofreadSnapshot";
 
 interface ScriptResult {
 	chapterId: number;
 	segments: { chapterTitle: string; content: string; originalText: string }[];
+}
+
+/** 剧本结果的 IndexedDB 键（localStorage 只放元数据，剧本全文走 IndexedDB） */
+function scriptStorageKey(novelId: string, chapterId: number): string {
+	return `script:${novelId}:${chapterId}`;
+}
+
+/** 已从 IndexedDB 恢复过剧本结果的小说，避免重复读取 */
+const scriptHydratedNovels = new Set<string>();
+
+/** 从 IndexedDB 恢复指定小说的剧本结果（切换小说后调用） */
+export async function hydrateScriptResults(novelId: string): Promise<void> {
+	if (scriptHydratedNovels.has(novelId)) return;
+	scriptHydratedNovels.add(novelId);
+	try {
+		const prefix = `script:${novelId}:`;
+		const keys = (await listNovelKeys()).filter((key) => key.startsWith(prefix));
+		if (keys.length === 0) return;
+		const restored: Record<number, ScriptResult> = {};
+		for (const key of keys) {
+			const chapterId = Number(key.slice(key.lastIndexOf(":") + 1));
+			if (!Number.isFinite(chapterId)) continue;
+			const raw = await loadNovelText(key);
+			if (!raw) continue;
+			try {
+				restored[chapterId] = { chapterId, segments: JSON.parse(raw) };
+			} catch (e) {
+				logger.errorGeneric("[novelStore]", `剧本结果解析失败: key=${key}`, e);
+			}
+		}
+		if (Object.keys(restored).length === 0) return;
+		useNovelStore.setState((state) => ({ scriptResults: { ...state.scriptResults, ...restored } }));
+		logger.info("[novelStore]", `已恢复剧本结果: novelId=${novelId}, 章节数=${Object.keys(restored).length}`);
+	} catch (e) {
+		logger.errorGeneric("[novelStore]", "恢复剧本结果失败:", e);
+	}
 }
 
 interface NovelState {
@@ -61,6 +99,11 @@ interface NovelState {
 		secondParagraphIndex: number,
 	) => boolean;
 
+	/** 为当前章节保存一份修订前快照，供整章回滚 */
+	saveChapterSnapshot: (chapterId: number, errorCount?: number) => Promise<void>;
+	/** 将指定章节正文回滚到快照内容 */
+	restoreChapterSnapshotContent: (chapterId: number, content: string) => boolean;
+
 	/** 追加内容到指定章节末尾（用于AI续写） */
 	appendToChapter: (chapterIndex: number, content: string) => void;
 
@@ -97,6 +140,27 @@ function syncNovelsFromChapters(chapters: Chapter[], novels: Novel[], novelId: s
 /** 落盘防抖间隔：避免每接受一处修订就重写整本小说 */
 const SAVE_DEBOUNCE_MS = 1200;
 
+/** 落盘失败提示节流：连续失败只提示一次，避免刷屏 */
+let lastSaveFailureToastAt = 0;
+
+/** 提示用户落盘失败（写盘失败此前只写日志，用户会误以为已保存） */
+function notifySaveFailure(fileName: string): void {
+	const now = Date.now();
+	if (now - lastSaveFailureToastAt < 10_000) return;
+	lastSaveFailureToastAt = now;
+	useUIStore.getState().showToast(`保存《${fileName}》失败，请检查磁盘空间或存储权限`, "error");
+}
+
+/** 保存小说全文到 FS 与 IndexedDB，并在失败时提示用户 */
+function persistNovelText(name: string, fullText: string): void {
+	void saveNovelToStorage(`${name}.txt`, fullText).then((ok) => {
+		if (!ok) notifySaveFailure(name);
+	});
+	void saveNovelText(getNovelStorageKey(name), fullText).then((ok) => {
+		if (!ok) notifySaveFailure(name);
+	});
+}
+
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSave: { name: string; fullText: string } | null = null;
 
@@ -109,9 +173,7 @@ function flushPendingSave(): void {
 	const pending = pendingSave;
 	pendingSave = null;
 	if (!pending) return;
-	void saveNovelToStorage(`${pending.name}.txt`, pending.fullText);
-	// 同步到 IndexedDB（防止 localStorage 溢出后数据丢失）
-	void saveNovelText(getNovelStorageKey(pending.name), pending.fullText);
+	persistNovelText(pending.name, pending.fullText);
 }
 
 /** 丢弃待写入内容（删除小说/清空缓存时调用，避免已删除的内容被重新写回） */
@@ -128,9 +190,7 @@ function saveCurrentNovel(state: { currentNovelId: string | null; novels: Novel[
 	flushPendingSave();
 	const novel = state.novels.find(n => n.id === state.currentNovelId);
 	if (novel) {
-		void saveNovelToStorage(`${novel.name}.txt`, novel.fullText);
-		// 同步到 IndexedDB（防止 localStorage 溢出后数据丢失）
-		void saveNovelText(getNovelStorageKey(novel.name), novel.fullText);
+		persistNovelText(novel.name, novel.fullText);
 	}
 }
 
@@ -260,6 +320,11 @@ export const useNovelStore = create<NovelState>()(
 				const trimmedName = patch.name?.trim();
 				if (patch.name !== undefined && !trimmedName) return;
 				const nextName = trimmedName ?? target.name;
+				// 书名是存储键，重名会覆盖另一本小说的正文文件，这里直接拒绝
+				if (nextName !== target.name && state.novels.some((n) => n.id !== novelId && n.name === nextName)) {
+					useUIStore.getState().showToast(`已存在同名小说「${nextName}」，请换一个名称`, "error");
+					return;
+				}
 				const nextPatch: NovelMetaPatch = {
 					...patch,
 					...(trimmedName ? { name: trimmedName } : {}),
@@ -292,6 +357,18 @@ export const useNovelStore = create<NovelState>()(
 					if (target && pendingSave?.name === target.name) {
 						cancelPendingSave();
 					}
+					// 清理该小说存放在 IndexedDB 的剧本结果，避免留下孤儿数据
+					scriptHydratedNovels.delete(id);
+					// 同步清理该小说的整章校对快照
+					void clearNovelSnapshots(id);
+					void listNovelKeys()
+						.then((keys) => {
+							const prefix = `script:${id}:`;
+							return Promise.all(
+								keys.filter((key) => key.startsWith(prefix)).map((key) => deleteNovelText(key)),
+							);
+						})
+						.catch((e) => logger.errorGeneric("[novelStore]", "清理剧本结果失败:", e));
 					const novels = state.novels.filter((n) => n.id !== id);
 					const novelUpdateMarks = { ...state.novelUpdateMarks };
 					delete novelUpdateMarks[id];
@@ -306,7 +383,9 @@ export const useNovelStore = create<NovelState>()(
 				logger.info('[novelStore]', `选择小说: ${id ?? 'null'}`);
 				// 切换前先把当前小说的修订落盘，避免防抖窗口内切换导致内容写到别的小说
 				flushPendingSave();
-				set({ currentNovelId: id });
+				// 剧本结果按小说隔离在内存中（全文存 IndexedDB），切换时清空后按需恢复
+				set({ currentNovelId: id, scriptResults: {} });
+				if (id) void hydrateScriptResults(id);
 			},
 
 			setChapters: (chapters) => {
@@ -512,10 +591,16 @@ export const useNovelStore = create<NovelState>()(
 				scheduleNovelSave(get());
 			},
 
-			setScriptResult: (chapterId, segments) =>
+			setScriptResult: (chapterId, segments) => {
+				const novelId = get().currentNovelId;
 				set((state) => ({
 					scriptResults: { ...state.scriptResults, [chapterId]: { chapterId, segments } },
-				})),
+				}));
+				// 剧本含整章全文，写 IndexedDB，不进 localStorage
+				if (novelId) {
+					void saveNovelText(scriptStorageKey(novelId, chapterId), JSON.stringify(segments));
+				}
+			},
 
 			getScriptResult: (chapterId) => get().scriptResults[chapterId],
 
@@ -616,9 +701,42 @@ export const useNovelStore = create<NovelState>()(
 				saveCurrentNovel(get());
 			},
 
+			/** 为当前章节保存一份修订前快照，供整章回滚 */
+			saveChapterSnapshot: async (chapterId, errorCount = 0) => {
+				const state = get();
+				if (!state.currentNovelId) return;
+				const chapter = state.chapters.find((ch) => ch.id === chapterId);
+				if (!chapter || !chapter.content) return;
+				await saveChapterSnapshot(
+					state.currentNovelId,
+					chapterId,
+					chapter.title,
+					chapter.content,
+					errorCount,
+				);
+			},
+
+			/** 将指定章节正文回滚到快照内容 */
+			restoreChapterSnapshotContent: (chapterId, content) => {
+				let restored = false;
+				set((state) => {
+					const chapters = state.chapters.map((ch) => {
+						if (ch.id !== chapterId) return ch;
+						restored = true;
+						return { ...ch, content };
+					});
+					const novels = syncNovelsFromChapters(chapters, state.novels, state.currentNovelId);
+					return { chapters, novels };
+				});
+				if (restored) scheduleNovelSave(get());
+				return restored;
+			},
+
 			clearAllCache: () => {
 				// 用户要清空全部数据，待写入内容一并丢弃
 				cancelPendingSave();
+				// 整章校对快照一并清空，避免残留孤儿数据
+				void clearAllSnapshots();
 				set({
 					novels: [],
 					currentNovelId: null,
@@ -634,6 +752,11 @@ export const useNovelStore = create<NovelState>()(
 			refreshNovels: async () => {
 				logger.info('[novelStore]', '刷新小说列表');
 				const storedFileNames = await loadNovelsFromStorage();
+				// 读取失败（非"目录为空"）时保留现有书库，避免一次瞬时错误清空元数据
+				if (storedFileNames === null) {
+					useUIStore.getState().showToast("读取小说目录失败，已保留当前书库", "error");
+					return;
+				}
 				const existingNovels = get().novels;
 				const existingNovelId = get().currentNovelId;
 
@@ -696,10 +819,12 @@ export const useNovelStore = create<NovelState>()(
 					novelUpdateMarks: state.novelUpdateMarks ?? {},
 				} as NovelState;
 			},
-			// 排除 fullText 和 chapters content，避免 localStorage 溢出
+			// 排除 fullText / chapters content / 剧本全文，避免 localStorage 溢出
 			// 大文本通过 IndexedDB / Tauri FS 单独存储
 			partialize: (state) => ({
 				...state,
+				// 剧本结果含每章全文副本，单独存 IndexedDB，不写入 localStorage
+				scriptResults: {},
 				// 清空 novels 中的 fullText，只保留元数据
 				novels: state.novels.map(n => ({
 					...n,

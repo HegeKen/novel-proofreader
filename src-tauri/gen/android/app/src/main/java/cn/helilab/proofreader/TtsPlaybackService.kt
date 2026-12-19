@@ -45,7 +45,7 @@ class TtsPlaybackService : Service() {
                 action = ACTION_UPDATE
                 putExtra("title", title)
             }
-            context.startService(intent)
+            deliverUpdate(context, intent)
         }
 
         fun updatePlayingState(context: Context, playing: Boolean) {
@@ -53,7 +53,16 @@ class TtsPlaybackService : Service() {
                 action = ACTION_UPDATE
                 putExtra("isPlaying", playing)
             }
-            context.startService(intent)
+            deliverUpdate(context, intent)
+        }
+
+        /** 更新通知也走前台服务启动路径，避免 Android 8+ 后台 startService 抛异常 */
+        private fun deliverUpdate(context: Context, intent: Intent) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
     }
 

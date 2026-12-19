@@ -32,7 +32,8 @@ export function Button({
 }: ButtonProps) {
 	const { isMobile } = useMobile();
 	const inDialogFooter = useContext(DialogFooterContext);
-	const shouldHideText = hideText ?? (isMobile && !showText && !inDialogFooter);
+	// 只有显式传入 icon 时才收敛为纯图标：否则移动端会渲染出一个没有内容的空按钮
+	const shouldHideText = Boolean(icon) && (hideText ?? (isMobile && !showText && !inDialogFooter));
 	const showLabel = Boolean(children) && !shouldHideText;
 	const uiVariant = variant === "default" ? "primary" : variant;
 	// 图标态（文字被隐藏）时补可访问名称；调用方显式传入的 aria-label 优先

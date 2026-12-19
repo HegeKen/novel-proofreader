@@ -4,7 +4,7 @@
   "app": {
     "productName": "Proof Reader",
     "identifier": "cn.helilab.proofreader",
-    "version": "0.25.1"
+    "version": "0.26.0"
   },
   "reproducibility": {
     "sourceDateEpoch": "commit",
@@ -62,5 +62,5 @@
     "keyId": "main",
     "endpoints": []
   },
-  "configKey": "sha256:ac9df79aeefa0d64adc96696cdc11498bd82aa66460001e311abf9d47bbfeb26"
+  "configKey": "sha256:edefade93c011a124a7bf651bd0c8d26da950710054f08772ab707a65de1fa91"
 }

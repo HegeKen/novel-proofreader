@@ -377,6 +377,11 @@
 		height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom));
 	}
 
+	/* 底部导航可见时 Toast 上移让出 Tab 栏，避免遮挡导航项 */
+	body:has(.shell-mobile-nav) .ui-toast-viewport {
+		bottom: calc(var(--sp-4) + var(--safe-bottom) + var(--mobile-nav-h));
+	}
+
 	.mobile-workspace-proof {
 		max-height: 48vh;
 	}
@@ -443,4 +448,33 @@
 	gap: var(--sp-2);
 	flex-wrap: wrap;
 	justify-content: center;
+}
+
+/* ── 局部崩溃提示（弹窗 / 嵌入面板） ───────────────────── */
+.err-inline {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	min-height: 44px;
+	padding: var(--sp-2) var(--sp-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	color: var(--fg-2);
+	font-size: var(--fs-sm);
+	text-align: left;
+	cursor: pointer;
+}
+
+.err-inline:hover {
+	background: var(--surface-hover);
+	color: var(--fg);
+}
+
+.err-inline-icon {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	color: var(--red);
 }

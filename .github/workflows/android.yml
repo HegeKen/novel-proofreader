@@ -83,7 +83,8 @@ jobs:
       - name: Install Android Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev cmake
+          # JDK 由 setup-java 提供，无需再装 openjdk；cmake 供 llama.cpp / CrispASR 交叉编译
+          sudo apt-get install -y libc6-dev libstdc++-10-dev cmake
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -206,7 +207,8 @@ jobs:
         run: |
           sudo apt-get update
           # cmake 供 llama.cpp 交叉编译使用
-          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev cmake
+          # JDK 由 setup-java 提供，无需再装 openjdk；cmake 供 llama.cpp / CrispASR 交叉编译
+          sudo apt-get install -y libc6-dev libstdc++-10-dev cmake
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile

@@ -11,9 +11,11 @@ import {
 	parseChapterErrors,
 	buildErrorsFromCorrectedText,
 	resolveProofreadReply,
+	resolveProofreadReplyWithStatus,
 	mergeErrorsIntoStore,
 } from '../proofreadPipeline'
-import { useProofreadStore } from '../../stores/proofreadStore'
+import { useProofreadStore, proofreadResultKey } from '../../stores/proofreadStore'
+import { useNovelStore } from '../../stores/novelStore'
 import type { ProofreadError } from '../../types'
 
 /** 构造标准 ProofreadError（合并测试用） */
@@ -343,12 +345,46 @@ describe('mergeErrorsIntoStore（结果写入合并）', () => {
 			makeError({ id: 'err-9-1-0', originalText: '邻段错误', correctedText: '邻段修复' }),
 		])
 
-		const results = useProofreadStore.getState().results[9]
+		const results = useProofreadStore.getState().results[proofreadResultKey(useNovelStore.getState().currentNovelId, 9)]
 		expect(results[0].errors.map(e => e.id)).toEqual(['err-9-0-0', 'err-9-0-2'])
 		expect(results[0].status).toBe('done')
 		expect(results[1].errors.map(e => e.id)).toEqual(['err-9-1-9', 'err-9-1-0'])
 		// 邻段合并不改变其状态
 		expect(results[1].status).toBe('pending')
 		expect(results[2].errors).toHaveLength(0)
+	})
+})
+
+describe('resolveProofreadReplyWithStatus（区分无错误与解析失败）', () => {
+	const params = {
+		chapterId: 1,
+		paragraphIndex: 0,
+		paragraphs: ['这是一段用来校对的中文正文。'],
+		ignoredWords: [] as string[],
+	}
+
+	it('合法空数组视为解析成功且没有错误', () => {
+		const result = resolveProofreadReplyWithStatus('[]', params)
+		expect(result.parsed).toBe(true)
+		expect(result.errors).toHaveLength(0)
+	})
+
+	it('空响应与不可解析的文本视为解析失败', () => {
+		expect(resolveProofreadReplyWithStatus('', params).parsed).toBe(false)
+		expect(resolveProofreadReplyWithStatus('我没有发现任何问题。', params).parsed).toBe(false)
+	})
+
+	it('被截断的 JSON 视为解析失败', () => {
+		const truncated = '[{"line":1,"original":"中文","suggestion":"中文'
+		const result = resolveProofreadReplyWithStatus(truncated, params)
+		expect(result.parsed).toBe(false)
+	})
+
+	it('内置纠错模型的纯文本纠正结果视为解析成功', () => {
+		const result = resolveProofreadReplyWithStatus('这是一段用来校对的中文正文！', {
+			...params,
+			correctedTextMode: true,
+		})
+		expect(result.parsed).toBe(true)
 	})
 })

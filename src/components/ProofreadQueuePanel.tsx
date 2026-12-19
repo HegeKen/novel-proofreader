@@ -1,7 +1,7 @@
 // ============================================================
 // 批量校对队列 — 紧凑章节选择列表 + 任务进度
 // ============================================================
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNovelStore } from "../stores/novelStore";
 import { useProofreadMetaStore } from "../stores/proofreadMetaStore";
 import { useAICheck } from "../hooks/useAICheck";
@@ -25,6 +25,8 @@ export function ProofreadQueuePanel() {
 
 	const [selectedChapters, setSelectedChapters] = useState<number[]>([]);
 	const [isRunning, setIsRunning] = useState(false);
+	/** 用户是否请求停止队列（中断后队列项保持待处理，不标为完成） */
+	const cancelRequestedRef = useRef(false);
 
 	// 章节名推荐（复用共享 hook）
 	const {
@@ -35,7 +37,7 @@ export function ProofreadQueuePanel() {
 		handleCloseSuggestions,
 	} = useChapterTitleSuggestion();
 
-	const { checkChapter } = useAICheck();
+	const { checkChapter, cancelCheck } = useAICheck();
 
 	// 选择/取消选择章节
 	const toggleChapterSelection = (chapterId: number) => {
@@ -77,9 +79,11 @@ export function ProofreadQueuePanel() {
 	// 处理队列中的任务
 	const processQueue = async () => {
 		if (isRunning || queue.length === 0) return;
+		cancelRequestedRef.current = false;
 		setIsRunning(true);
 
 		for (const item of queue) {
+			if (cancelRequestedRef.current) break;
 			if (item.status !== "pending") continue;
 
 			setCurrentProofreadingTaskId(item.id);
@@ -87,16 +91,28 @@ export function ProofreadQueuePanel() {
 
 			try {
 				// 从 store 实时读取章节列表，避免闭包捕获过期快照
-				const latestChapters = useNovelStore.getState().chapters;
-				// 切换到对应章节
-				const chapterIndex = latestChapters.findIndex((ch) => ch.id === item.chapterId);
-				if (chapterIndex >= 0) {
-					useNovelStore.getState().setCurrentChapterIndex(chapterIndex);
-					await new Promise((resolve) => setTimeout(resolve, 500));
+				const latestState = useNovelStore.getState();
+				// 队列项属于其他小说时跳过，避免在错误的小说上执行校对
+				if (item.novelId && item.novelId !== latestState.currentNovelId) {
+					updateQueueItemStatus(item.id, "error", "队列项属于其他小说，请切换到对应小说后重试");
+					continue;
 				}
+				// 切换到对应章节
+				const chapterIndex = latestState.chapters.findIndex((ch) => ch.id === item.chapterId);
+				if (chapterIndex < 0) {
+					updateQueueItemStatus(item.id, "error", "未找到对应章节，可能已重新断章");
+					continue;
+				}
+				latestState.setCurrentChapterIndex(chapterIndex);
+				await new Promise((resolve) => setTimeout(resolve, 500));
 
 				// 执行校对
 				await checkChapter("chapter", 0);
+				// 被用户中断：保留待处理状态，不能误标为已完成
+				if (cancelRequestedRef.current) {
+					updateQueueItemStatus(item.id, "pending");
+					break;
+				}
 				updateQueueItemStatus(item.id, "done");
 			} catch (error) {
 				logger.errorGeneric("[ProofreadQueue]", "章节校对失败:", item.chapterTitle, error);
@@ -104,8 +120,15 @@ export function ProofreadQueuePanel() {
 			}
 		}
 
+		cancelRequestedRef.current = false;
 		setCurrentProofreadingTaskId(null);
 		setIsRunning(false);
+	};
+
+	/** 停止队列：中断当前章节请求，后续章节保持待处理 */
+	const handleCancelQueue = () => {
+		cancelRequestedRef.current = true;
+		cancelCheck();
 	};
 
 	// 获取队列统计
@@ -299,11 +322,12 @@ export function ProofreadQueuePanel() {
 				<Button
 					size="sm"
 					variant="primary"
-					onClick={processQueue}
-					disabled={pendingCount === 0 || isRunning}
+					onClick={isRunning ? handleCancelQueue : processQueue}
+					disabled={!isRunning && pendingCount === 0}
+					title={isRunning ? "停止队列，当前章节保持待处理" : "开始批量校对"}
 				>
 					<Icons.play size={14} />
-					{isRunning ? "正在校对…" : `开始校对 (${pendingCount})`}
+					{isRunning ? "停止校对" : `开始校对 (${pendingCount})`}
 				</Button>
 			</div>
 		</div>

@@ -334,7 +334,8 @@ fn open_export_file(app: &tauri::AppHandle, path: &str) -> Result<std::fs::File,
     let candidate = path.strip_prefix('/').unwrap_or(path);
     if candidate.starts_with("content://") {
         use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
-        let file_path = FilePath::from_str(candidate).expect("FilePath 接受任意字符串");
+        let file_path = FilePath::from_str(candidate)
+            .map_err(|error| format!("导出路径无效: {error}"))?;
         let mut options = OpenOptions::new();
         options.read(false).write(true).truncate(true);
         return app
@@ -342,8 +343,10 @@ fn open_export_file(app: &tauri::AppHandle, path: &str) -> Result<std::fs::File,
             .open(file_path, options)
             .map_err(|error| format!("打开文件保存位置失败: {error}"));
     }
+    // 桌面端普通路径：先做路径校验，避免误写系统文件
+    crate::paths::validate_user_file_path(path, "导出")?;
     let local = tauri_plugin_fs::FilePath::from_str(path)
-        .expect("FilePath 接受任意字符串")
+        .map_err(|error| format!("导出路径无效: {error}"))?
         .into_path()
         .map_err(|error| format!("文件保存路径无效: {error}"))?;
     std::fs::OpenOptions::new()

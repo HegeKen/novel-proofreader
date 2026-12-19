@@ -3802,7 +3802,12 @@ ${JSON.stringify(existingInfo, null, 2)}
 										onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAddSourceNickname(setRelationForm))}
 										placeholder="输入称呼后按回车"
 									/>
-									<button className="nickname-add-btn" onClick={() => handleAddSourceNickname(setRelationForm)}>
+									<button
+										className="nickname-add-btn"
+										onClick={() => handleAddSourceNickname(setRelationForm)}
+										aria-label="添加来源方称呼"
+										title="添加来源方称呼"
+									>
 										<Icons.plus size={14} />
 									</button>
 								</div>
@@ -3909,7 +3914,12 @@ ${JSON.stringify(existingInfo, null, 2)}
 										onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAddTargetNickname(setRelationForm))}
 										placeholder="输入称呼后按回车"
 									/>
-									<button className="nickname-add-btn" onClick={() => handleAddTargetNickname(setRelationForm)}>
+									<button
+										className="nickname-add-btn"
+										onClick={() => handleAddTargetNickname(setRelationForm)}
+										aria-label="添加目标方称呼"
+										title="添加目标方称呼"
+									>
 										<Icons.plus size={14} />
 									</button>
 								</div>

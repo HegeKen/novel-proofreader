@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { repairTruncatedJson, extractJSON, normalizeErrors, parseMultiRoleplayResponse, hasSubstantiveContent, isBracketOnlyContent, parseBatchParagraphEmotionResult, parseAudiobookAmbienceResult, buildAudiobookAmbienceUserPrompt, buildAudiobookSegmentUserPrompt, AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT, buildAudiobookEmotionFillUserPrompt, parseAudiobookEmotionFillResult, buildSfxEmotionUserPrompt, parseSfxEmotionResult, buildAudiobookAmbienceCandidateUserPrompt, parseAudiobookAmbienceCandidateResult } from '../aiClient'
-import { isLocalModel, getEffectiveBaseURL, sendChatCompletionAuto, normalizeLocalEndpoint, analyzeCharactersFromKnowledge, buildCharacterKnowledgeSystemPrompt } from '../aiClient'
+import { isLocalModel, getEffectiveBaseURL, sendChatCompletionAuto, analyzeCharactersFromKnowledge, buildCharacterKnowledgeSystemPrompt } from '../aiClient'
+import { normalizeLocalEndpoint } from '../localEndpoint'
 import type { AIConfig, LocalModelConfig } from '../../types'
 
 describe('repairTruncatedJson', () => {

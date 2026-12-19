@@ -12,6 +12,7 @@ import { buildTtsLabelReference, DIALECT_LABELS, EMOTION_LABELS, TONE_LABELS } f
 import { NON_CHARACTER_MARKERS } from "./scriptLexicon";
 import { SFX_CATEGORY_GUIDES } from "./sfxLibrary";
 import { ensureBuiltinModelReadyForTask } from "./modelLoadGate";
+import { normalizeLocalEndpoint } from "./localEndpoint";
 
 export interface ChatMessage {
 	role: "system" | "user" | "assistant";
@@ -857,37 +858,6 @@ async function callBuiltinChat(
 		const msg = err instanceof Error ? err.message : String(err);
 		throw new Error(`内置模型推理失败: ${msg}`, { cause: err });
 	}
-}
-
-/**
- * 规范化本地服务端点为 origin 级基地址
- * 用户可能从文档/curl 示例粘贴完整 API 路径（如 /api/v1/chat、/v1/chat/completions），
- * 此处剥离这些后缀，调用方再统一拼接所需路径
- */
-export function normalizeLocalEndpoint(endpoint: string): string {
-	let base = endpoint.trim().replace(/\/+$/, "");
-	// 已知 API 路径后缀（长的在前，优先匹配）
-	const suffixes = [
-		"/api/v1/chat",
-		"/v1/chat/completions",
-		"/chat/completions",
-		"/v1/completions",
-		"/v1/models",
-		"/api/tags",
-		"/v1",
-	];
-	let changed = true;
-	while (changed) {
-		changed = false;
-		for (const suffix of suffixes) {
-			if (base.endsWith(suffix)) {
-				base = base.slice(0, -suffix.length).replace(/\/+$/, "");
-				changed = true;
-				break;
-			}
-		}
-	}
-	return base;
 }
 
 /**
@@ -2549,55 +2519,73 @@ export function parseAudiobookAmbienceCandidateResult(
 	return advices.length > 0 ? advices : null;
 }
 
+/** JSON 提取结果：ok=false 表示响应为空或无法解析（截断、模型未按格式输出） */
+export interface ExtractJSONResult {
+	ok: boolean;
+	value: unknown;
+}
+
 /**
- * 从 AI 响应中提取 JSON 数组（容错处理）
+ * 从 AI 响应中提取 JSON，并显式区分「解析成功」与「解析失败」。
+ * 调用方据此可以区分「确实没有错误」与「AI 返回内容没解析出来」，
+ * 避免把后者静默当成 0 个错误。
  */
-export function extractJSON(text: string): unknown {
+export function extractJSONResult(text: string): ExtractJSONResult {
+	const source = typeof text === "string" ? text : "";
+	const failed: ExtractJSONResult = { ok: false, value: [] };
+
 	// 尝试直接解析
 	try {
-		const parsed = JSON.parse(text);
-		if (Array.isArray(parsed)) return parsed;
-		if (typeof parsed === 'object' && parsed !== null) return parsed;
-		return [];
+		const parsed = JSON.parse(source);
+		if (Array.isArray(parsed)) return { ok: true, value: parsed };
+		if (typeof parsed === 'object' && parsed !== null) return { ok: true, value: parsed };
+		return failed;
 	} catch {
 		// 继续尝试提取
 	}
 
 	// 尝试提取 ```json ... ``` 代码块
-	const codeBlockMatch = text.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
+	const codeBlockMatch = source.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
 	if (codeBlockMatch) {
 		try {
 			const parsed = JSON.parse(codeBlockMatch[1]);
-			if (Array.isArray(parsed)) return parsed;
-			if (typeof parsed === 'object' && parsed !== null) return parsed;
+			if (Array.isArray(parsed)) return { ok: true, value: parsed };
+			if (typeof parsed === 'object' && parsed !== null) return { ok: true, value: parsed };
 		} catch {
 			// 继续
 		}
 	}
 
 	// 尝试提取 { ... } 对象（优先于数组，因为对象可能包含 errors 数组）
-	const objectMatch = text.match(/\{[\s\S]*\}/);
+	const objectMatch = source.match(/\{[\s\S]*\}/);
 	if (objectMatch) {
 		try {
 			const parsed = JSON.parse(objectMatch[0]);
-			if (typeof parsed === 'object' && parsed !== null) return parsed;
+			if (typeof parsed === 'object' && parsed !== null) return { ok: true, value: parsed };
 		} catch {
 			// 继续
 		}
 	}
 
 	// 尝试提取 [ ... ] 数组
-	const arrayMatch = text.match(/\[[\s\S]*\]/);
+	const arrayMatch = source.match(/\[[\s\S]*\]/);
 	if (arrayMatch) {
 		try {
 			const parsed = JSON.parse(arrayMatch[0]);
-			if (Array.isArray(parsed)) return parsed;
+			if (Array.isArray(parsed)) return { ok: true, value: parsed };
 		} catch {
 			// 放弃
 		}
 	}
 
-	return [];
+	return failed;
+}
+
+/**
+ * 从 AI 响应中提取 JSON 数组（容错处理）
+ */
+export function extractJSON(text: string): unknown {
+	return extractJSONResult(text).value;
 }
 
 /** 将 extractJSON 结果规范化为错误数组（兼容对象和数组两种格式） */

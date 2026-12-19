@@ -3,7 +3,7 @@
 // ============================================================
 import { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import { useNovelStore } from "../stores/novelStore";
-import { useProofreadStore } from "../stores/proofreadStore";
+import { useProofreadStore, proofreadResultKey } from "../stores/proofreadStore";
 import { useTtsStore } from "../stores/ttsStore";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useAICheck } from "../hooks/useAICheck";
@@ -18,6 +18,18 @@ import { ProofreadQueuePanel } from "./ProofreadQueuePanel";
 import { PeakHourBanner } from "./PeakHourBanner";
 import { useUIStore } from "../stores/uiStore";
 import { useProofreadMetaStore } from "../stores/proofreadMetaStore";
+import {
+	buildProofreadReport,
+	renderReportMarkdown,
+	renderReportCsv,
+	buildReportFileName,
+} from "../utils/proofreadReport";
+import { exportToFile } from "../utils/fileExport";
+import {
+	listChapterSnapshots,
+	deleteSnapshot,
+	type ProofreadSnapshot,
+} from "../utils/proofreadSnapshot";
 import { logger } from "../utils/logger";
 import { registerBackHandler } from "../utils/mobileBack";
 
@@ -44,6 +56,10 @@ export function ProofreadPanel() {
 	const chapters = useNovelStore((s) => s.chapters);
 	const currentNovelId = useNovelStore((s) => s.currentNovelId);
 	const currentChapterIndex = useNovelStore((s) => s.currentChapterIndex);
+	// 回滚按章节 id 定位，避免章节顺序变化后索引错位
+	const currentChapterId = useNovelStore(
+		(s) => s.chapters[s.currentChapterIndex]?.id ?? 0,
+	);
 	const setCurrentChapterIndex = useNovelStore((s) => s.setCurrentChapterIndex);
 	const replaceParagraphText = useNovelStore((s) => s.replaceParagraphText);
 	const mergeParagraphs = useNovelStore((s) => s.mergeParagraphs);
@@ -73,6 +89,21 @@ export function ProofreadPanel() {
 	);
 	const [showIgnoredWordsModal, setShowIgnoredWordsModal] = useState(false);
 	const [showQueuePanel, setShowQueuePanel] = useState(false);
+	const [showExportMenu, setShowExportMenu] = useState(false);
+	const [showSnapshotsModal, setShowSnapshotsModal] = useState(false);
+	const [snapshots, setSnapshots] = useState<ProofreadSnapshot[]>([]);
+
+	/** 当前小说所有章节的累计问题数，用于决定是否允许导出报告 */
+	const totalErrorCount = useMemo(() => {
+		const prefix = `${currentNovelId ?? "none"}:`;
+		return Object.entries(results).reduce(
+			(sum, [key, paragraphResults]) =>
+				key.startsWith(prefix)
+					? sum + paragraphResults.reduce((n, r) => n + r.errors.length, 0)
+					: sum,
+			0,
+		);
+	}, [results, currentNovelId]);
 
 	// Android 返回键：关闭校对页的浮层
 	useEffect(() => {
@@ -101,8 +132,9 @@ export function ProofreadPanel() {
 
 	const chapter = chapters[currentChapterIndex];
 	const chapterResults = useMemo(() => {
-		return chapter ? (results[chapter.id] ?? []) : [];
-	}, [chapter, results]);
+		if (!chapter) return [];
+		return results[proofreadResultKey(currentNovelId, chapter.id)] ?? [];
+	}, [chapter, results, currentNovelId]);
 	const totalLines = chapter
 		? getNonEmptyParagraphs(chapter.content).length
 		: 0;
@@ -186,7 +218,7 @@ export function ProofreadPanel() {
 			setStartLine(null);
 		}
 		// 如果该章节还没有校对结果，初始化为待校对列表（过滤掉空段落）
-		const existing = useProofreadStore.getState().results[chapter.id];
+		const existing = useProofreadStore.getState().results[proofreadResultKey(currentNovelId, chapter.id)];
 		if (!existing || existing.length === 0) {
 			const paragraphs = getNonEmptyParagraphs(chapter.content);
 			const initial = paragraphs.map((p, filteredIndex) => ({
@@ -230,6 +262,78 @@ export function ProofreadPanel() {
 		setSingleCheckingLine(filteredIndex);
 		await checkSingleLine(originalIndex, () => setSingleCheckingLine(null));
 	};
+
+	/** 回滚：列出当前章节的整章快照 */
+	const handleOpenSnapshots = useCallback(async () => {
+		if (!currentNovelId) return;
+		const list = await listChapterSnapshots(currentNovelId, currentChapterId);
+		setSnapshots(list);
+		setShowSnapshotsModal(true);
+	}, [currentNovelId, currentChapterId]);
+
+	/** 回滚：恢复章节正文到指定快照 */
+	const handleRestoreSnapshot = useCallback(
+		async (snapshot: ProofreadSnapshot) => {
+			const restored = useNovelStore
+				.getState()
+				.restoreChapterSnapshotContent(snapshot.chapterId, snapshot.content);
+			if (restored) {
+				// 正文已恢复，校对结果随之失效
+				useProofreadStore.getState().clearResults(snapshot.chapterId);
+				snapshotSavedForChapterRef.current.delete(snapshot.chapterId);
+				addToast("success", "已回滚到快照内容");
+			} else {
+				addToast("error", "回滚失败：找不到对应章节");
+			}
+			setShowSnapshotsModal(false);
+		},
+		[addToast],
+	);
+
+	/** 回滚：删除单条快照 */
+	const handleDeleteSnapshot = useCallback(
+		async (snapshotId: string) => {
+			const ok = await deleteSnapshot(snapshotId);
+			if (ok) {
+				setSnapshots((prev) => prev.filter((s) => s.id !== snapshotId));
+				addToast("success", "已删除快照");
+			} else {
+				addToast("error", "删除快照失败");
+			}
+		},
+		[addToast],
+	);
+
+	/** 导出整本小说的校对报告（Markdown / CSV） */
+	const handleExportReport = useCallback(
+		async (format: "md" | "csv") => {
+			const allResults = useProofreadStore.getState().results;
+			const novelStore = useNovelStore.getState();
+			const novel = novelStore.novels.find((n) => n.id === novelStore.currentNovelId);
+			const novelName = novel?.name || novelStore.currentNovelId || "未命名小说";
+			const report = buildProofreadReport(
+				allResults,
+				novelStore.currentNovelId,
+				novelStore.chapters,
+				novelName,
+			);
+
+			if (report.totalErrors === 0) {
+				addToast("info", "当前没有可导出的校对问题");
+				return;
+			}
+
+			const content = format === "md" ? renderReportMarkdown(report) : renderReportCsv(report);
+			const fileName = buildReportFileName(novelName, format);
+			const result = await exportToFile(content, fileName);
+			if (result) {
+				addToast("success", `已导出 ${report.totalErrors} 处问题的校对报告`);
+			} else {
+				addToast("error", "导出校对报告失败");
+			}
+		},
+		[addToast],
+	);
 
 	// 滚动到指定段落
 	const scrollToParagraph = useCallback((index: number) => {
@@ -299,6 +403,9 @@ export function ProofreadPanel() {
 		}
 	}, [currentChapterIndex]);
 
+	/** 当前章节已生成过快照的章节 id 集合 */
+	const snapshotSavedForChapterRef = useRef<Set<number>>(new Set());
+
 	/** 采纳单个错误：高亮旧文本 → 替换 → 高亮新文本 */
 	const handleApply = useCallback(
 		(
@@ -346,6 +453,17 @@ export function ProofreadPanel() {
 					addToast("success", "已撤销修改");
 				}
 				return;
+			}
+
+			// 首个错误被采纳前先保存整章快照，供后续整章回滚
+			if (!err.applied && !snapshotSavedForChapterRef.current.has(chapterId)) {
+				snapshotSavedForChapterRef.current.add(chapterId);
+				void useNovelStore
+					.getState()
+					.saveChapterSnapshot(
+						chapterId,
+						chapterResults.reduce((n, r) => n + r.errors.length, 0),
+					);
 			}
 
 			animatingRef.current = true;
@@ -472,6 +590,7 @@ export function ProofreadPanel() {
 			}, ANIM_OLD_MS);
 		},
 		[
+			chapterResults,
 			replaceParagraphText,
 			toggleErrorApplied,
 			setApplyAnimation,
@@ -513,7 +632,7 @@ export function ProofreadPanel() {
 		let appliedCount = 0;
 		let failedCount = 0;
 
-		const chapterResultsNow = useProofreadStore.getState().results[chapterId] ?? [];
+		const chapterResultsNow = useProofreadStore.getState().results[proofreadResultKey(currentNovelId, chapterId)] ?? [];
 		for (const para of chapterResultsNow) {
 			// 从后往前替换，避免替换后同段落内前面错误的索引偏移
 			const targets = para.errors
@@ -564,7 +683,7 @@ export function ProofreadPanel() {
 		} else {
 			addToast("success", `已批量采纳 ${appliedCount} 处修改`);
 		}
-	}, [replaceParagraphText, toggleErrorApplied, addToast, saveCurrentNovel]);
+	}, [replaceParagraphText, toggleErrorApplied, addToast, saveCurrentNovel, currentNovelId]);
 
 	/** 批量忽略当前章节所有未处理错误 */
 	const handleSkipAll = useCallback(() => {
@@ -595,7 +714,7 @@ export function ProofreadPanel() {
 			logger.proofread(`接受合并建议: chapterId=${chapterId}, firstIndex=${firstIndex}, secondIndex=${secondIndex}`);
 
 			// 先保存合并前的结果引用，用于后续重建
-			const oldResults = useProofreadStore.getState().results[chapterId] || [];
+			const oldResults = useProofreadStore.getState().results[proofreadResultKey(currentNovelId, chapterId)] || [];
 
 			const success = mergeParagraphs(
 			chapterId,
@@ -709,7 +828,7 @@ export function ProofreadPanel() {
 				addToast("error", "段落合并失败");
 			}
 		},
-		[mergeParagraphs, checkSingleLine, setResults, addToast],
+		[mergeParagraphs, checkSingleLine, setResults, addToast, currentNovelId],
 	);
 
 	/** 拒绝段落合并建议（标记为已处理） */
@@ -906,6 +1025,21 @@ export function ProofreadPanel() {
 						</IconButton>
 						<IconButton
 							size="sm"
+							label="整章快照回滚"
+							onClick={() => void handleOpenSnapshots()}
+						>
+							<Icons.history size={15} />
+						</IconButton>
+						<IconButton
+							size="sm"
+							label="导出校对报告"
+							onClick={() => setShowExportMenu(true)}
+							disabled={totalErrorCount === 0}
+						>
+							<Icons.download size={15} />
+						</IconButton>
+						<IconButton
+							size="sm"
 							label="词典管理"
 							onClick={() => setShowIgnoredWordsModal(true)}
 						>
@@ -946,6 +1080,92 @@ export function ProofreadPanel() {
 					</div>
 				)}
 			</div>
+
+			{/* 校对报告导出：选择文件格式 */}
+			<Dialog
+				open={showExportMenu}
+				onClose={() => setShowExportMenu(false)}
+				title="导出校对报告"
+				icon={<Icons.download size={16} />}
+				size="sm"
+			>
+				<div className="proof-export-options">
+					<button
+						type="button"
+						className="proof-export-option"
+						onClick={() => {
+							setShowExportMenu(false);
+							void handleExportReport("md");
+						}}
+					>
+						<Icons.fileText size={18} />
+						<span>
+							<strong>Markdown 报告</strong>
+							<small>适合阅读与交付，含错误分布与问题清单</small>
+						</span>
+					</button>
+					<button
+						type="button"
+						className="proof-export-option"
+						onClick={() => {
+							setShowExportMenu(false);
+							void handleExportReport("csv");
+						}}
+					>
+						<Icons.list size={18} />
+						<span>
+							<strong>CSV 表格</strong>
+							<small>可导入 Excel 做统计与批量核对</small>
+						</span>
+					</button>
+				</div>
+			</Dialog>
+
+			{/* 整章快照回滚 */}
+			<Dialog
+				open={showSnapshotsModal}
+				onClose={() => setShowSnapshotsModal(false)}
+				title="整章快照回滚"
+				icon={<Icons.history size={16} />}
+				size="md"
+			>
+				{snapshots.length === 0 ? (
+					<p className="proof-snapshot-empty">
+						当前章节还没有快照。采纳第一条修订时会自动保存一份修订前快照。
+					</p>
+				) : (
+					<ul className="proof-snapshot-list">
+						{snapshots.map((snapshot) => (
+							<li key={snapshot.id} className="proof-snapshot-item">
+								<div className="proof-snapshot-info">
+									<strong>{snapshot.chapterTitle}</strong>
+									<small>
+										{new Date(snapshot.createdAt).toLocaleString("zh-CN", { hour12: false })}
+										{snapshot.errorCount > 0 ? ` · 覆盖 ${snapshot.errorCount} 处问题` : ""}
+									</small>
+								</div>
+								<div className="proof-snapshot-actions">
+									<button
+										type="button"
+										className="ui-btn ui-btn--sm ui-btn--outline"
+										onClick={() => void handleRestoreSnapshot(snapshot)}
+									>
+										回滚
+									</button>
+									<button
+										type="button"
+										className="ui-btn ui-btn--sm ui-btn--ghost"
+										aria-label="删除快照"
+										onClick={() => void handleDeleteSnapshot(snapshot.id)}
+									>
+										<Icons.trash2 size={14} />
+									</button>
+								</div>
+							</li>
+						))}
+					</ul>
+				)}
+			</Dialog>
 
 			{/* 忽略单词管理弹窗 */}
 			{showIgnoredWordsModal && (

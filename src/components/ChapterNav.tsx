@@ -78,6 +78,13 @@ const ChapterItem = forwardRef<HTMLButtonElement, {
 						role="button"
 						tabIndex={0}
 						aria-label="AI 推荐章节名"
+						onKeyDown={(e) => {
+							if (e.key === "Enter" || e.key === " ") {
+								e.preventDefault();
+								e.stopPropagation();
+								onSuggestTitle?.();
+							}
+						}}
 					>
 						<Icons.sparkle size={13} />
 					</span>

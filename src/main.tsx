@@ -4,6 +4,9 @@ import ReactDOM from "react-dom/client";
 import "./styles/index.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { preloadSecureStorage } from "./utils/secureStorage";
+import { installGlobalErrorHandler } from "./utils/globalErrorHandler";
+
+installGlobalErrorHandler();
 
 // 渲染前预热安全存储缓存：store 模块顶层（如 configStore 的 tts-api-key）
 // 会同步调用 secureStorageGet，必须等加密数据解密入缓存后再加载 App，

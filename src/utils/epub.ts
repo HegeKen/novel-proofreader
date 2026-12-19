@@ -3,6 +3,9 @@
 // ============================================================
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 
+/** EPUB 解压后的总体积上限（防 zip bomb） */
+const MAX_EPUB_UNCOMPRESSED_BYTES = 400 * 1024 * 1024;
+
 /** 解析 EPUB 的结果 */
 interface ParsedEpub {
 	title?: string;
@@ -106,6 +109,14 @@ function extractXhtmlText(html: string): string {
 export function parseEpub(buffer: ArrayBuffer): ParsedEpub {
 	const files = unzipSync(new Uint8Array(buffer));
 
+	// 解压体积保护：高压缩比 EPUB 可能是 zip bomb，解压后会撑爆内存
+	const totalBytes = Object.values(files).reduce((sum, data) => sum + data.length, 0);
+	if (totalBytes > MAX_EPUB_UNCOMPRESSED_BYTES) {
+		throw new Error(
+			`EPUB 解压后体积过大（${Math.round(totalBytes / 1024 / 1024)}MB），已中止解析`,
+		);
+	}
+
 	const readText = (path: string): string | null => {
 		const data = files[normalizeZipPath(path)];
 		return data ? strFromU8(data) : null;
@@ -145,10 +156,13 @@ export function parseEpub(buffer: ArrayBuffer): ParsedEpub {
 		});
 	}
 
-	// 3. 兜底：无 spine 时按路径排序收集所有 XHTML/HTML
+	// 3. 兜底：无 spine 时按路径排序收集所有 XHTML/HTML，
+	//    但排除导航页/目录页/封面页，避免把目录当正文导入
 	if (spineHrefs.length === 0) {
+		const NON_CONTENT_PATTERN = /(^|\/)(nav|toc|contents?|cover|titlepage|copyright)(\.[^/]*)?$/i;
 		spineHrefs = Object.keys(files)
 			.filter((p) => /\.(xhtml|html)$/i.test(p))
+			.filter((p) => !NON_CONTENT_PATTERN.test(normalizeZipPath(p)))
 			.sort();
 	}
 

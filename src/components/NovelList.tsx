@@ -19,7 +19,7 @@ import { decodeTextBuffer } from "../utils/decodeText";
 import { prepareNovelText } from "../utils/language";
 import { parseEpub, buildEpub } from "../utils/epub";
 import { logger } from "../utils/logger";
-import { formatTextSize, formatDateTime } from "../utils/formatters";
+import { formatTextSize, formatFileSize, formatDateTime } from "../utils/formatters";
 import { EmptyState } from "./EmptyState";
 import { Icons } from "./Icons";import { ConfirmModal } from "./config/ConfirmModal";
 import { requestServerSelection } from "../stores/filePickerStore";
@@ -38,6 +38,20 @@ interface UpdatePreview {
 	newFullText: string;
 	newChapters: Chapter[];
 	diff: ReturnType<typeof computeChapterDiff>;
+}
+
+/** 单本小说导入体积上限（超大文件同步解析会长时间阻塞界面） */
+const MAX_IMPORT_BYTES = 200 * 1024 * 1024;
+
+/** 生成不重名的书名：重名时追加序号，避免同名导入覆盖已有小说正文 */
+function uniqueNovelName(baseName: string): string {
+	const existing = new Set(useNovelStore.getState().novels.map((n) => n.name));
+	if (!existing.has(baseName)) return baseName;
+	for (let i = 2; i < 1000; i++) {
+		const candidate = `${baseName} (${i})`;
+		if (!existing.has(candidate)) return candidate;
+	}
+	return `${baseName} (${Date.now()})`;
 }
 
 export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}) {
@@ -91,7 +105,11 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		const parsed = await parseNovelFile(fileName, buffer, isEpub);
 		if (!parsed) return;
 		const text = parsed.text;
-		const novelName = parsed.novelName;
+		// 书名即存储键：重名会覆盖已有小说的正文，这里自动追加序号
+		const novelName = uniqueNovelName(parsed.novelName);
+		if (novelName !== parsed.novelName) {
+			useUIStore.getState().showToast(`已存在同名小说，本次导入保存为「${novelName}」`, "info");
+		}
 		const novel: Novel = {
 			id: `novel-${Date.now()}`,
 			name: novelName,
@@ -102,11 +120,17 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		};
 		addNovel(novel);
 
-		// 保存小说到 storage
-		await saveNovelToStorage(`${novel.name}.txt`, text);
+		// 保存小说到 storage（失败必须提示，否则用户会以为已保存）
+		const savedToFs = await saveNovelToStorage(`${novel.name}.txt`, text);
+		if (!savedToFs) {
+			useUIStore.getState().showToast(`保存《${novel.name}》失败，请检查磁盘空间或存储权限`, "error");
+		}
 
 		// 同步到 IndexedDB（Web 端全文持久化依赖 IndexedDB，Tauri 端作为防丢失兜底）
-		await saveNovelText(getNovelStorageKey(novel.name), text);
+		const savedToIdb = await saveNovelText(getNovelStorageKey(novel.name), text);
+		if (!savedToIdb) {
+			useUIStore.getState().showToast(`写入本地数据库《${novel.name}》失败，刷新后可能丢失`, "error");
+		}
 
 		// 为新小说创建角色模板文件
 		await createCharacterTemplate(novel.name);
@@ -123,6 +147,15 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		input.onchange = async (e) => {
 			const file = (e.target as HTMLInputElement).files?.[0];
 			if (!file) return;
+			// 超大文件同步解析会长时间冻结界面，先拦截并给出明确提示
+			if (file.size > MAX_IMPORT_BYTES) {
+				useUIStore.getState().showToast(
+					`文件过大（${formatFileSize(file.size)}），单本上限 ${formatFileSize(MAX_IMPORT_BYTES)}`,
+					"error",
+				);
+				return;
+			}
+			useUIStore.getState().showToast("正在导入，请稍候…", "info");
 			const buffer = await file.arrayBuffer();
 			await importNovelData(file.name, buffer, file.name.toLowerCase().endsWith(".epub"));
 		};
@@ -139,6 +172,13 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 			const path = typeof selected === "string" ? selected : null;
 			if (!path) return;
 			const buffer = await readServerFile(path);
+			if (buffer.byteLength > MAX_IMPORT_BYTES) {
+				useUIStore.getState().showToast(
+					`文件过大（${formatFileSize(buffer.byteLength)}），单本上限 ${formatFileSize(MAX_IMPORT_BYTES)}`,
+					"error",
+				);
+				return;
+			}
 			const fileName = path.split(/[\\/]/).pop() || "novel.txt";
 			await importNovelData(fileName, buffer, fileName.toLowerCase().endsWith(".epub"));
 		} catch (err) {
@@ -495,6 +535,15 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 							key={novel.id}
 							className={`novel-card${currentNovelId === novel.id ? " is-active" : ""}`}
 							onClick={() => handleSelect(novel)}
+							role="button"
+							tabIndex={0}
+							aria-current={currentNovelId === novel.id ? "true" : undefined}
+							onKeyDown={(e) => {
+								if (e.key === "Enter" || e.key === " ") {
+									e.preventDefault();
+									handleSelect(novel);
+								}
+							}}
 						>
 							{novel.cover && (
 								<img className="novel-card-cover" src={novel.cover} alt="" />

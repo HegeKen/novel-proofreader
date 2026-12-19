@@ -66,10 +66,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-
-      - name: Install Android targets
-        run: |
-          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          targets: aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
       - name: Setup Java for Android
         uses: actions/setup-java@v6
@@ -94,7 +91,8 @@ jobs:
       - name: Install Android Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y openjdk-17-jdk libc6-dev libstdc++-10-dev
+          # JDK 由 setup-java 提供，无需再装 openjdk
+          sudo apt-get install -y libc6-dev libstdc++-10-dev
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -161,9 +159,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-
-      - name: Install target
-        run: rustup target add x86_64-unknown-linux-gnu
+          targets: x86_64-unknown-linux-gnu
 
       - name: Install Linux dependencies
         run: |

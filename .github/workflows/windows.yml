@@ -54,11 +54,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+          targets: ${{ matrix.target }}
 
-      - name: Install Windows targets and tools
-        run: |
-          rustup target add ${{ matrix.target }}
-          choco install nuget.commandline
+      - name: Install Windows tools (NuGet)
+        run: choco install nuget.commandline
         shell: powershell
 
       - name: Install frontend dependencies
@@ -141,11 +140,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+          targets: ${{ matrix.target }}
 
-      - name: Install Windows targets and tools
-        run: |
-          rustup target add ${{ matrix.target }}
-          choco install nuget.commandline cmake -y
+      - name: Install Windows tools (NuGet / cmake)
+        run: choco install nuget.commandline cmake -y
         shell: powershell
 
       - name: Install frontend dependencies

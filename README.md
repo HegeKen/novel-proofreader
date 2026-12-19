@@ -29,10 +29,14 @@
 - 🗂️ **数据管理** — 独立的「数据管理」Tab，支持单独处理每本小说的关联数据（角色、关系、世界观），保留清除所有数据功能
 - 🔄 **重新断章** — 章节列表头部一键重新识别章节标题并分割小说，解决特殊格式章节识别问题
 - 🚀 **首次启动引导** — 新用户首次打开自动弹出三选一快速上手：配置云端 API / 连接 Ollama / 下载内置模型
+- 🎧 **有声书制作** — AI 智能切分与角色识别、批量配音、环境音混音，支持导出 FCP 7 XML 剪辑工程（Premiere / 达芬奇可直接导入）
+- 🔊 **音效库** — 内置 sounddino 音效库，按情绪自动匹配并叠加环境音，支持本地音效目录管理
+- 📅 **小说大事记** — 按时间线管理全书事件与角色大事件，便于梳理剧情脉络
+- 🖥️ **多端同步** — 局域网母本/从端直连同步角色、音色、配音编排与角色扮演记录（macOS / Android）
 
 ## 📦 平台与构建版本支持矩阵
 
-> **本地情感分析入口：设置 → 情感分析**（独立标签页）。阅读模式下打开「语音设置」→「情感分析 → 配置」也可直接跳转。
+> **本地情感分析入口：设置 → 语音朗读**（情感分析配置已并入该标签页）。阅读模式下打开「语音设置」→「情感分析 → 配置」也可直接跳转。
 >
 > 「正常版」= 默认发布构建（`pnpm tauri build`）；「LLM cmake 版」= 额外启用 Rust 原生 llama.cpp 推理（`pnpm tauri build -- --features local-llm`，编译需要 cmake 与 C++ 工具链）。
 
@@ -124,6 +128,10 @@
 **导入/导出**
 - 支持角色数据完整导入/导出，包含角色信息、关系数据、排序顺序、忽略名单等
 
+**小说大事记**
+- 记录并管理全书关键事件与角色大事件，按时间线展示
+- 角色卡片内的大事件时间线支持展开/闭合，标题显示事件数量
+
 ### 🎭 AI 角色扮演
 - **沉浸式对话**：与小说中的任意角色进行对话，角色言行严格贴合原著设定
 - **智能上下文**：自动注入角色人物小传、人际关系、世界观设定与当前剧情位置，让扮演更加真实
@@ -156,7 +164,7 @@
 
 #### 本地情感分析（RoBERTa，离线）
 
-如果希望朗读标注完全离线、零调用成本，可在「设置 → 情感分析」打开「使用本地情感模型（离线）」，并下载约 390MB 的模型文件。
+如果希望朗读标注完全离线、零调用成本，可在「设置 → 语音朗读 → 情感分析」打开「使用本地情感模型（离线）」，并下载约 390MB 的模型文件。
 
 - 模型：[liudev/roberta-multilabel-28-3-classes](https://huggingface.co/liudev/roberta-multilabel-28-3-classes)，中文 RoBERTa（BERT 架构，102M 参数），输出 28 种细粒度情绪 + 3 种情感基调（positive / negative / neutral）。
 - 推理：由 Rust 侧使用 [candle](https://github.com/huggingface/candle) 直接加载 safetensors 并在 CPU 上推理，不依赖 Python、ONNX Runtime 或任何云端服务。
@@ -176,7 +184,7 @@
    - [`config.json`](https://huggingface.co/liudev/roberta-multilabel-28-3-classes/resolve/main/config.json)
    - [`tokenizer.json`](https://huggingface.co/liudev/roberta-multilabel-28-3-classes/resolve/main/tokenizer.json)
    - [`model.safetensors`](https://huggingface.co/liudev/roberta-multilabel-28-3-classes/resolve/main/model.safetensors)（约 390MB）
-3. 打开「设置 → 情感分析」，点击 **「导入本地模型」**，选择该目录。
+3. 打开「设置 → 语音朗读 → 情感分析」，点击 **「导入本地模型」**，选择该目录。
 4. 应用会校验文件并复制到应用模型目录（约需 390MB 空闲空间）；导入完成后即可离线使用，源目录可以删除。
 
 > 也可以直接用 `hf download liudev/roberta-multilabel-28-3-classes --local-dir ~/Downloads/roberta-emotion` 下载全部文件，再在应用中选择该目录。镜像站可用 `HF_ENDPOINT=https://hf-mirror.com`。
@@ -229,6 +237,13 @@
 macOS 不允许应用自动申请或自动授予「完全磁盘访问权限」。如需从下载、桌面等受保护目录直接读取模型，可在「设置 → 数据管理 → macOS 完全磁盘访问权限」点击「打开系统设置」，在「隐私与安全性 → 完全磁盘访问权限」中点击「+」添加 `Proof Reader` 并开启开关。
 
 > 模型已放入应用数据目录时无需该权限。应用更新后如签名变化导致权限失效，需要重新添加。
+
+### 🎧 有声书与音效库
+- **AI 智能切分**：整章自动切分为配音片段并识别说话角色；分块请求携带上文衔接，AI 丢句自动回退本地切分
+- **角色匹配与批量配音**：片段按角色匹配音色批量生成，支持补充情绪语调标注、断点续跑，连续限流自动暂停
+- **音频合并与停顿规则**：相邻同角色短片段自动合并，不同角色/同角色连续朗读采用两档停顿，语流更自然
+- **环境音混音**：内置音效库按情绪自动匹配叠加，支持本地音效目录管理与混音参数调节
+- **剪辑工程导出**：一键导出 FCP 7 XML 剪辑工程（含全部媒体的单个 ZIP），可直接导入 Premiere Pro / DaVinci Resolve 继续后期制作
 
 ### 🚫 敏感词替换系统
 - 支持管理敏感词替换规则，规避 TTS 大模型敏感词拒绝生成的问题
@@ -288,6 +303,7 @@ macOS 不允许应用自动申请或自动授予「完全磁盘访问权限」�
 
 ### 🗂️ 数据管理
 - **小说列表**：展示所有已导入的小说，显示名称、章节数和角色数
+- **多端同步**：母本临时开启局域网服务并显示地址与配对码，从端输入后拉取覆盖；同步角色/音色、Base TTS 参考音频、配音编排与音频、角色扮演聊天记录（macOS / Android）
 - **单小说数据清除**：清除指定小说的角色、关系、世界观等关联数据（保留小说本身）
 - **单小说删除**：删除小说及其所有关联数据
 - **清除所有数据**：危险操作，清除所有小说和配置数据，需二次确认
@@ -305,14 +321,14 @@ macOS 不允许应用自动申请或自动授予「完全磁盘访问权限」�
 | 前端 | React 19 + TypeScript（严格模式） |
 | 构建 | Vite 8 |
 | 状态管理 | Zustand 5（persist 中间件） |
-| 样式 | Tailwind CSS 4 + CSS Variables（Apple Liquid Glass 设计系统） |
+| 样式 | Tailwind CSS 4 + 分层 CSS（design-tokens 令牌单一来源 + ui 原语，深浅双主题） |
 | 图标 | Lucide React |
 | 本地推理 | llama-cpp-2 0.1（可选 feature，Metal GPU 加速） |
 | HTTP 客户端 | reqwest 0.12（rustls-tls，跨平台无 OpenSSL 依赖） |
 | 电子书 | fflate（EPUB 解析与生成） |
 | 中文处理 | chinese-conv（简繁转换） |
 | 测试 | Vitest 4 + Testing Library |
-| 工具库 | 安全存储（AES-GCM）、类型守卫、统一错误处理工具 |
+| 工具库 | 安全存储（AES-GCM）、全局异常处理、日志系统 |
 
 ## 项目结构
 
@@ -320,13 +336,12 @@ macOS 不允许应用自动申请或自动授予「完全磁盘访问权限」�
 novel-proofreader/
 ├── src/                              # React 前端
 │   ├── components/
-│   │   ├── App.tsx                   # 主布局（左右三栏 + 移动端 Tab）
 │   │   ├── HomePage.tsx              # 主页（更新日志、版本检测、多平台下载）
 │   │   ├── ReaderPanel.tsx           # 左侧阅读区
 │   │   ├── ChapterNav.tsx            # 章节导航栏（支持分卷折叠）
 │   │   ├── ProofreadPanel.tsx        # 右侧校对区
 │   │   ├── ProofreadQueuePanel.tsx   # 校对任务队列
-│   │   ├── TaskPanel.tsx             # 剧本转换面板
+│   │   ├── ScriptPanel.tsx           # 剧本转换面板
 │   │   ├── ConfigModal.tsx           # 设置弹窗（5 个标签页）
 │   │   ├── LocalModelSettings.tsx    # 本地服务 / 内置模型配置面板
 │   │   ├── FirstRunGuideModal.tsx    # 首次启动引导（三选一快速上手）
@@ -344,13 +359,22 @@ novel-proofreader/
 │   │   ├── DiffModal.tsx             # 双文本对比弹窗
 │   │   ├── CJKVariantsModal.tsx      # 变体字/半角全角检查弹窗
 │   │   ├── PeakHourBanner.tsx        # AI 高峰时段提示横幅
+│   │   ├── AudiobookPanel.tsx        # 有声书章节配音编排面板
+│   │   ├── AudiobookDraftModal.tsx   # 有声书草稿管理弹窗
+│   │   ├── AudiobookAmbienceModal.tsx # 有声书环境音配置弹窗
+│   │   ├── SfxLibraryBar.tsx         # 音效库状态条
+│   │   ├── SfxSourcePanel.tsx        # 音效源面板
+│   │   ├── SfxLibraryManagerModal.tsx # 音效库管理弹窗
+│   │   ├── AudioPlayer.tsx           # 通用音频播放器
+│   │   ├── ModelLoadPromptModal.tsx  # 模型加载确认弹窗
+│   │   ├── ServerFilePickerModal.tsx # 服务器目录导入弹窗（Web 端）
 │   │   ├── Modal.tsx                 # 通用弹窗
 │   │   ├── ErrorBoundary.tsx         # 全局错误边界
 │   │   ├── EmptyState.tsx            # 空状态占位
 │   │   ├── Toast.tsx                 # Toast 消息提示组件
 │   │   ├── Select.tsx                # 自定义下拉选择组件
 │   │   ├── AutoResizeTextarea.tsx    # 自适应文本框
-│   │   └── Icons.tsx                 # Lucide 图标统一封装
+│   │   ├── Icons.tsx                 # Lucide 图标统一封装
 │   │   └── config/                   # 设置弹窗子面板
 │   │       ├── AITestSection.tsx     # AI 连接测试
 │   │       ├── BalanceSection.tsx    # 账户余额查询
@@ -363,10 +387,10 @@ novel-proofreader/
 │   │       ├── VoiceDesignTTSConfigSection.tsx # VoiceDesign 配置
 │   │       ├── ExternalTTSConfigSection.tsx # 外部 OpenAI 兼容 TTS 配置
 │   │       ├── LocalEmotionConfigSection.tsx # 本地情感分析模型配置
+│   │       ├── LocalSyncSection.tsx   # 多端同步配置（母本/从端）
 │   │       └── ConfirmModal.tsx      # 确认弹窗
 │   ├── hooks/
 │   │   ├── useAICheck.ts             # AI 校对逻辑（断点续校、批量操作）
-│   │   ├── useScriptTask.ts          # 剧本转换逻辑
 │   │   ├── useTTS.ts                 # TTS 情感朗读
 │   │   ├── useChapterTitleSuggestion.ts  # AI 章节名推荐
 │   │   ├── useReadingProgress.ts     # 阅读进度管理
@@ -374,9 +398,9 @@ novel-proofreader/
 │   │   ├── useElapsedTime.ts         # 耗时统计
 │   │   ├── useAutoResizeTextarea.ts  # 自适应文本框
 │   │   ├── useMobile.ts              # 移动端状态管理
-│   │   └── useSwipeGesture.ts        # 移动端滑动手势
+│   │   ├── useSwipeGesture.ts        # 移动端滑动手势
+│   │   └── useCopyToClipboard.ts     # 复制到剪贴板
 │   ├── stores/
-│   │   ├── appStore.ts               # 全局状态聚合入口
 │   │   ├── novelStore.ts             # 小说/章节状态
 │   │   ├── characterStore.ts         # 角色状态
 │   │   ├── roleplayStore.ts          # 角色扮演会话状态
@@ -387,6 +411,11 @@ novel-proofreader/
 │   │   ├── proofreadStore.ts         # 校对结果状态
 │   │   ├── proofreadMetaStore.ts     # 校对元数据 + 词典（忽略词/替换词）
 │   │   ├── appMetaStore.ts           # 应用元数据
+│   │   ├── audiobookStore.ts         # 有声书编排状态
+│   │   ├── ttsStore.ts               # TTS 播放状态
+│   │   ├── readingProgressStore.ts   # 阅读进度状态
+│   │   ├── modelLoadPromptStore.ts   # 模型加载弹窗状态
+│   │   ├── filePickerStore.ts        # 文件选择器状态（Web 端）
 │   │   └── wordReplacementStore.ts   # 敏感词替换状态
 │   ├── types/
 │   │   └── index.ts                  # TypeScript 类型定义
@@ -411,21 +440,26 @@ novel-proofreader/
 │   │   ├── punctuationCheck.ts       # 标点符号检查
 │   │   ├── scriptMarkdown.ts         # 剧本 Markdown 解析
 │   │   ├── formatters.tsx            # 格式化工具
-│   │   ├── errorHandler.ts           # 错误处理工具
-│   │   ├── scrollUtils.ts            # 滚动工具
+│   │   ├── globalErrorHandler.ts     # 全局异常捕获与提示
 │   │   ├── mobile.ts                 # 移动端判断函数
 │   │   ├── notifications.ts          # 系统通知
 │   │   ├── androidService.ts         # Android 服务
-│   │   ├── typeGuards.ts             # 类型守卫
 │   │   ├── characterRoles.ts         # 角色类型中文映射
 │   │   ├── id.ts                     # ID 生成
 │   │   ├── emotionAnalysis.ts        # 情感标签映射 / 引号切分 / 说话人规则
 │   │   ├── localEmotion.ts           # 本地情感模型调用（Rust 命令）
 │   │   ├── localEmotionAnalysis.ts   # 离线段落情感分析
-│   │   ├── localTts.ts               # 本地 TTS 调用
+│   │   ├── localEndpoint.ts          # 本地服务端点规范化
+│   │   ├── localSync.ts              # 多端同步（局域网母本/从端）
+│   │   ├── modelLoadGate.ts          # 内置模型加载门控
+│   │   ├── audiobook.ts              # 有声书切分与片段合并
+│   │   ├── audiobookProjectExport.ts # FCP 7 XML 剪辑工程导出
+│   │   ├── sfxLibrary.ts             # 音效库检索与情绪匹配
+│   │   ├── proofreadPipeline.ts      # 校对管线编排
+│   │   ├── proofreadReport.ts        # 校对报告导出（MD/CSV）
+│   │   ├── appBackup.ts              # 数据备份导出与回滚
 │   │   └── urlParams.ts              # URL 参数解析
-│   ├── App.css                       # 全局样式（CSS Variables + 组件样式）
-│   ├── App.tsx                       # Tauri 入口组件（路由/全局布局）
+│   ├── App.tsx                       # 主布局（左右三栏 + 移动端 Tab）
 │   ├── main.tsx                      # 应用入口文件
 │   └── vite-env.d.ts                 # Vite 类型声明
 ├── src-tauri/                        # Tauri Rust 后端
