@@ -18,7 +18,7 @@ jobs:
     name: 前端检查（typecheck / lint / test）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v6
         with:
@@ -26,7 +26,7 @@ jobs:
           # pnpm 9 只从 package.json 读取会导致 frozen 安装报 ERR_PNPM_LOCKFILE_CONFIG_MISMATCH
           version: 12.18.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -47,7 +47,7 @@ jobs:
     name: Rust 编译检查
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
