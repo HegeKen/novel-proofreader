@@ -7,14 +7,15 @@ import { Icons } from "./Icons";
 import { Dialog, Select, Button, IconButton, Input, Field, Checkbox } from "./ui";
 import { CharacterAvatar } from "./CharacterAvatar";
 import { ConfirmModal } from "./config/ConfirmModal";
-import { sendChatCompletion, extractJSON, buildRequestConfig, RELATIONSHIP_GRAPH_LAYOUT_SYSTEM_PROMPT } from "../utils/aiClient";
+import { sendChatCompletion, extractJSON, buildRequestConfig, RELATIONSHIP_GRAPH_LAYOUT_SYSTEM_PROMPT, RELATIONSHIP_GRAPH_RELATION_SYSTEM_PROMPT } from "../utils/aiClient";
 import type { ChatMessage } from "../utils/aiClient";
 import { generateId } from "../utils/id";
 import { RELATION_TYPE_OPTIONS, makeRelationPairKey } from "../utils/characterRoles";
-import { useElapsedTime } from "../hooks/useElapsedTime";
+import { useElapsedBetween } from "../hooks/useElapsedTime";
+import { useRelationshipAITask, startGraphAITask, finishGraphAITask } from "../hooks/useRelationshipAITask";
 import { sendTaskNotification } from "../utils/notifications";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
-import { logger } from "../utils/logger";
+import { logger, clipForLog } from "../utils/logger";
 
 interface RelationshipGraphProps {
 	novelId: string;
@@ -38,6 +39,9 @@ export interface RelationshipGraphAIState {
 	generateElapsed: number;
 	mergeElapsed: number;
 	drawElapsed: number;
+	generateError: string | null;
+	mergeError: string | null;
+	drawError: string | null;
 }
 
 // 外部可调用的 AI 操作句柄（按钮渲染在父组件时通过 ref 调用）
@@ -45,6 +49,42 @@ export interface RelationshipGraphHandle {
 	generateRelationships: () => void;
 	mergeRelationships: () => void;
 	aiDrawNodePositions: () => void;
+}
+
+// AI 返回的字段可能是字符串、数组、null 或缺失，统一归一为字符串数组
+function toStringArray(value: unknown): string[] {
+	if (Array.isArray(value)) {
+		return value
+			.filter((v): v is string => typeof v === "string")
+			.map((v) => v.trim())
+			.filter(Boolean);
+	}
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		return trimmed ? [trimmed] : [];
+	}
+	return [];
+}
+
+const RELATION_TYPE_VALUE_SET = new Set<string>(RELATION_TYPE_OPTIONS.map((o) => o.value));
+const RELATION_TYPE_LABEL_MAP = new Map<string, RelationType>(RELATION_TYPE_OPTIONS.map((o) => [o.label, o.value]));
+
+// 将 AI 返回的关系类型归一为合法的 RelationType；无法识别的类型保留为自定义关系描述
+function normalizeRelationTypes(value: unknown): { types: RelationType[]; customTypes: string[] } {
+	const types: RelationType[] = [];
+	const customTypes: string[] = [];
+	for (const raw of toStringArray(value)) {
+		const mapped = RELATION_TYPE_VALUE_SET.has(raw) ? (raw as RelationType) : RELATION_TYPE_LABEL_MAP.get(raw);
+		if (mapped) {
+			if (!types.includes(mapped)) types.push(mapped);
+		} else if (!customTypes.includes(raw)) {
+			customTypes.push(raw);
+		}
+	}
+	if (customTypes.length > 0 && types.length === 0) {
+		types.push("other");
+	}
+	return { types, customTypes };
 }
 
 interface GraphNode {
@@ -94,14 +134,27 @@ export const RelationshipGraph = forwardRef<RelationshipGraphHandle, Relationshi
 	}>({ show: false, message: "", onConfirm: () => {} });
 
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
-	const [isGeneratingRelationships, setIsGeneratingRelationships] = useState(false);
-	const [isMergingRelationships, setIsMergingRelationships] = useState(false);
-	const [isDrawingNodePositions, setIsDrawingNodePositions] = useState(false);
-	// 关系生成/梳理已耗时（进行中动态更新）
-	const generateElapsed = useElapsedTime(isGeneratingRelationships);
-	const mergeElapsed = useElapsedTime(isMergingRelationships);
-	// AI 绘制节点位置已耗时（进行中动态更新）
-	const drawElapsed = useElapsedTime(isDrawingNodePositions);
+	// 关系图谱 AI 任务状态由模块级追踪器提供，组件卸载重挂后仍可恢复
+	const graphAITask = useRelationshipAITask();
+	const isGeneratingRelationships = graphAITask?.kind === "generate" && graphAITask.endedAt === null;
+	const isMergingRelationships = graphAITask?.kind === "merge" && graphAITask.endedAt === null;
+	const isDrawingNodePositions = graphAITask?.kind === "layout" && graphAITask.endedAt === null;
+	const generateError = graphAITask?.kind === "generate" ? graphAITask.error : null;
+	const mergeError = graphAITask?.kind === "merge" ? graphAITask.error : null;
+	const drawError = graphAITask?.kind === "layout" ? graphAITask.error : null;
+	// 关系生成/梳理/绘制已耗时（进行中动态更新，结束后保留最终值）
+	const generateElapsed = useElapsedBetween(
+		graphAITask?.kind === "generate" ? graphAITask.startedAt : null,
+		graphAITask?.kind === "generate" ? graphAITask.endedAt : null,
+	);
+	const mergeElapsed = useElapsedBetween(
+		graphAITask?.kind === "merge" ? graphAITask.startedAt : null,
+		graphAITask?.kind === "merge" ? graphAITask.endedAt : null,
+	);
+	const drawElapsed = useElapsedBetween(
+		graphAITask?.kind === "layout" ? graphAITask.startedAt : null,
+		graphAITask?.kind === "layout" ? graphAITask.endedAt : null,
+	);
 
 	const [relationForm, setRelationForm] = useState<{
 		sourceId: string;
@@ -708,7 +761,9 @@ export const RelationshipGraph = forwardRef<RelationshipGraphHandle, Relationshi
 			return;
 		}
 
-		setIsGeneratingRelationships(true);
+		const taskStartedAt = startGraphAITask("generate");
+		let taskError: string | null = null;
+		let aiResponse = "";
 		try {
 			const charsInfo = characters.map(c => ({
 				id: c.id,
@@ -744,16 +799,16 @@ ${existingRelationships.length > 0 ? JSON.stringify(existingRelationships, null,
 请根据以上角色信息，分析他们之间应该存在的关系，输出JSON数组。如果角色之间没有明确的关联，不要强行建立关系。`;
 
 			const messages: ChatMessage[] = [
-				{ role: "system", content: RELATIONSHIP_GRAPH_LAYOUT_SYSTEM_PROMPT },
+				{ role: "system", content: RELATIONSHIP_GRAPH_RELATION_SYSTEM_PROMPT },
 				{ role: "user", content: userPrompt },
 			];
 
 			const config = buildRequestConfig(aiConfig);
 
-			const response = await sendChatCompletion(messages, config);
+			aiResponse = await sendChatCompletion(messages, config);
 
 			// 解析JSON
-			const parsed = extractJSON(response) as Array<{
+			const parsed = extractJSON(aiResponse) as Array<{
 				sourceName: string;
 				targetName: string;
 				relationType: string[];
@@ -777,28 +832,37 @@ ${existingRelationships.length > 0 ? JSON.stringify(existingRelationships, null,
 			}> = {};
 
 			for (const rel of parsed) {
-				const key = makeRelationPairKey(rel.sourceName, rel.targetName);
+				if (typeof rel?.sourceName !== "string" || typeof rel?.targetName !== "string") continue;
+				const sourceName = rel.sourceName.trim();
+				const targetName = rel.targetName.trim();
+				if (!sourceName || !targetName) continue;
+				const normalized = normalizeRelationTypes(rel.relationType);
+				const relationTypes = normalized.types;
+				const normalizedCustomType = rel.customRelationType || normalized.customTypes.join("、");
+				const sourceNicks = toStringArray(rel.sourceNickname);
+				const targetNicks = toStringArray(rel.targetNickname);
+				const key = makeRelationPairKey(sourceName, targetName);
 				if (!mergedRelations[key]) {
 					mergedRelations[key] = {
-						sourceName: rel.sourceName,
-						targetName: rel.targetName,
-						relationType: [...rel.relationType],
-						customRelationType: rel.customRelationType,
-						sourceNickname: [...rel.sourceNickname],
-						targetNickname: [...rel.targetNickname],
+						sourceName,
+						targetName,
+						relationType: relationTypes,
+						customRelationType: normalizedCustomType,
+						sourceNickname: sourceNicks,
+						targetNickname: targetNicks,
 					};
 				} else {
 					const existing = mergedRelations[key];
 					const existingRelationTypes = new Set(existing.relationType);
-					const newTypes = rel.relationType.filter(t => !existingRelationTypes.has(t));
+					const newTypes = relationTypes.filter(t => !existingRelationTypes.has(t));
 					existing.relationType = [...existing.relationType, ...newTypes];
 
 					const existingSourceNicknames = new Set(existing.sourceNickname);
-					const newSourceNicks = rel.sourceNickname.filter(n => !existingSourceNicknames.has(n));
+					const newSourceNicks = sourceNicks.filter(n => !existingSourceNicknames.has(n));
 					existing.sourceNickname = [...existing.sourceNickname, ...newSourceNicks];
 
 					const existingTargetNicknames = new Set(existing.targetNickname);
-					const newTargetNicks = rel.targetNickname.filter(n => !existingTargetNicknames.has(n));
+					const newTargetNicks = targetNicks.filter(n => !existingTargetNicknames.has(n));
 					existing.targetNickname = [...existing.targetNickname, ...newTargetNicks];
 
 					if (rel.customRelationType && !existing.customRelationType) {
@@ -817,15 +881,17 @@ ${existingRelationships.length > 0 ? JSON.stringify(existingRelationships, null,
 				if (existing) {
 					const existingRelationTypes = new Set<string>(existing.relationType || []);
 					const newTypes = rel.relationType.filter(t => !existingRelationTypes.has(t)) as RelationType[];
-					const newSourceNicknames = rel.sourceNickname.filter(n => !existing.sourceNickname.includes(n));
-					const newTargetNicknames = rel.targetNickname.filter(n => !existing.targetNickname.includes(n));
+					const existingSourceNicknames = existing.sourceNickname ?? [];
+					const existingTargetNicknames = existing.targetNickname ?? [];
+					const newSourceNicknames = rel.sourceNickname.filter(n => !existingSourceNicknames.includes(n));
+					const newTargetNicknames = rel.targetNickname.filter(n => !existingTargetNicknames.includes(n));
 					const hasNewCustomType = rel.customRelationType && (!existing.customRelationType || existing.customRelationType !== rel.customRelationType);
 					if (newTypes.length > 0 || newSourceNicknames.length > 0 || newTargetNicknames.length > 0 || hasNewCustomType) {
 						updateRelationship(novelId, existing.id, {
 							relationType: [...existing.relationType || [], ...newTypes] as RelationType[],
 							customRelationType: rel.customRelationType || existing.customRelationType,
-							sourceNickname: [...existing.sourceNickname, ...newSourceNicknames],
-							targetNickname: [...existing.targetNickname, ...newTargetNicknames],
+							sourceNickname: [...existingSourceNicknames, ...newSourceNicknames],
+							targetNickname: [...existingTargetNicknames, ...newTargetNicknames],
 						});
 						addedCount++;
 					}
@@ -842,13 +908,19 @@ ${existingRelationships.length > 0 ? JSON.stringify(existingRelationships, null,
 				}
 			}
 
+			// 新增/更新 0 条视为异常，抛出错误以在日志中带上 AI 原始回复便于定位
+			if (addedCount === 0) {
+				throw new Error("AI 返回的关系未能匹配到有效角色或未产生任何新增/更新（0 条）");
+			}
+
 			useUIStore.getState().showToast(`关系生成完成，新增/更新 ${addedCount} 条关系`, "success");
 			sendTaskNotification("关系生成完成", `新增/更新 ${addedCount} 条角色关系`);
 		} catch (err) {
-			logger.errorGeneric("[RelationshipGraph]", "关系生成失败:", err);
-			useUIStore.getState().showToast("关系生成失败: " + (err instanceof Error ? err.message : String(err)), "error");
+			taskError = err instanceof Error ? err.message : String(err);
+			logger.errorGeneric("[RelationshipGraph]", "关系生成失败:", err, "AI回复:", clipForLog(aiResponse, 2000));
+			useUIStore.getState().showToast("关系生成失败: " + taskError, "error");
 		} finally {
-			setIsGeneratingRelationships(false);
+			finishGraphAITask("generate", taskStartedAt, taskError);
 		}
 	}, [characters, relationships, aiConfig, novelId, addRelationship, updateRelationship, getRelationBetween]);
 
@@ -863,7 +935,9 @@ ${existingRelationships.length > 0 ? JSON.stringify(existingRelationships, null,
 			return;
 		}
 
-		setIsMergingRelationships(true);
+		const taskStartedAt = startGraphAITask("merge");
+		let taskError: string | null = null;
+		let aiResponse = "";
 		try {
 			// 构建角色名→ID 映射
 			const nameToId: Record<string, string> = {};
@@ -902,16 +976,16 @@ ${JSON.stringify(currentRels, null, 2)}
 请梳理以上关系，合并重复项，输出整理后的JSON数组。`;
 
 			const messages: ChatMessage[] = [
-				{ role: "system", content: RELATIONSHIP_GRAPH_LAYOUT_SYSTEM_PROMPT },
+				{ role: "system", content: RELATIONSHIP_GRAPH_RELATION_SYSTEM_PROMPT },
 				{ role: "user", content: userPrompt },
 			];
 
 			const config = buildRequestConfig(aiConfig);
 
-			const response = await sendChatCompletion(messages, config);
+			aiResponse = await sendChatCompletion(messages, config);
 
 			// 解析JSON
-			const parsed = extractJSON(response) as Array<{
+			const parsed = extractJSON(aiResponse) as Array<{
 				sourceName: string;
 				targetName: string;
 				relationType: string[];
@@ -925,21 +999,29 @@ ${JSON.stringify(currentRels, null, 2)}
 			// 合并同一对角色的多条关系
 			const mergedMap: Record<string, typeof parsed[0]> = {};
 			for (const rel of parsed) {
-				const key = makeRelationPairKey(rel.sourceName, rel.targetName);
+				if (typeof rel?.sourceName !== "string" || typeof rel?.targetName !== "string") continue;
+				const sourceName = rel.sourceName.trim();
+				const targetName = rel.targetName.trim();
+				if (!sourceName || !targetName) continue;
+				const normalized = normalizeRelationTypes(rel.relationType);
+				const relationTypes = normalized.types;
+				const sourceNicks = toStringArray(rel.sourceNickname);
+				const targetNicks = toStringArray(rel.targetNickname);
+				const key = makeRelationPairKey(sourceName, targetName);
 				if (!mergedMap[key]) {
 					mergedMap[key] = {
-						sourceName: rel.sourceName,
-						targetName: rel.targetName,
-						relationType: [...new Set(rel.relationType)],
-						customRelationType: rel.customRelationType || "",
-						sourceNickname: [...rel.sourceNickname],
-						targetNickname: [...rel.targetNickname],
+						sourceName,
+						targetName,
+						relationType: [...new Set(relationTypes)],
+						customRelationType: rel.customRelationType || normalized.customTypes.join("、"),
+						sourceNickname: sourceNicks,
+						targetNickname: targetNicks,
 					};
 				} else {
 					const existing = mergedMap[key];
-					existing.relationType = [...new Set([...existing.relationType, ...rel.relationType])];
-					existing.sourceNickname = [...new Set([...existing.sourceNickname, ...rel.sourceNickname])];
-					existing.targetNickname = [...new Set([...existing.targetNickname, ...rel.targetNickname])];
+					existing.relationType = [...new Set([...existing.relationType, ...relationTypes])];
+					existing.sourceNickname = [...new Set([...existing.sourceNickname, ...sourceNicks])];
+					existing.targetNickname = [...new Set([...existing.targetNickname, ...targetNicks])];
 					if (rel.customRelationType && !existing.customRelationType) {
 						existing.customRelationType = rel.customRelationType;
 					}
@@ -965,14 +1047,20 @@ ${JSON.stringify(currentRels, null, 2)}
 				});
 			}
 
+			// 梳理结果 0 条视为异常，避免清空现有关系，并在日志中带上 AI 原始回复便于定位
+			if (newRelationships.length === 0) {
+				throw new Error("AI 梳理结果未能匹配到有效角色或未返回任何关系（0 条）");
+			}
+
 			setRelationshipsForNovel(novelId, newRelationships);
 			useUIStore.getState().showToast(`关系梳理完成，共 ${newRelationships.length} 条关系`, "success");
 			sendTaskNotification("关系梳理完成", `整合为 ${newRelationships.length} 条角色关系`);
 		} catch (err) {
-			logger.errorGeneric("[RelationshipGraph]", "关系梳理失败:", err);
-			useUIStore.getState().showToast("关系梳理失败: " + (err instanceof Error ? err.message : String(err)), "error");
+			taskError = err instanceof Error ? err.message : String(err);
+			logger.errorGeneric("[RelationshipGraph]", "关系梳理失败:", err, "AI回复:", clipForLog(aiResponse, 2000));
+			useUIStore.getState().showToast("关系梳理失败: " + taskError, "error");
 		} finally {
-			setIsMergingRelationships(false);
+			finishGraphAITask("merge", taskStartedAt, taskError);
 		}
 	}, [characters, relationships, aiConfig, novelId, setRelationshipsForNovel]);
 
@@ -987,7 +1075,9 @@ ${JSON.stringify(currentRels, null, 2)}
 			return;
 		}
 
-		setIsDrawingNodePositions(true);
+		const taskStartedAt = startGraphAITask("layout");
+		let taskError: string | null = null;
+		let aiResponse = "";
 		try {
 			const charsInfo = characters.map((c) => ({
 				id: c.id,
@@ -1028,10 +1118,10 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 
 			const config = buildRequestConfig(aiConfig);
 
-			const response = await sendChatCompletion(messages, config);
+			aiResponse = await sendChatCompletion(messages, config);
 
 			// 解析JSON
-			const parsed = extractJSON(response) as Array<{
+			const parsed = extractJSON(aiResponse) as Array<{
 				id?: string;
 				name?: string;
 				x?: unknown;
@@ -1090,10 +1180,11 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 				handleResetLayout();
 			}, 150);
 		} catch (err) {
-			logger.errorGeneric("[RelationshipGraph]", "AI绘制布局失败:", err);
-			useUIStore.getState().showToast("AI绘制布局失败: " + (err instanceof Error ? err.message : String(err)), "error");
+			taskError = err instanceof Error ? err.message : String(err);
+			logger.errorGeneric("[RelationshipGraph]", "AI绘制布局失败:", err, "AI回复:", clipForLog(aiResponse));
+			useUIStore.getState().showToast("AI绘制布局失败: " + taskError, "error");
 		} finally {
-			setIsDrawingNodePositions(false);
+			finishGraphAITask("layout", taskStartedAt, taskError);
 		}
 	}, [characters, relationships, aiConfig,  novelId, handleResetLayout]);
 
@@ -1123,6 +1214,9 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 			generateElapsed,
 			mergeElapsed,
 			drawElapsed,
+			generateError,
+			mergeError,
+			drawError,
 		});
 	}, [
 		onAIStateChange,
@@ -1132,6 +1226,9 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 		generateElapsed,
 		mergeElapsed,
 		drawElapsed,
+		generateError,
+		mergeError,
+		drawError,
 	]);
 
 	const getSourceSuggestions = useCallback(

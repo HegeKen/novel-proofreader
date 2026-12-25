@@ -6,6 +6,12 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import type { ParagraphResult, ProofreadError } from "../types";
 import { useNovelStore } from "./novelStore";
 import { logger } from "../utils/logger";
+import { isDiskPersistenceEnabled } from "../utils/diskPersistence";
+import {
+	mirrorNovelScopedStateToDisk,
+	proofreadResultsAdapter,
+	removeNovelScopedStateFromDisk,
+} from "../utils/novelScopedPersistence";
 
 /** 采纳动画阶段 */
 interface ApplyAnimation {
@@ -96,6 +102,11 @@ export function flushProofreadResultWrites(): void {
 	}
 	if (pendingResultWrites.size === 0) return;
 	pendingResultWrites.forEach((value, name) => {
+		if (isDiskPersistenceEnabled()) {
+			// 原生端直接落盘，不写 localStorage
+			mirrorNovelScopedStateToDisk(proofreadResultsAdapter, value);
+			return;
+		}
 		try {
 			localStorage.setItem(name, value);
 		} catch (e) {
@@ -106,9 +117,10 @@ export function flushProofreadResultWrites(): void {
 }
 
 const resultStorage = createJSONStorage<Partial<ProofreadState>>(() => ({
-	getItem: (name: string) => localStorage.getItem(name),
+	getItem: (name: string) => (isDiskPersistenceEnabled() ? null : localStorage.getItem(name)),
 	setItem: (name: string, value: string) => {
-		if (value.length > PERSIST_LIMIT_BYTES) {
+		// 网页端受 localStorage 配额限制；原生端落盘文件不受该上限约束
+		if (value.length > PERSIST_LIMIT_BYTES && !isDiskPersistenceEnabled()) {
 			logger.warn("[Proofread]", `校对结果体积 ${value.length} 字节超过持久化上限，本次不写入`);
 			return;
 		}
@@ -118,6 +130,10 @@ const resultStorage = createJSONStorage<Partial<ProofreadState>>(() => ({
 	},
 	removeItem: (name: string) => {
 		pendingResultWrites.delete(name);
+		if (isDiskPersistenceEnabled()) {
+			removeNovelScopedStateFromDisk(proofreadResultsAdapter);
+			return;
+		}
 		localStorage.removeItem(name);
 	},
 }));

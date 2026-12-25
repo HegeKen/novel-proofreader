@@ -3,6 +3,7 @@
 // ============================================================
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createNovelScopedDiskStorage, audiobookAdapter } from "../utils/novelScopedPersistence";
 import type { AudiobookProject, AudiobookSegment } from "../utils/audiobook";
 
 interface AudiobookState {
@@ -96,6 +97,7 @@ export const useAudiobookStore = create<AudiobookState>()(
 		}),
 		{
 			name: "novel-proofreader-audiobook",
+			storage: createNovelScopedDiskStorage(audiobookAdapter),
 			version: 1,
 			partialize: (state) => {
 				// 重新加载时把中断的生成状态恢复为待生成

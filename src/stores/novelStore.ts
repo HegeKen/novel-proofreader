@@ -1,8 +1,28 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createNovelScopedDiskStorage, novelsAdapter } from "../utils/novelScopedPersistence";
 import type { Novel, Chapter, NovelMetaPatch, NovelUpdateMark } from "../types";
-import { saveNovelToStorage, loadNovelsFromStorage, deleteNovelFromStorage } from "../utils/fileExport";
-import { saveNovelText, loadNovelText, deleteNovelText, getNovelStorageKey, listNovelKeys } from "../utils/novelStorage";
+import {
+	saveNovelToStorage,
+	loadNovelsFromStorage,
+	deleteNovelFromStorage,
+	getNovelScriptPath,
+	getNovelScriptsDirPath,
+} from "../utils/fileExport";
+import {
+	saveNovelText,
+	loadNovelText,
+	deleteNovelText,
+	getNovelStorageKey,
+	listNovelKeys,
+} from "../utils/novelStorage";
+import {
+	deleteDiskDirNow,
+	isDiskPersistenceEnabled,
+	readDiskDirEntries,
+	readDiskFile,
+	writeDiskFileNow,
+} from "../utils/diskPersistence";
 import { normalizeCJKVariants } from "../utils/normalizeCJK";
 import { generateId } from "../utils/id";
 import { normalizeWhitespace, findWhitespaceInsensitive } from "../utils/textSearch";
@@ -29,19 +49,36 @@ export async function hydrateScriptResults(novelId: string): Promise<void> {
 	if (scriptHydratedNovels.has(novelId)) return;
 	scriptHydratedNovels.add(novelId);
 	try {
-		const prefix = `script:${novelId}:`;
-		const keys = (await listNovelKeys()).filter((key) => key.startsWith(prefix));
-		if (keys.length === 0) return;
 		const restored: Record<number, ScriptResult> = {};
-		for (const key of keys) {
-			const chapterId = Number(key.slice(key.lastIndexOf(":") + 1));
-			if (!Number.isFinite(chapterId)) continue;
-			const raw = await loadNovelText(key);
-			if (!raw) continue;
-			try {
-				restored[chapterId] = { chapterId, segments: JSON.parse(raw) };
-			} catch (e) {
-				logger.errorGeneric("[novelStore]", `剧本结果解析失败: key=${key}`, e);
+		if (isDiskPersistenceEnabled()) {
+			// 原生端剧本结果按章节存在 novels/<novelId>/scripts/<chapterId>.json
+			const dir = getNovelScriptsDirPath(novelId);
+			const entries = await readDiskDirEntries(dir);
+			for (const entry of entries) {
+				if (entry.isDirectory || !entry.name.endsWith(".json")) continue;
+				const chapterId = Number(entry.name.slice(0, -".json".length));
+				if (!Number.isFinite(chapterId)) continue;
+				const raw = await readDiskFile(`${dir}/${entry.name}`);
+				if (!raw) continue;
+				try {
+					restored[chapterId] = { chapterId, segments: JSON.parse(raw) };
+				} catch (e) {
+					logger.errorGeneric("[novelStore]", `剧本结果解析失败: ${dir}/${entry.name}`, e);
+				}
+			}
+		} else {
+			const prefix = `script:${novelId}:`;
+			const keys = (await listNovelKeys()).filter((key) => key.startsWith(prefix));
+			for (const key of keys) {
+				const chapterId = Number(key.slice(key.lastIndexOf(":") + 1));
+				if (!Number.isFinite(chapterId)) continue;
+				const raw = await loadNovelText(key);
+				if (!raw) continue;
+				try {
+					restored[chapterId] = { chapterId, segments: JSON.parse(raw) };
+				} catch (e) {
+					logger.errorGeneric("[novelStore]", `剧本结果解析失败: key=${key}`, e);
+				}
 			}
 		}
 		if (Object.keys(restored).length === 0) return;
@@ -151,18 +188,19 @@ function notifySaveFailure(fileName: string): void {
 	useUIStore.getState().showToast(`保存《${fileName}》失败，请检查磁盘空间或存储权限`, "error");
 }
 
-/** 保存小说全文到 FS 与 IndexedDB，并在失败时提示用户 */
-function persistNovelText(name: string, fullText: string): void {
-	void saveNovelToStorage(`${name}.txt`, fullText).then((ok) => {
+/** 保存小说全文到 FS（novels/<novelId>/<name>.txt）；网页端额外写入 IndexedDB，并在失败时提示用户 */
+function persistNovelText(novelId: string, name: string, fullText: string): void {
+	void saveNovelToStorage(novelId, `${name}.txt`, fullText).then((ok) => {
 		if (!ok) notifySaveFailure(name);
 	});
+	if (isDiskPersistenceEnabled()) return;
 	void saveNovelText(getNovelStorageKey(name), fullText).then((ok) => {
 		if (!ok) notifySaveFailure(name);
 	});
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingSave: { name: string; fullText: string } | null = null;
+let pendingSave: { novelId: string; name: string; fullText: string } | null = null;
 
 /** 立即把待写入的小说全文落盘（无待写入内容时为空操作） */
 function flushPendingSave(): void {
@@ -173,7 +211,7 @@ function flushPendingSave(): void {
 	const pending = pendingSave;
 	pendingSave = null;
 	if (!pending) return;
-	persistNovelText(pending.name, pending.fullText);
+	persistNovelText(pending.novelId, pending.name, pending.fullText);
 }
 
 /** 丢弃待写入内容（删除小说/清空缓存时调用，避免已删除的内容被重新写回） */
@@ -190,7 +228,7 @@ function saveCurrentNovel(state: { currentNovelId: string | null; novels: Novel[
 	flushPendingSave();
 	const novel = state.novels.find(n => n.id === state.currentNovelId);
 	if (novel) {
-		persistNovelText(novel.name, novel.fullText);
+		persistNovelText(novel.id, novel.name, novel.fullText);
 	}
 }
 
@@ -198,7 +236,7 @@ function saveCurrentNovel(state: { currentNovelId: string | null; novels: Novel[
 function scheduleNovelSave(state: { currentNovelId: string | null; novels: Novel[] }): void {
 	const novel = state.novels.find(n => n.id === state.currentNovelId);
 	if (!novel) return;
-	pendingSave = { name: novel.name, fullText: novel.fullText };
+	pendingSave = { novelId: novel.id, name: novel.name, fullText: novel.fullText };
 	if (saveTimer !== null) clearTimeout(saveTimer);
 	saveTimer = setTimeout(() => {
 		saveTimer = null;
@@ -338,10 +376,12 @@ export const useNovelStore = create<NovelState>()(
 					const fullText = target.fullText;
 					void (async () => {
 						try {
-							await saveNovelToStorage(`${nextName}.txt`, fullText);
-							await deleteNovelFromStorage(`${target.name}.txt`);
-							await saveNovelText(getNovelStorageKey(nextName), fullText);
-							await deleteNovelText(getNovelStorageKey(target.name));
+							await saveNovelToStorage(novelId, `${nextName}.txt`, fullText);
+							await deleteNovelFromStorage(novelId, `${target.name}.txt`);
+							if (!isDiskPersistenceEnabled()) {
+								await saveNovelText(getNovelStorageKey(nextName), fullText);
+								await deleteNovelText(getNovelStorageKey(target.name));
+							}
 						} catch (error) {
 							logger.errorGeneric("[novelStore]", "重命名迁移小说存储失败:", error);
 						}
@@ -361,14 +401,18 @@ export const useNovelStore = create<NovelState>()(
 					scriptHydratedNovels.delete(id);
 					// 同步清理该小说的整章校对快照
 					void clearNovelSnapshots(id);
-					void listNovelKeys()
-						.then((keys) => {
-							const prefix = `script:${id}:`;
-							return Promise.all(
-								keys.filter((key) => key.startsWith(prefix)).map((key) => deleteNovelText(key)),
-							);
-						})
-						.catch((e) => logger.errorGeneric("[novelStore]", "清理剧本结果失败:", e));
+					if (isDiskPersistenceEnabled()) {
+						void deleteDiskDirNow(getNovelScriptsDirPath(id));
+					} else {
+						void listNovelKeys()
+							.then((keys) => {
+								const prefix = `script:${id}:`;
+								return Promise.all(
+									keys.filter((key) => key.startsWith(prefix)).map((key) => deleteNovelText(key)),
+								);
+							})
+							.catch((e) => logger.errorGeneric("[novelStore]", "清理剧本结果失败:", e));
+					}
 					const novels = state.novels.filter((n) => n.id !== id);
 					const novelUpdateMarks = { ...state.novelUpdateMarks };
 					delete novelUpdateMarks[id];
@@ -596,9 +640,13 @@ export const useNovelStore = create<NovelState>()(
 				set((state) => ({
 					scriptResults: { ...state.scriptResults, [chapterId]: { chapterId, segments } },
 				}));
-				// 剧本含整章全文，写 IndexedDB，不进 localStorage
+				// 剧本含整章全文，原生端写磁盘 novels/<novelId>/scripts/<chapterId>.json，网页端写 IndexedDB
 				if (novelId) {
-					void saveNovelText(scriptStorageKey(novelId, chapterId), JSON.stringify(segments));
+					if (isDiskPersistenceEnabled()) {
+						void writeDiskFileNow(getNovelScriptPath(novelId, chapterId), JSON.stringify(segments));
+					} else {
+						void saveNovelText(scriptStorageKey(novelId, chapterId), JSON.stringify(segments));
+					}
 				}
 			},
 
@@ -621,9 +669,11 @@ export const useNovelStore = create<NovelState>()(
 					novelUpdateMarks: { ...state.novelUpdateMarks, [novelId]: mark },
 					...(isCurrent ? { chapters: nextChapters, currentChapterIndex: nextIndex } : {}),
 				});
-				// 立即把新版本全文写入持久化存储
-				void saveNovelToStorage(`${target.name}.txt`, fullText);
-				void saveNovelText(getNovelStorageKey(target.name), fullText);
+				// 立即把新版本全文写入持久化存储（novels/<novelId>/<name>.txt）
+				void saveNovelToStorage(novelId, `${target.name}.txt`, fullText);
+				if (!isDiskPersistenceEnabled()) {
+					void saveNovelText(getNovelStorageKey(target.name), fullText);
+				}
 			},
 
 			removePendingEventChapters: (novelId, chapterTitles) =>
@@ -751,26 +801,29 @@ export const useNovelStore = create<NovelState>()(
 
 			refreshNovels: async () => {
 				logger.info('[novelStore]', '刷新小说列表');
-				const storedFileNames = await loadNovelsFromStorage();
+				const storedFiles = await loadNovelsFromStorage();
 				// 读取失败（非"目录为空"）时保留现有书库，避免一次瞬时错误清空元数据
-				if (storedFileNames === null) {
+				if (storedFiles === null) {
 					useUIStore.getState().showToast("读取小说目录失败，已保留当前书库", "error");
 					return;
 				}
 				const existingNovels = get().novels;
 				const existingNovelId = get().currentNovelId;
 
-				if (storedFileNames.length === 0) {
+				if (storedFiles.length === 0) {
 					set({ novels: [], currentNovelId: null, chapters: [], currentChapterIndex: 0, novelUpdateMarks: {} });
 					return;
 				}
 
 				const loadedNovels: Novel[] = [];
-				for (const fileName of storedFileNames) {
-					const name = fileName.replace(/\.txt$/i, '');
-					const existingNovel = existingNovels.find((n) => n.name === name);
+				const seenNames = new Set<string>();
+				for (const file of storedFiles) {
+					const name = file.fileName.replace(/\.txt$/i, '');
+					if (seenNames.has(name)) continue;
+					seenNames.add(name);
+					const existingNovel = existingNovels.find((n) => n.name === name || (!!file.novelId && n.id === file.novelId));
 					loadedNovels.push({
-						id: existingNovel?.id ?? generateId("novel"),
+						id: existingNovel?.id ?? file.novelId ?? generateId("novel"),
 						name,
 						author: existingNovel?.author,
 						description: existingNovel?.description,
@@ -806,6 +859,7 @@ export const useNovelStore = create<NovelState>()(
 		}),
 		{
 			name: "novel-proofreader-novels",
+			storage: createNovelScopedDiskStorage(novelsAdapter),
 			version: 1,
 			// 旧版本持久化数据结构可能缺字段，这里做最小校验，避免运行时空值崩溃
 			migrate: (persistedState) => {

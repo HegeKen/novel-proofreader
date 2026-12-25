@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createDiskPersistedStorage } from "../utils/diskPersistence";
 import { secureStorageSet, secureStorageGet, preloadSecureStorage } from "../utils/secureStorage";
 import type { TTSConfig, ProofreadConfig } from "../types";
 import type { PromptConfig } from "../components/config/promptConfig";
@@ -107,6 +108,7 @@ export const useConfigStore = create<ConfigState>()(
 		}),
 		{
 			name: "novel-proofreader-app-config",
+			storage: createDiskPersistedStorage(),
 			// 深合并：旧版本持久化数据缺少新字段（如 provider / 本地 TTS 配置）时补齐默认值
 			merge: (persisted, current) => {
 				const saved = (persisted ?? {}) as Partial<ConfigState>;

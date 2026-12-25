@@ -35,7 +35,7 @@ import {
 	resolveProofreadReplyWithStatus,
 	mergeErrorsIntoStore,
 } from "../utils/proofreadPipeline";
-import { logger } from "../utils/logger";
+import { logger, clipForLog } from "../utils/logger";
 import { startProofreadService, stopProofreadService } from "../utils/androidService";
 import { Semaphore } from "../utils/concurrent";
 import type {
@@ -219,6 +219,7 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 			}
 		}
 
+		let aiResponse = "";
 		try {
 			// 构建该批次的 textByLine（只包含非空段落，但保留原始索引）
 			const textByLine: Record<number, string> = {};
@@ -281,16 +282,16 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 				},
 			];
 
-			const reply = await sendChatCompletionAuto(
+			aiResponse = await sendChatCompletionAuto(
 				messages,
 				aiConfig,
 				localModelConfig,
 				controller.signal,
 			);
-			const extracted = extractJSONResult(reply);
+			const extracted = extractJSONResult(aiResponse);
 			if (!extracted.ok) {
 				// 响应无法解析（截断/格式异常）：逐段标记错误，避免整批静默当作 0 个错误
-				logger.warn("[AI]", `章节批次 ${batch.start}-${batch.end} 响应无法解析，已逐段标记待重试`);
+				logger.warn("[AI]", `章节批次 ${batch.start}-${batch.end} 响应无法解析，已逐段标记待重试`, "AI回复:", clipForLog(aiResponse));
 				for (let lineIdx = batch.start; lineIdx < batch.end; lineIdx++) {
 					if (paragraphs[lineIdx].trim() === "") continue;
 					markParseFailure(chapterId, lineIdx, paragraphs[lineIdx]);
@@ -875,6 +876,7 @@ export function useAICheck() {
 				errors: [],
 			});
 
+			let aiResponse = "";
 			try {
 				// 只传输当前段落实际包含的 ignoredWords，减少 token 消耗
 				const relevantIgnoredWords = ignoredWords.filter(word => word && lineText.includes(word));
@@ -883,10 +885,10 @@ export function useAICheck() {
 				const messages = buildSingleParagraphMessages(lineText, relevantIgnoredWords, localModelConfig, promptConfig, resolveNovelLanguage());
 
 				// 传入共享 signal，使其可被切章/取消/卸载中断
-				const reply = await sendChatCompletionAuto(messages, aiConfig, localModelConfig, sharedAbortRef?.signal);
+				aiResponse = await sendChatCompletionAuto(messages, aiConfig, localModelConfig, sharedAbortRef?.signal);
 
 				// JSON 错误列表 / 内置模型纠正后句子，统一由管线解析
-				const parsed = resolveProofreadReplyWithStatus(reply, {
+				const parsed = resolveProofreadReplyWithStatus(aiResponse, {
 					chapterId: chapter.id,
 					paragraphIndex: originalIndex,
 					paragraphs: allParagraphs,
@@ -906,7 +908,7 @@ export function useAICheck() {
 					updateParagraphResult(chapter.id, originalIndex, { status: "pending" });
 				} else {
 					const msg = err instanceof Error ? err.message : String(err);
-					logger.errorGeneric("[AI]", "单段校对失败:", msg);
+					logger.errorGeneric("[AI]", "单段校对失败:", msg, "AI回复:", clipForLog(aiResponse));
 					updateParagraphResult(chapter.id, originalIndex, {
 						status: "error",
 						errorMessage: msg,

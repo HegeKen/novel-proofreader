@@ -241,9 +241,22 @@ beforeEach(() => {
 });
 
 describe("useTTS 基础播放控制", () => {
-	it("挂载时同步通知栏标题", () => {
+	it("挂载但未开始朗读时不拉起朗读服务、不更新通知栏", () => {
 		renderHook(() => useTTS());
-		expect(androidMocks.updateTtsNotification).toHaveBeenCalledWith("第一章", false);
+		expect(androidMocks.startTtsService).not.toHaveBeenCalled();
+		expect(androidMocks.updateTtsNotification).not.toHaveBeenCalled();
+	});
+
+	it("开始朗读后启动服务并同步通知栏标题", async () => {
+		const { result } = renderHook(() => useTTS());
+
+		await act(async () => {
+			result.current.handleTTSToggle();
+			await flush();
+		});
+
+		expect(androidMocks.startTtsService).toHaveBeenCalled();
+		expect(androidMocks.updateTtsNotification).toHaveBeenCalledWith("第一章", true);
 	});
 
 	it("首次点击播放时创建播放器并加载非空段落", () => {

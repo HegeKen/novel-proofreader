@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { repairTruncatedJson, extractJSON, normalizeErrors, parseMultiRoleplayResponse, hasSubstantiveContent, isBracketOnlyContent, parseBatchParagraphEmotionResult, parseAudiobookAmbienceResult, buildAudiobookAmbienceUserPrompt, buildAudiobookSegmentUserPrompt, AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT, buildAudiobookEmotionFillUserPrompt, parseAudiobookEmotionFillResult, buildSfxEmotionUserPrompt, parseSfxEmotionResult, buildAudiobookAmbienceCandidateUserPrompt, parseAudiobookAmbienceCandidateResult } from '../aiClient'
-import { isLocalModel, getEffectiveBaseURL, sendChatCompletionAuto, analyzeCharactersFromKnowledge, buildCharacterKnowledgeSystemPrompt } from '../aiClient'
+import { isLocalModel, getEffectiveBaseURL, detectProvider, sendChatCompletionAuto, analyzeCharactersFromKnowledge, buildCharacterKnowledgeSystemPrompt } from '../aiClient'
 import { normalizeLocalEndpoint } from '../localEndpoint'
 import type { AIConfig, LocalModelConfig } from '../../types'
 
@@ -329,6 +329,15 @@ describe('normalizeLocalEndpoint', () => {
 
 	it('去除首尾空白和尾部斜杠', () => {
 		expect(normalizeLocalEndpoint('  http://localhost:1234/  ')).toBe('http://localhost:1234')
+	})
+})
+
+describe('detectProvider', () => {
+	it('识别混元与 MiniMax 的新旧端点域名', () => {
+		expect(detectProvider('https://api.hunyuan.cloud.tencent.com/v1')).toBe('hunyuan')
+		expect(detectProvider('https://tokenhub.tencentmaas.com/plan/v3')).toBe('hunyuan')
+		expect(detectProvider('https://api.minimax.cn/v1')).toBe('minimax')
+		expect(detectProvider('https://api.minimax.io/v1')).toBe('minimax')
 	})
 })
 

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createDiskPersistedStorage } from "../utils/diskPersistence";
 import type { APIUsage, NovelCategory } from "../types";
 
 interface AppMetaState {
@@ -177,6 +178,7 @@ export const useAppMetaStore = create<AppMetaState>()(
 		}),
 		{
 			name: "novel-proofreader-meta",
+			storage: createDiskPersistedStorage(),
 			partialize: (state) => ({
 				apiUsage: state.apiUsage,
 				novelCategories: state.novelCategories,

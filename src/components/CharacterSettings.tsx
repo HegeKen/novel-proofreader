@@ -20,7 +20,7 @@ import {
 	Textarea,
 } from "./ui";
 import { cn } from "../utils/cn";
-import { logger } from "../utils/logger";
+import { logger, clipForLog } from "../utils/logger";
 import { ConfirmModal } from "./config/ConfirmModal";
 import { loadCharacterConfigFromStorage, getCharacterConfigFileName } from "../utils/characterConfigStorage";
 import { detectCharactersFromText } from "../utils/characterDetection";
@@ -33,6 +33,7 @@ import { splitChapters } from "../utils/chapterSplit";
 import { findChaptersByTitles } from "../utils/novelUpdate";
 import { loadNovelContent } from "../utils/fileExport";
 import { loadNovelText, getNovelStorageKey } from "../utils/novelStorage";
+import { isDiskPersistenceEnabled } from "../utils/diskPersistence";
 import { NovelEventModal } from "./NovelEventModal";
 import { formatDateTime } from "../utils/formatters";
 import { sendTaskNotification } from "../utils/notifications";
@@ -40,13 +41,17 @@ import { RELATION_TYPE_OPTIONS, GENDER_OPTIONS, ROLE_OPTIONS, makeRelationPairKe
 import { DIALECT_LABELS } from "../utils/emotionLexicon";
 import { RelationshipGraph } from "./RelationshipGraph";
 import type { RelationshipGraphHandle, RelationshipGraphAIState } from "./RelationshipGraph";
+import { useRelationshipAITask } from "../hooks/useRelationshipAITask";
+import type { RelationshipAITaskKind } from "../hooks/useRelationshipAITask";
+import { TaskFloatingWindow } from "./TaskFloatingWindow";
 import { CharacterCard } from "./character-settings/CharacterCard";
 import { CharacterEditForm } from "./character-settings/CharacterEditForm";
 import { audioCache, synthesizeSpeechWithVoice } from "../utils/ttsService";
 import { isTauriRuntime, saveCharacterVoiceReference, synthesizeLocalSpeech } from "../utils/localTts";
 import { buildVoiceDesignInstruction, externalVoiceForGender, MIMO_VOICE_OPTIONS } from "../utils/ttsVoice";
 import { encodeWav } from "../utils/audiobook";
-import { useElapsedTime } from "../hooks/useElapsedTime";
+import { useTaskElapsed, useElapsedBetween } from "../hooks/useElapsedTime";
+import type { ReactNode } from "react";
 import { formatElapsedTime } from "../utils/formatters";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { CharacterSortingSection } from "./CharacterSortingSection";
@@ -58,6 +63,12 @@ interface CharacterSettingsProps {
 	novelId: string;
 	novelName: string;
 	onClose: () => void;
+	/** 是否可见：关闭设置弹窗后若有最小化长任务仍保持组件挂载 */
+	visible?: boolean;
+	/** 请求重新拉起设置弹窗（点击悬浮窗恢复时） */
+	onReopen?: () => void;
+	/** 最小化长任务存在状态变化（供父级决定关闭后是否保活） */
+	onBackgroundTaskChange?: (hasMinimizedTask: boolean, novelId: string) => void;
 }
 
 interface VoiceReferenceDraft {
@@ -65,6 +76,28 @@ interface VoiceReferenceDraft {
 	audio: ArrayBuffer;
 	url: string;
 }
+
+// 主设置弹窗中可最小化的长时间任务类型
+type SettingsLongTask = "worldbuilding" | RelationshipAITaskKind;
+
+// 关系图谱 AI 任务在最小化悬浮窗中的文案
+const GRAPH_TASK_COPY: Record<RelationshipAITaskKind, { title: string; running: string; success: string }> = {
+	generate: {
+		title: "AI 生成角色关系",
+		running: "正在分析角色信息并生成关系…",
+		success: "角色关系生成完成",
+	},
+	merge: {
+		title: "AI 梳理角色关系",
+		running: "正在梳理并合并现有角色关系…",
+		success: "角色关系梳理完成",
+	},
+	layout: {
+		title: "AI 绘制关系布局",
+		running: "正在为角色节点规划布局…",
+		success: "角色关系布局绘制完成",
+	},
+};
 
 /** 构建参考音频的试听文本与音色指令，强化性别与年龄约束 */
 function buildVoiceReferenceScript(input: {
@@ -577,7 +610,14 @@ function WorldbuildingSection({
 	);
 }
 
-export function CharacterSettings({ novelId, novelName, onClose }: CharacterSettingsProps) {
+export function CharacterSettings({
+	novelId,
+	novelName,
+	onClose,
+	visible = true,
+	onReopen,
+	onBackgroundTaskChange,
+}: CharacterSettingsProps) {
 	const novelCharacters = useCharacterStore((s) => s.novelCharacters);
 	const characters = useMemo(() => novelCharacters[novelId] ?? [], [novelCharacters, novelId]);
 	const novelEventsMap = useCharacterStore((s) => s.novelEvents);
@@ -618,6 +658,9 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		generateElapsed: 0,
 		mergeElapsed: 0,
 		drawElapsed: 0,
+		generateError: null,
+		mergeError: null,
+		drawError: null,
 	});
 	const allRelationships = useCharacterStore((s) => s.characterRelationships);
 	const relationships = useMemo(() => allRelationships[novelId] ?? [], [allRelationships, novelId]);
@@ -641,8 +684,8 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	const [wbEditMode, setWbEditMode] = useState(false);
 	const [wbIsAnalyzing, setWbIsAnalyzing] = useState(false);
 	const [wbAnalyzeError, setWbAnalyzeError] = useState<string | null>(null);
-	// 世界观分析已耗时（进行中动态更新）
-	const wbAnalyzeElapsed = useElapsedTime(wbIsAnalyzing);
+	// 世界观分析已耗时（进行中动态更新，结束后保留最终值）
+	const { elapsed: wbAnalyzeElapsed, lastElapsed: wbAnalyzeLastElapsed } = useTaskElapsed(wbIsAnalyzing);
 	const [wbForm, setWbForm] = useState<NovelWorldbuilding>(() => ({
 		worldType: wb?.worldType || "",
 		eraDescription: wb?.eraDescription || "",
@@ -760,8 +803,8 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 	// 是否仅分析小说更新后新增/变更的章节
 	const [analyzeUpdateOnly, setAnalyzeUpdateOnly] = useState(false);
-	// 全角色分析已耗时（进行中动态更新）
-	const analyzeElapsed = useElapsedTime(isAnalyzing);
+	// 全角色分析已耗时（进行中动态更新，结束后保留最终值）
+	const { elapsed: analyzeElapsed, lastElapsed: analyzeLastElapsed } = useTaskElapsed(isAnalyzing);
 	// 记录上一分析阶段，用于阶段完成时推送系统通知
 	const prevAnalyzePhaseRef = useRef<"knowledge" | "analyze" | "summarize" | null>(null);
 
@@ -949,9 +992,47 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	const [oldBiography, setOldBiography] = useState<string>("");
 	const [newBiography, setNewBiography] = useState<string>("");
 	const [isReanalyzing, setIsReanalyzing] = useState(false);
-	// 角色小传重分析已耗时（进行中动态更新）
-	const reanalyzeElapsed = useElapsedTime(isReanalyzing);
+	// 角色小传重分析已耗时（进行中动态更新，结束后保留最终值）
+	const { elapsed: reanalyzeElapsed, lastElapsed: reanalyzeLastElapsed } = useTaskElapsed(isReanalyzing);
 	const [reanalyzeError, setReanalyzeError] = useState<string | null>(null);
+
+	// 最小化到悬浮窗状态（长时间分析弹窗）
+	const [settingsMinimized, setSettingsMinimized] = useState(false);
+	const [minimizedSettingsTask, setMinimizedSettingsTask] = useState<SettingsLongTask | null>(null);
+	const [analyzeMinimized, setAnalyzeMinimized] = useState(false);
+	const [reanalyzeMinimized, setReanalyzeMinimized] = useState(false);
+	const [eventMinimized, setEventMinimized] = useState(false);
+	const analyzeMinimizedRef = useRef(false);
+	useEffect(() => {
+		analyzeMinimizedRef.current = analyzeMinimized;
+	}, [analyzeMinimized]);
+	// 是否有最小化中的长任务：关闭小说设置时保留组件挂载，避免悬浮窗与任务状态丢失
+	const hasMinimizedTask = settingsMinimized || analyzeMinimized || reanalyzeMinimized || eventMinimized;
+	useEffect(() => {
+		onBackgroundTaskChange?.(hasMinimizedTask, novelId);
+	}, [hasMinimizedTask, novelId, onBackgroundTaskChange]);
+	// 关系图谱 AI 任务（模块级追踪，主弹窗最小化卸载图谱后仍可实时展示）
+	const graphTask = useRelationshipAITask();
+	const graphTaskActive = !!graphTask && graphTask.endedAt === null;
+	const graphTaskElapsed = useElapsedBetween(graphTask?.startedAt ?? null, graphTask?.endedAt ?? null);
+	// 当前可最小化的长时间任务（世界观分析 / 关系图谱 AI 任务）
+	const activeSettingsTask: SettingsLongTask | null = wbIsAnalyzing
+		? "worldbuilding"
+		: graphTaskActive && graphTask
+			? graphTask.kind
+			: null;
+
+	const handleMinimizeSettings = useCallback(() => {
+		if (!activeSettingsTask) return;
+		setMinimizedSettingsTask(activeSettingsTask);
+		setSettingsMinimized(true);
+	}, [activeSettingsTask]);
+
+	const handleRestoreSettings = useCallback(() => {
+		setSettingsMinimized(false);
+		setMinimizedSettingsTask(null);
+		onReopen?.();
+	}, [onReopen]);
 
 	// 检测是否为移动端
 	const [isMobile, setIsMobile] = useState(false);
@@ -1627,8 +1708,8 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		let fullText = targetNovel?.fullText ?? "";
 		if (!fullText && targetNovel) {
 			fullText =
-				(await loadNovelContent(`${targetNovel.name}.txt`)) ||
-				(await loadNovelText(getNovelStorageKey(targetNovel.name))) ||
+				(await loadNovelContent(targetNovel.id, `${targetNovel.name}.txt`)) ||
+				(isDiskPersistenceEnabled() ? "" : (await loadNovelText(getNovelStorageKey(targetNovel.name)))) ||
 				"";
 		}
 		if (!targetNovel || !fullText) {
@@ -1917,7 +1998,10 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 					(usedKnowledge ? "（来自模型已知知识，建议抽查）" : ""),
 					"success",
 				);
-				setShowAnalyzeModal(false);
+				// 最小化状态下保留悬浮窗展示完成状态，避免弹窗与悬浮窗同时消失
+				if (!analyzeMinimizedRef.current) {
+					setShowAnalyzeModal(false);
+				}
 			}
 		} catch (err) {
 			if (err instanceof Error && err.message === "分析已取消") {
@@ -2094,6 +2178,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		setReanalyzingCharacterId(character.id);
 		setOldBiography(character.notes || "");
 		setNewBiography("");
+		setReanalyzeMinimized(false);
 		setIsReanalyzing(true);
 		setReanalyzeError(null);
 		setShowReanalyzeModal(true);
@@ -2126,6 +2211,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 
 		updateCharacter(novelId, reanalyzingCharacterId, { notes: newBiography });
 		setShowReanalyzeModal(false);
+		setReanalyzeMinimized(false);
 		setReanalyzingCharacterId(null);
 		setOldBiography("");
 		setNewBiography("");
@@ -2134,6 +2220,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 	// 关闭重新分析弹窗
 	const handleCloseReanalyzeModal = useCallback(() => {
 		setShowReanalyzeModal(false);
+		setReanalyzeMinimized(false);
 		setReanalyzingCharacterId(null);
 		setOldBiography("");
 		setNewBiography("");
@@ -2296,6 +2383,7 @@ export function CharacterSettings({ novelId, novelName, onClose }: CharacterSett
 		}
 
 		setIsEnhancingCharacter(true);
+		let response = "";
 		try {
 			const existingInfo = {
 				name: editForm.name,
@@ -2358,7 +2446,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 
 			const config = buildRequestConfig(aiConfig);
 
-			const response = await sendChatCompletion(messages, config);
+			response = await sendChatCompletion(messages, config);
 
 			// 尝试从回复中提取JSON
 			const parsed = extractJSON(response) as Record<string, unknown>;
@@ -2385,7 +2473,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 
 			useUIStore.getState().showToast("角色卡片完善成功", "success");
 		} catch (err) {
-			logger.errorGeneric("角色卡片完善失败", { error: err });
+			logger.errorGeneric("角色卡片完善失败", { error: err }, "AI回复:", clipForLog(response));
 			useUIStore.getState().showToast("角色卡片完善失败: " + (err instanceof Error ? err.message : String(err)), "error");
 		} finally {
 			setIsEnhancingCharacter(false);
@@ -2489,10 +2577,48 @@ ${JSON.stringify(existingInfo, null, 2)}
 		}
 	}, [playingNoteCharacterId, ttsConfig]);
 
+	// 主弹窗最小化后的悬浮窗信息
+	let settingsFloatingInfo: {
+		title: string;
+		icon: ReactNode;
+		status: "running" | "success" | "error";
+		message: string;
+		elapsed: number;
+	} | null = null;
+	if (settingsMinimized && minimizedSettingsTask) {
+		if (minimizedSettingsTask === "worldbuilding") {
+			const active = wbIsAnalyzing;
+			settingsFloatingInfo = {
+				title: "世界观分析",
+				icon: <Icons.globe size={16} />,
+				status: active ? "running" : wbAnalyzeError ? "error" : "success",
+				message: active ? "正在分析整本小说提取世界观…" : wbAnalyzeError ?? "世界观分析完成",
+				elapsed: wbAnalyzeLastElapsed,
+			};
+		} else {
+			const copy = GRAPH_TASK_COPY[minimizedSettingsTask];
+			const active = graphTaskActive && graphTask?.kind === minimizedSettingsTask;
+			const error = graphTask?.kind === minimizedSettingsTask ? graphTask.error : null;
+			settingsFloatingInfo = {
+				title: copy.title,
+				icon: minimizedSettingsTask === "generate"
+					? <Icons.sparkle size={16} />
+					: minimizedSettingsTask === "merge"
+						? <Icons.combine size={16} />
+						: <Icons.network size={16} />,
+				status: active ? "running" : error ? "error" : "success",
+				message: active ? copy.running : error ?? copy.success,
+				elapsed: graphTaskElapsed,
+			};
+		}
+	}
+
 	return (<>
 		<Dialog
-			open
+			open={visible && !settingsMinimized}
 			onClose={onClose}
+			onMinimize={activeSettingsTask ? handleMinimizeSettings : undefined}
+			minimizeLabel="最小化到悬浮窗"
 			size="xl"
 			className="char-dialog"
 			bodyClassName="char-dialog-body"
@@ -2554,6 +2680,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 								variant="ghost"
 								onClick={() => {
 									setAnalyzeUpdateOnly(false);
+									setAnalyzeMinimized(false);
 									setShowAnalyzeModal(true);
 								}}
 								disabled={isAnalyzing}
@@ -2697,6 +2824,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 						variant="secondary"
 						onClick={() => {
 							setAnalyzeUpdateOnly(true);
+							setAnalyzeMinimized(false);
 							setShowAnalyzeModal(true);
 						}}
 						disabled={isAnalyzing}
@@ -2997,6 +3125,17 @@ ${JSON.stringify(existingInfo, null, 2)}
 				)}
 			</Dialog>
 
+		{settingsMinimized && settingsFloatingInfo && (
+			<TaskFloatingWindow
+				title={settingsFloatingInfo.title}
+				icon={settingsFloatingInfo.icon}
+				status={settingsFloatingInfo.status}
+				message={settingsFloatingInfo.message}
+				elapsed={settingsFloatingInfo.elapsed}
+				onRestore={handleRestoreSettings}
+			/>
+		)}
+
 		{/* 检测到的新角色弹窗 */}
 		{showDetectModal && (
 		<Dialog
@@ -3234,10 +3373,17 @@ ${JSON.stringify(existingInfo, null, 2)}
 		)}
 
 		{/* AI分析角色弹窗 */}
-		{showAnalyzeModal && (
+		{showAnalyzeModal && (<>
 		<Dialog
-			open
-			onClose={() => !isAnalyzing && setShowAnalyzeModal(false)}
+			open={visible && !analyzeMinimized}
+			onClose={() => {
+				if (!isAnalyzing) {
+					setAnalyzeMinimized(false);
+					setShowAnalyzeModal(false);
+				}
+			}}
+			onMinimize={isAnalyzing ? () => setAnalyzeMinimized(true) : undefined}
+			minimizeLabel="最小化到悬浮窗"
 			size="lg"
 			icon={<Icons.sparkles size={16} />}
 			title="AI 角色分析"
@@ -3248,6 +3394,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 						variant="secondary"
 						onClick={() => {
 							setIsAnalyzing(false);
+							setAnalyzeMinimized(false);
 							setShowAnalyzeModal(false);
 						}}
 					>
@@ -3255,7 +3402,13 @@ ${JSON.stringify(existingInfo, null, 2)}
 					</Button>
 				) : (
 					<>
-						<Button variant="secondary" onClick={() => setShowAnalyzeModal(false)}>
+						<Button
+							variant="secondary"
+							onClick={() => {
+								setAnalyzeMinimized(false);
+								setShowAnalyzeModal(false);
+							}}
+						>
 							<Icons.close size={16} />
 							关闭
 						</Button>
@@ -3361,7 +3514,27 @@ ${JSON.stringify(existingInfo, null, 2)}
 							</div>
 						)}
 		</Dialog>
+		{analyzeMinimized && (
+			<TaskFloatingWindow
+				title="AI 角色分析"
+				icon={<Icons.sparkles size={16} />}
+				status={isAnalyzing ? "running" : analyzeError ? "error" : "success"}
+				message={isAnalyzing
+					? analyzeProgress.phase === "knowledge"
+						? "正在识别小说，识别不到将回退全文分析…"
+						: analyzeProgress.phase === "analyze"
+							? "正在逐段分析角色信息与关系…"
+							: "正在综合整合角色档案…"
+					: analyzeError ?? "角色分析完成"}
+				progress={isAnalyzing && analyzeProgress.phase !== "knowledge" ? analyzeProgress : undefined}
+				elapsed={analyzeLastElapsed}
+				onRestore={() => {
+					setAnalyzeMinimized(false);
+					onReopen?.();
+				}}
+			/>
 		)}
+		</>)}
 
 		{/* 角色合并弹窗 */}
 		{showMergeModal && (
@@ -4055,10 +4228,12 @@ ${JSON.stringify(existingInfo, null, 2)}
 		)}
 
 		{/* 重新分析角色小传弹窗 */}
-		{showReanalyzeModal && (
+		{showReanalyzeModal && (<>
 		<Dialog
-			open
+			open={visible && !reanalyzeMinimized}
 			onClose={handleCloseReanalyzeModal}
+			onMinimize={isReanalyzing ? () => setReanalyzeMinimized(true) : undefined}
+			minimizeLabel="最小化到悬浮窗"
 			size="lg"
 			icon={<Icons.refreshCw size={16} />}
 			title="重新分析角色小传"
@@ -4125,7 +4300,20 @@ ${JSON.stringify(existingInfo, null, 2)}
 							</div>
 						)}
 		</Dialog>
+		{reanalyzeMinimized && (
+			<TaskFloatingWindow
+				title="重新分析角色小传"
+				icon={<Icons.refreshCw size={16} />}
+				status={isReanalyzing ? "running" : reanalyzeError ? "error" : "success"}
+				message={isReanalyzing ? "正在结合全文重写角色小传…" : reanalyzeError ?? "角色小传已重新生成"}
+				elapsed={reanalyzeLastElapsed}
+				onRestore={() => {
+					setReanalyzeMinimized(false);
+					onReopen?.();
+				}}
+			/>
 		)}
+		</>)}
 
 		<ConfirmModal
 			show={confirmModal.show}
@@ -4147,6 +4335,8 @@ ${JSON.stringify(existingInfo, null, 2)}
 			novelId={novelId}
 			show={showEventModal}
 			onClose={() => setShowEventModal(false)}
+			onMinimizedChange={setEventMinimized}
+			onRestore={onReopen}
 		/>
 	</>);
 }

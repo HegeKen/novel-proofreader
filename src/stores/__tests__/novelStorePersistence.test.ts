@@ -65,7 +65,7 @@ describe("novelStore 落盘策略", () => {
 		useNovelStore.getState().selectNovel("novel-2");
 
 		expect(saveNovelToStorage).toHaveBeenCalledTimes(1);
-		expect(saveNovelToStorage).toHaveBeenCalledWith("测试小说.txt", "她喊道。");
+		expect(saveNovelToStorage).toHaveBeenCalledWith("novel-1", "测试小说.txt", "她喊道。");
 		// 同步写入 IndexedDB 备份
 		expect(saveNovelText).toHaveBeenCalledWith("novel:测试小说", "她喊道。");
 	});

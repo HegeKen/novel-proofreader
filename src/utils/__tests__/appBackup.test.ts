@@ -33,6 +33,15 @@ describe("parseAppBackupData", () => {
 		expect(result.secureStorage["apiKey-deepseek"]).toBe("secret");
 	});
 
+	it("接受按小说目录拆分的正文路径", () => {
+		const backup = validBackup();
+		backup.documents = {
+			"novels/novel-1/测试小说.txt": "第一章\n正文",
+			"characters/novel-1/characters.json": "[]",
+		};
+		expect(parseAppBackupData(JSON.stringify(backup)).documents["novels/novel-1/测试小说.txt"]).toContain("正文");
+	});
+
 	it("拒绝不支持的版本", () => {
 		const backup = { ...validBackup(), version: 2 };
 		expect(() => parseAppBackupData(JSON.stringify(backup))).toThrow("版本不受支持");

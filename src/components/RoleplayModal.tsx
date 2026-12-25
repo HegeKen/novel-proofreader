@@ -19,7 +19,7 @@ import { CharacterAvatar } from "./CharacterAvatar";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { Button, Dialog, IconButton, Select, Textarea } from "./ui";
 import { RoleplayProfileModal } from "./RoleplayProfileModal";
-import { logger } from "../utils/logger";
+import { logger, clipForLog } from "../utils/logger";
 import { formatDateTime } from "../utils/formatters";
 import { getRoleName } from "../utils/characterRoles";
 import type { CharacterInfo, CharacterRelationship, RoleplayMessage, RoleplaySession } from "../types";
@@ -150,6 +150,8 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 	const abortRef = useRef<AbortController | null>(null);
 	const ttsAbortRef = useRef<AbortController | null>(null);
 	const messagesContainerRef = useRef<HTMLDivElement>(null);
+	// 最近一次 AI 原始回复，仅用于请求失败时写入日志便于定位
+	const lastAiRawReplyRef = useRef("");
 
 	// 打开时重置状态（弹窗由外部 show 控制，打开瞬间同步重置内部表单状态是合理的初始化）
 	useEffect(() => {
@@ -359,6 +361,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 		const config = buildRequestConfig(aiConfig, { enableLogging: aiConfig.enableLogging });
 		logger.info("[Roleplay]", `向「${character.name}」请求回复, 历史 ${history.length} 条`);
 		const reply = await sendChatCompletion(messages, config, signal);
+		lastAiRawReplyRef.current = reply;
 		return { segments: parseMultiRoleplayResponse(reply) ?? [], raw: reply };
 	}, [aiConfig, characters, relationships, worldbuilding, chapters, promptConfig]);
 
@@ -512,7 +515,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 			}
 		} catch (err) {
 			if (err instanceof Error && err.name !== "AbortError") {
-				logger.errorGeneric("[Roleplay]", "AI 回复失败", err);
+				logger.errorGeneric("[Roleplay]", "AI 回复失败", err, "AI回复:", clipForLog(lastAiRawReplyRef.current));
 				useUIStore.getState().showToast(
 					"获取回复失败: " + (err instanceof Error ? err.message : String(err)),
 					"error",
@@ -562,7 +565,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 			}
 		} catch (err) {
 			if (err instanceof Error && err.name !== "AbortError") {
-				logger.errorGeneric("[Roleplay]", "角色发言生成失败", err);
+				logger.errorGeneric("[Roleplay]", "角色发言生成失败", err, "AI回复:", clipForLog(lastAiRawReplyRef.current));
 				useUIStore.getState().showToast(
 					"获取回复失败: " + (err instanceof Error ? err.message : String(err)),
 					"error",

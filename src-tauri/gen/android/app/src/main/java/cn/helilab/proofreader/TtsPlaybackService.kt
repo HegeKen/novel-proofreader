@@ -27,6 +27,17 @@ class TtsPlaybackService : Service() {
         const val ACTION_STOP = "cn.helilab.proofreader.TTS_STOP"
         const val ACTION_UPDATE = "cn.helilab.proofreader.TTS_UPDATE"
 
+        /** 服务是否已创建运行；未运行时忽略通知更新，避免把前台服务误拉起 */
+        @Volatile
+        var isRunning = false
+            private set
+
+        /** 最近一次通知标题/播放状态，服务尚未创建完成时暂存，创建后立即应用 */
+        @Volatile
+        private var pendingTitle: String? = null
+        @Volatile
+        private var pendingPlaying: Boolean? = null
+
         fun start(context: Context) {
             val intent = Intent(context, TtsPlaybackService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -41,6 +52,8 @@ class TtsPlaybackService : Service() {
         }
 
         fun updateTitle(context: Context, title: String) {
+            pendingTitle = title
+            if (!isRunning) return
             val intent = Intent(context, TtsPlaybackService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra("title", title)
@@ -49,6 +62,8 @@ class TtsPlaybackService : Service() {
         }
 
         fun updatePlayingState(context: Context, playing: Boolean) {
+            pendingPlaying = playing
+            if (!isRunning) return
             val intent = Intent(context, TtsPlaybackService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra("isPlaying", playing)
@@ -68,6 +83,10 @@ class TtsPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
+        // 应用服务创建前前端已下发的标题/播放状态，避免启动瞬间显示默认文案
+        pendingTitle?.let { currentTitle = it }
+        pendingPlaying?.let { isPlaying = it }
         createNotificationChannel()
         acquireWakeLock()
     }
@@ -105,6 +124,7 @@ class TtsPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        isRunning = false
         releaseWakeLock()
         super.onDestroy()
     }

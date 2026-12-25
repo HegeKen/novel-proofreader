@@ -8,10 +8,11 @@ import { useUIStore } from "../stores/uiStore";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useConfigStore } from "../stores/configStore";
 import { generateNovelEvents, sendChatCompletion, extractJSON } from "../utils/aiClient";
-import { logger } from "../utils/logger";
+import { logger, clipForLog } from "../utils/logger";
 import { generateId } from "../utils/id";
-import { useElapsedTime } from "../hooks/useElapsedTime";
+import { useTaskElapsed } from "../hooks/useElapsedTime";
 import { GenerationProgress } from "./GenerationProgress";
+import { TaskFloatingWindow } from "./TaskFloatingWindow";
 import { sendTaskNotification } from "../utils/notifications";
 import { normalizeChapterTitle, parseChapterInfo, findMatchedChapter, normalizeEventChapter } from "../utils/chapterMatch";
 import { findChaptersByTitles } from "../utils/novelUpdate";
@@ -22,6 +23,10 @@ interface NovelEventModalProps {
 	novelId: string | null;
 	show: boolean;
 	onClose: () => void;
+	/** 最小化状态变化（供父级在关闭设置弹窗后保活悬浮窗） */
+	onMinimizedChange?: (minimized: boolean) => void;
+	/** 点击悬浮窗恢复时的额外回调（如重新拉起宿主弹窗） */
+	onRestore?: () => void;
 }
 
 interface EventFormData {
@@ -186,7 +191,13 @@ function buildAIErrorMessage(action: string, error: unknown): string {
 	return `${action}失败：${errorMessage.slice(0, 50)}`;
 }
 
-export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show, onClose }) => {
+export const NovelEventModal: React.FC<NovelEventModalProps> = ({
+	novelId,
+	show,
+	onClose,
+	onMinimizedChange,
+	onRestore,
+}) => {
 	const novelEventsMap = useCharacterStore((s) => s.novelEvents);
 	const storeEvents = useMemo(() => (novelId ? novelEventsMap[novelId] ?? [] : []), [novelEventsMap, novelId]);
 	const addEvent = useCharacterStore((s) => s.addEvent);
@@ -214,8 +225,29 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 	const [generationPhase, setGenerationPhase] = useState<string>("");
 	const [generationStatus, setGenerationStatus] = useState<"success" | "error" | "info" | null>(null);
 	const [generationMessage, setGenerationMessage] = useState("");
-	// 大事记生成已耗时（生成中动态更新）
-	const generationElapsed = useElapsedTime(isGenerating);
+	// 最小化到悬浮窗状态
+	const [minimized, setMinimized] = useState(false);
+	// 大事记生成已耗时（生成中动态更新，结束后保留最终值）
+	const { elapsed: generationElapsed, lastElapsed: generationLastElapsed } = useTaskElapsed(isGenerating);
+	// 关闭弹窗时同步重置最小化状态
+	const handleDialogClose = useCallback(() => {
+		setMinimized(false);
+		onMinimizedChange?.(false);
+		onClose();
+	}, [onClose, onMinimizedChange]);
+
+	// 最小化到悬浮窗
+	const handleMinimize = useCallback(() => {
+		setMinimized(true);
+		onMinimizedChange?.(true);
+	}, [onMinimizedChange]);
+
+	// 点击悬浮窗恢复原窗口
+	const handleRestore = useCallback(() => {
+		setMinimized(false);
+		onMinimizedChange?.(false);
+		onRestore?.();
+	}, [onMinimizedChange, onRestore]);
 	// 记录上一生成阶段，用于阶段完成时推送系统通知
 	const prevGenPhaseRef = useRef<"analyze" | "merge" | null>(null);
 
@@ -466,6 +498,7 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 			);
 
 			if (!result || !Array.isArray(result.events) || result.events.length === 0) {
+				logger.warn("[NovelEventModal] 补全 AI 未返回有效事件", "AI回复:", clipForLog(result));
 				setGenerationStatus("error");
 				setGenerationMessage("未生成任何事件，请重试");
 				return;
@@ -593,6 +626,7 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 			);
 
 			if (!result || !Array.isArray(result.events) || result.events.length === 0) {
+				logger.warn("[NovelEventModal] AI 未返回有效事件", "AI回复:", clipForLog(result));
 				setGenerationStatus("error");
 				setGenerationMessage("未生成任何事件，请重试");
 				return;
@@ -748,6 +782,7 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({ novelId, show,
 		setGenerationMessage("正在让 AI 重新排序大事记...");
 		logger.proofread("[NovelEventModal] 开始 AI 重新排序大事记");
 
+		let aiResponse = "";
 		try {
 			const eventsJson = JSON.stringify(storeEvents.map((evt, idx) => ({
 				originalIndex: idx + 1,
@@ -781,9 +816,9 @@ ${eventsJson}`;
 				{ role: "user" as const, content: userPrompt },
 			];
 
-			const response = await sendChatCompletion(messages, aiConfig);
+			aiResponse = await sendChatCompletion(messages, aiConfig);
 
-			const reorderedEvents = extractJSON(response) as Array<{ title: string; description: string; timeOrder: number; chapterOrder: number; timeInfo: string; chapter: string; volume?: string }>;
+			const reorderedEvents = extractJSON(aiResponse) as Array<{ title: string; description: string; timeOrder: number; chapterOrder: number; timeInfo: string; chapter: string; volume?: string }>;
 			if (!Array.isArray(reorderedEvents) || reorderedEvents.length === 0) {
 				setGenerationStatus("error");
 				setGenerationMessage("未返回任何事件");
@@ -813,7 +848,7 @@ ${eventsJson}`;
 			logger.proofread(`[NovelEventModal] AI 重新排序成功，更新了 ${updatedEvents.length} 个事件`);
 			sendTaskNotification("大事记重新排序完成", `已按故事逻辑重排 ${updatedEvents.length} 个大事记`);
 		} catch (err) {
-			logger.errorGeneric("[NovelEventModal] AI 重新排序失败:", err);
+			logger.errorGeneric("[NovelEventModal] AI 重新排序失败:", err, "AI回复:", clipForLog(aiResponse));
 			const errorMessage = err instanceof Error ? err.message : "排序失败";
 			setGenerationStatus("error");
 			setGenerationMessage(buildAIErrorMessage("排序", errorMessage));
@@ -860,10 +895,12 @@ ${eventsJson}`;
 
 	if (!show || !novelId) return null;
 
-	return (
+	return (<>
 		<Dialog
-			open={show && !!novelId}
-			onClose={onClose}
+			open={show && !!novelId && !minimized}
+			onClose={handleDialogClose}
+			onMinimize={isGenerating || generationStatus ? handleMinimize : undefined}
+			minimizeLabel="最小化到悬浮窗"
 			title="小说大事记"
 			icon={<Icons.list size={16} />}
 			size="lg"
@@ -1216,5 +1253,19 @@ ${eventsJson}`;
 				onCancel={() => setShowRegenerateConfirm(false)}
 			/>
 		</Dialog>
-	);
+		{minimized && (isGenerating || generationStatus) && (
+			<TaskFloatingWindow
+				title="小说大事记"
+				icon={<Icons.list size={16} />}
+				status={isGenerating ? "running" : generationStatus === "error" ? "error" : "success"}
+				message={
+					generationMessage ||
+					(isGenerating ? generationPhase || "AI 正在分析小说生成大事记…" : "任务已结束")
+				}
+				progress={generationProgress.total > 1 ? generationProgress : undefined}
+				elapsed={generationLastElapsed}
+				onRestore={handleRestore}
+			/>
+		)}
+	</>);
 };

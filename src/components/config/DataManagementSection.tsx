@@ -5,6 +5,8 @@ import { useRoleplayStore } from "../../stores/roleplayStore";
 import { useUIStore } from "../../stores/uiStore";
 import { isMacOSPlatform, openFullDiskAccessSettings, checkFullDiskAccess } from "../../utils/systemPermissions";
 import { exportAppBackup, importAppBackup, restoreAppBackup } from "../../utils/appBackup";
+import { isDiskPersistenceEnabled } from "../../utils/diskPersistence";
+import { flushLocalStorageToDisk } from "../../utils/storeDiskRegistry";
 import { logger } from "../../utils/logger";
 import { Icons } from "../Icons";
 import { Button, IconButton } from "../ui";
@@ -30,6 +32,7 @@ export function DataManagementSection() {
 	// 仅当确认未授权时才提示，null 表示尚未检测（避免已授权时闪现提示卡片）
 	const [hasFullDiskAccess, setHasFullDiskAccess] = useState<boolean | null>(null);
 	const [backupOperation, setBackupOperation] = useState<"export" | "import" | null>(null);
+	const [diskFlushRunning, setDiskFlushRunning] = useState(false);
 
 	useEffect(() => {
 		if (!isMacOS) return;
@@ -111,6 +114,23 @@ export function DataManagementSection() {
 			confirmText: "选择备份文件",
 			onConfirm: () => { void performImport(); },
 		});
+	};
+
+	const handleFlushToDisk = async () => {
+		setDiskFlushRunning(true);
+		try {
+			const count = await flushLocalStorageToDisk();
+			if (count === 0) {
+				showToast("localStorage 已清空，当前数据均由磁盘承载", "success");
+			} else {
+				showToast(`已将 ${count} 项本地数据落盘并清空 localStorage，后续更新将直接写入磁盘`, "success");
+			}
+		} catch (error) {
+			logger.errorGeneric("[Storage]", "localStorage 落盘失败:", error);
+			showToast(`落盘失败：${error instanceof Error ? error.message : String(error)}`, "error", 6000);
+		} finally {
+			setDiskFlushRunning(false);
+		}
 	};
 
 	const handleClearNovelData = (novelId: string, novelName: string) => {
@@ -229,6 +249,29 @@ export function DataManagementSection() {
 					</div>
 				</div>
 			</div>
+
+			{isDiskPersistenceEnabled() && (
+				<div className="ui-card cfg-card">
+					<div className="cfg-card-head">
+						<div className="cfg-card-icon"><Icons.folder size={20} /></div>
+						<div className="cfg-card-heading">
+							<span className="cfg-card-label">落盘本地数据</span>
+							<span className="cfg-card-desc">
+								将当前 localStorage 中的小说、角色、配音、校对、阅读进度、配置，以及 IndexedDB 中的小说正文、剧本、音频、有声书草稿、校对快照等数据写入磁盘并清空对应本地缓存：磁盘缺失的文件直接写入，已存在的同名文件将被覆盖。
+							</span>
+						</div>
+					</div>
+					<div className="cfg-card-foot">
+						<span className="cfg-card-note"><Icons.alertCircle size={14} />按小说拆分的数据会写入各自独立的目录文件；加密密钥库会保留以确保已加密配置可正常解密。</span>
+						<div className="cfg-actions">
+							<Button variant="secondary" onClick={() => { void handleFlushToDisk(); }} disabled={diskFlushRunning}>
+								{diskFlushRunning ? <Icons.loader2 size={14} className="spin" /> : <Icons.saveOriginal size={14} />}
+								{diskFlushRunning ? "正在落盘" : "落盘到内置存储"}
+							</Button>
+						</div>
+					</div>
+				</div>
+			)}
 
 			{/* 小说列表 */}
 			{novels.length > 0 && (

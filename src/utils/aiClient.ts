@@ -3,7 +3,7 @@
 // ============================================================
 import { invoke } from "@tauri-apps/api/core";
 import type { AIConfig, AIProvider, ApiFormat, LocalModelConfig, NovelWorldbuilding, CharacterInfo, CharacterRelationship } from "../types";
-import { logger } from "./logger";
+import { logger, clipForLog } from "./logger";
 import { normalizeCJKVariants } from "./normalizeCJK";
 import { generateId } from "./id";
 import { useAppMetaStore } from "../stores/appMetaStore";
@@ -104,6 +104,8 @@ export function detectProvider(baseURL: string): AIProvider {
 	if (url.includes("xiaomimimo") || url.includes("mimo")) return "mimo";
 	if (url.includes("dashscope") || url.includes("maas.aliyuncs")) return "qwen";
 	if (url.includes("bigmodel")) return "glm";
+	if (url.includes("hunyuan") || url.includes("tencentmaas") || url.includes("lkeap")) return "hunyuan";
+	if (url.includes("minimax")) return "minimax";
 	if (url.includes("openrouter")) return "openrouter";
 	if (url.includes("siliconflow")) return "siliconflow";
 	if (url.includes("openai")) return "openai";
@@ -2859,18 +2861,23 @@ export async function analyzeWorldbuilding(
 			{ role: "user", content: userPromptTemplate.replace("{chunk}", chunks[i]) },
 		];
 
+		let response = "";
 		try {
-			const response = await sendChatCompletion(messages, config, signal);
+			response = await sendChatCompletion(messages, config, signal);
 			const jsonMatch = response.match(/\{[\s\S]*\}/);
 			if (jsonMatch) {
 				const parsed = JSON.parse(jsonMatch[0]) as NovelWorldbuilding;
 				// 优先取有内容的结果（后面批次覆盖前面）
 				if (parsed.worldType) {
 					result = parsed;
+				} else {
+					logger.warn(`[Worldbuilding] 批次 ${i + 1} JSON 中缺少 worldType`, clipForLog(response));
 				}
+			} else {
+				logger.warn(`[Worldbuilding] 批次 ${i + 1} 响应中未找到 JSON`, clipForLog(response));
 			}
 		} catch (err) {
-			logger.warn("[Worldbuilding] 批次分析失败:", err);
+			logger.warn("[Worldbuilding] 批次分析失败:", err, "AI回复:", clipForLog(response));
 		}
 	}
 
@@ -3101,6 +3108,36 @@ export const RELATIONSHIP_GRAPH_LAYOUT_SYSTEM_PROMPT = `你是一位小说角色
 ]
 必须为【每一个】角色都输出一个坐标，不要遗漏，也不要输出不存在的角色。`;
 
+/** AI 生成/梳理角色关系时的系统提示词 */
+export const RELATIONSHIP_GRAPH_RELATION_SYSTEM_PROMPT = `你是一位小说角色关系分析专家，请根据角色信息与已有关系，整理并输出角色之间的关系。
+
+## 关系类型（relationType 只能使用下列英文值，可多选，使用数组表示）
+- 亲密/家庭：couple 夫妻、lover 恋人、ex-lover 前任
+- 亲子：father-son 父子、father-daughter 父女、mother-son 母子、mother-daughter 母女
+- 兄弟姐妹：brother 兄弟、sister 姐妹、brother-sister 兄妹、sister-brother 姐弟
+- 姻亲：mother-daughter-in-law 婆媳、father-daughter-in-law 公媳、mother-son-in-law 岳母女婿、father-son-in-law 翁婿、co-parents-male 亲家公、co-parents-female 亲家母、relative 亲戚
+- 社交：classmate 同学、friend 朋友、bestie 闺蜜、rival 竞争对手、arch-enemy 宿敌、enemy 仇人、neighbor 邻居、stranger 陌生人
+- 师承/职场：master-disciple 师徒、teacher-student 师生、employer-employee 上下级、colleague 同事
+- 其他：other 其他（具体关系名称写到 customRelationType）
+
+## 输出格式
+严格输出一个 JSON 数组，不要输出任何解释文字或 Markdown 代码块。每个元素格式如下：
+[
+  {
+    "sourceName": "角色A的准确姓名（必须与角色列表中的 name 完全一致）",
+    "targetName": "角色B的准确姓名（必须与角色列表中的 name 完全一致）",
+    "relationType": ["friend"],
+    "customRelationType": "",
+    "sourceNickname": ["角色B对角色A的称呼"],
+    "targetNickname": ["角色A对角色B的称呼"]
+  }
+]
+
+## 要求
+- sourceName / targetName 只能使用角色列表中已有的 name，禁止编造或使用别名
+- 不要输出角色坐标、布局或其他字段
+- 没有明确关系时输出 []`;
+
 /** 角色分析结果类型 */
 export interface CharacterAnalysisResult {
 	characters: Array<{
@@ -3181,7 +3218,7 @@ export async function analyzeCharactersFromKnowledge(
 	const parsed = parseCharacterAnalysisResponse(response) as Partial<CharacterKnowledgeResult> | null;
 
 	if (!parsed) {
-		logger.info(`[CharacterKnowledge] 「${name}」响应无法解析，按未知处理`);
+		logger.warn(`[CharacterKnowledge] 「${name}」响应无法解析，按未知处理`, "AI回复:", clipForLog(response));
 		return { known: false, confidence: 0, characters: [], relationships: [] };
 	}
 
@@ -3201,7 +3238,7 @@ export async function analyzeCharactersFromKnowledge(
 	}));
 
 	if (parsed.known !== true || characters.length === 0) {
-		logger.info(`[CharacterKnowledge] 「${name}」模型不认识或未返回角色，回退全文分析`);
+		logger.warn(`[CharacterKnowledge] 「${name}」模型不认识或未返回角色，回退全文分析`, "AI回复:", clipForLog(response));
 		return { known: false, confidence, characters: [], relationships: [] };
 	}
 
@@ -3259,8 +3296,9 @@ export async function analyzeCharactersInBatches(
 			{ role: "user", content: userPromptTemplate.replace("{chunk}", chunks[i]) },
 		];
 
+		let response = "";
 		try {
-			const response = await sendChatCompletion(messages, config, signal);
+			response = await sendChatCompletion(messages, config, signal);
 
 			const result = parseCharacterAnalysisResponse(response);
 
@@ -3289,10 +3327,10 @@ export async function analyzeCharactersInBatches(
 					mergedWorldbuilding = result.worldbuilding;
 				}
 			} else {
-				logger.warn(`[CharacterAnalysis] 批次 ${i + 1} 无法从响应中提取任何数据`);
+				logger.warn(`[CharacterAnalysis] 批次 ${i + 1} 无法从响应中提取任何数据`, clipForLog(response));
 			}
 		} catch (err) {
-			logger.warn("[CharacterAnalysis] 批次分析失败:", err);
+			logger.warn("[CharacterAnalysis] 批次分析失败:", err, "AI回复:", clipForLog(response));
 		} finally {
 			// 进度统一计算：第一阶段占前 total 步，第二阶段占后续步数
 			// 在第一阶段结束前无法知道第二阶段的实际步数，先用 total 显示
@@ -3332,6 +3370,7 @@ export async function analyzeCharactersInBatches(
 		// 多个片段，需要综合分析
 		phase2Current++;
 
+		let response = "";
 		try {
 			// 先对数组字段做程序化并集，确保不丢失任何信息
 			const mergedAliases = [...new Set(fragments.flatMap(f => f.aliases || []))];
@@ -3358,7 +3397,7 @@ export async function analyzeCharactersInBatches(
 				{ role: "user", content: userPrompt },
 			];
 
-			const response = await sendChatCompletion(messages, configForCall, signal);
+			response = await sendChatCompletion(messages, configForCall, signal);
 			const result = parseCharacterAnalysisResponse(response);
 			const summarized = result?.characters?.[0] as CharacterAnalysisResult["characters"][0] | undefined;
 
@@ -3368,11 +3407,11 @@ export async function analyzeCharactersInBatches(
 				summarized.appearances = [...new Set([...(summarized.appearances || []), ...mergedAppearances])];
 				allCharacters.push(summarized);
 			} else {
-				logger.warn(`[CharacterAnalysis] 角色「${name}」综合分析JSON解析失败，使用原始数据`);
+				logger.warn(`[CharacterAnalysis] 角色「${name}」综合分析JSON解析失败，使用原始数据`, clipForLog(response));
 				allCharacters.push(fragments[0]);
 			}
 		} catch (err) {
-			logger.warn(`[CharacterAnalysis] 角色「${name}」综合分析失败:`, err);
+			logger.warn(`[CharacterAnalysis] 角色「${name}」综合分析失败:`, err, "AI回复:", clipForLog(response));
 			// 失败时使用第一个片段作为兜底
 			allCharacters.push(fragments[0]);
 		} finally {
@@ -3842,8 +3881,9 @@ ${chunks[i]}`;
     // 追加当前批次的 user 消息到对话历史
     conversationHistory.push({ role: "user", content: userPrompt });
 
+    let response = "";
     try {
-      const response = await sendChatCompletion(conversationHistory, configForCall);
+      response = await sendChatCompletion(conversationHistory, configForCall);
 
       // 将 AI 回复追加到对话历史，供下一批次作为上下文
       conversationHistory.push({ role: "assistant", content: response });
@@ -3855,7 +3895,7 @@ ${chunks[i]}`;
           result = JSON.parse(jsonMatch[0]);
         }
       } catch (parseErr) {
-        logger.warn(`[NovelEvents] 批次 ${i + 1} JSON 解析失败:`, parseErr);
+        logger.warn(`[NovelEvents] 批次 ${i + 1} JSON 解析失败:`, parseErr, "AI回复:", clipForLog(response));
       }
 
       if (result && Array.isArray(result.events)) {
@@ -3870,11 +3910,11 @@ ${chunks[i]}`;
         logger.info(`[NovelEvents] 批次 ${i + 1} 解析成功: ${result.events.length} 个事件`);
       } else {
         failedBatches.push(i + 1);
-        logger.warn(`[NovelEvents] 批次 ${i + 1} 返回空结果`);
+        logger.warn(`[NovelEvents] 批次 ${i + 1} 返回空结果`, clipForLog(response));
       }
     } catch (err) {
       failedBatches.push(i + 1);
-      logger.warn(`[NovelEvents] 批次 ${i + 1} 分析失败:`, err);
+      logger.warn(`[NovelEvents] 批次 ${i + 1} 分析失败:`, err, "AI回复:", clipForLog(response));
       // 请求失败时移除刚追加的 user 消息，保持历史一致性
       conversationHistory.pop();
     } finally {
@@ -3906,8 +3946,9 @@ ${eventsJson}`;
     { role: "user", content: mergeUserContent },
   ];
 
+  let finalResponse = "";
   try {
-    const finalResponse = await sendChatCompletion(mergeMessages, configForCall);
+    finalResponse = await sendChatCompletion(mergeMessages, configForCall);
 
     let finalResult: NovelEventsResult | null = null;
     try {
@@ -3916,7 +3957,7 @@ ${eventsJson}`;
         finalResult = JSON.parse(jsonMatch[0]);
       }
     } catch (parseErr) {
-      logger.warn("[NovelEvents] 合并阶段 JSON 解析失败:", parseErr);
+      logger.warn("[NovelEvents] 合并阶段 JSON 解析失败:", parseErr, "AI回复:", clipForLog(finalResponse));
     }
 
     if (finalResult && Array.isArray(finalResult.events)) {
@@ -3925,8 +3966,9 @@ ${eventsJson}`;
       }
       return finalResult;
     }
+    logger.warn("[NovelEvents] 合并阶段未返回有效事件数组", clipForLog(finalResponse));
   } catch (err) {
-    logger.warn("[NovelEvents] 合并阶段失败，返回原始结果:", err);
+    logger.warn("[NovelEvents] 合并阶段失败，返回原始结果:", err, "AI回复:", clipForLog(finalResponse));
   } finally {
     onProgress?.(1, 1, "merge");
   }
@@ -4036,6 +4078,7 @@ ${titlesText || "无"}
 			.slice(0, 5);
 	}
 	
+	logger.warn("[ChapterTitle] 无法从 AI 回复中提取章节名建议", "AI回复:", clipForLog(response));
 	return [];
 }
 

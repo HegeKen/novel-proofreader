@@ -18,11 +18,13 @@ import { cancelPendingSave, useNovelStore } from "../stores/novelStore";
 import {
 	ensureTxtFilename,
 	flushNovelStorageWrites,
+	getNovelStoragePath,
 	loadNovelContent,
 	sanitizeNovelFilename,
 	saveNovelToStorage,
 } from "./fileExport";
 import { logger } from "./logger";
+import { isDiskPersistenceEnabled } from "./diskPersistence";
 import {
 	deleteNovelText,
 	flushNovelTextWrites,
@@ -73,9 +75,16 @@ function isAppStorageKey(key: string): boolean {
 
 function isSafeDocumentPath(path: string): boolean {
 	const parts = path.split("/");
-	if (parts.length !== 2 || !parts[1] || sanitizeNovelFilename(parts[1]) !== parts[1]) return false;
-	return (parts[0] === "novels" && parts[1].toLowerCase().endsWith(".txt"))
-		|| (parts[0] === "characters" && parts[1].toLowerCase().endsWith(".json"));
+	if (parts.length !== 2 && parts.length !== 3) return false;
+	const [directory, ...rest] = parts;
+	const fileName = rest[rest.length - 1];
+	if (!fileName || sanitizeNovelFilename(fileName) !== fileName) return false;
+	if (rest.length === 2) {
+		const novelDir = rest[0];
+		if (!novelDir || sanitizeNovelFilename(novelDir) !== novelDir) return false;
+	}
+	return (directory === "novels" && fileName.toLowerCase().endsWith(".txt"))
+		|| (directory === "characters" && fileName.toLowerCase().endsWith(".json"));
 }
 
 /** 解析并严格校验数据清单，拒绝非本应用或结构异常的备份。 */
@@ -128,7 +137,21 @@ async function collectDocuments(): Promise<StringRecord> {
 		if (!(await exists(directory, DOCUMENT_OPTIONS))) continue;
 		const entries = await readDir(directory, DOCUMENT_OPTIONS);
 		for (const entry of entries) {
-			if (!entry.name || entry.isDirectory || !entry.name.toLowerCase().endsWith(extension)) continue;
+			if (!entry.name) continue;
+			if (entry.isDirectory) {
+				// 按小说拆分的子目录（如 novels/<novelId>/<name>.txt、characters/<novelId>/characters.json）
+				const subDir = `${directory}/${entry.name}`;
+				if (!isSafeDocumentPath(`${subDir}/placeholder${extension}`)) continue;
+				const subEntries = await readDir(subDir, DOCUMENT_OPTIONS);
+				for (const subEntry of subEntries) {
+					if (!subEntry.name || subEntry.isDirectory || !subEntry.name.toLowerCase().endsWith(extension)) continue;
+					const path = `${subDir}/${subEntry.name}`;
+					if (!isSafeDocumentPath(path)) continue;
+					documents[path] = await readTextFile(path, DOCUMENT_OPTIONS);
+				}
+				continue;
+			}
+			if (!entry.name.toLowerCase().endsWith(extension)) continue;
 			const path = `${directory}/${entry.name}`;
 			if (!isSafeDocumentPath(path)) continue;
 			documents[path] = await readTextFile(path, DOCUMENT_OPTIONS);
@@ -139,20 +162,23 @@ async function collectDocuments(): Promise<StringRecord> {
 
 async function collectNovelTexts(documents: StringRecord): Promise<StringRecord> {
 	const texts: StringRecord = {};
-	for (const key of await listNovelKeys()) {
-		const text = await loadNovelText(key);
-		if (text !== null) texts[key] = text;
+	// 原生端小说正文已全部落盘到 documents，不再从 IndexedDB 收集
+	if (!isDiskPersistenceEnabled()) {
+		for (const key of await listNovelKeys()) {
+			const text = await loadNovelText(key);
+			if (text !== null) texts[key] = text;
+		}
 	}
 
 	const novelState = useNovelStore.getState();
 	for (const novel of novelState.novels) {
 		const key = getNovelStorageKey(novel.name);
-		const documentPath = `novels/${ensureTxtFilename(sanitizeNovelFilename(novel.name))}`;
+		const documentPath = getNovelStoragePath(novel.id, ensureTxtFilename(novel.name));
 		let text = novel.id === novelState.currentNovelId && novel.fullText
 			? novel.fullText
 			: texts[key] ?? documents[documentPath] ?? novel.fullText;
 		if (!text) {
-			text = await loadNovelContent(ensureTxtFilename(novel.name)) ?? text ?? "";
+			text = await loadNovelContent(novel.id, ensureTxtFilename(novel.name)) ?? text ?? "";
 		}
 		texts[key] = text;
 		documents[documentPath] = text;
@@ -318,39 +344,93 @@ export function replaceBackupLocalStorage(values: StringRecord): void {
 	}
 }
 
+/** 从备份的 localStorage 中解析小说名对应的 novelId（用于兼容旧版扁平小说文件） */
+function findNovelIdFromBackup(data: AppBackupData, name: string): string | null {
+	const raw = data.localStorage["novel-proofreader-novels"];
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(raw) as unknown;
+		if (!isRecord(parsed) || !isRecord(parsed.state)) return null;
+		const novels = parsed.state.novels;
+		if (!Array.isArray(novels)) return null;
+		const found = novels.find((item) => isRecord(item) && item.name === name);
+		return found && isRecord(found) && typeof found.id === "string" ? found.id : null;
+	} catch {
+		return null;
+	}
+}
+
+async function listDocumentFiles(directory: string, extension: string): Promise<string[]> {
+	const result: string[] = [];
+	if (!(await exists(directory, DOCUMENT_OPTIONS))) return result;
+	for (const entry of await readDir(directory, DOCUMENT_OPTIONS)) {
+		if (!entry.name) continue;
+		const path = `${directory}/${entry.name}`;
+		if (entry.isDirectory) {
+			result.push(...(await listDocumentFiles(path, extension)));
+			continue;
+		}
+		if (entry.name.toLowerCase().endsWith(extension)) result.push(path);
+	}
+	return result;
+}
+
 async function restoreDocuments(data: AppBackupData): Promise<void> {
 	await mkdir("novels", { ...DOCUMENT_OPTIONS, recursive: true });
 	await mkdir("characters", { ...DOCUMENT_OPTIONS, recursive: true });
 	const derivedNovelKeys = new Set<string>();
 	for (const [path, content] of Object.entries(data.documents)) {
 		if (!isSafeDocumentPath(path)) throw new Error("备份文件路径不安全");
-		if (path.startsWith("novels/")) {
-			const fileName = path.slice("novels/".length);
-			if (!(await saveNovelToStorage(fileName, content))) throw new Error(`小说文件恢复失败: ${fileName}`);
+		const parts = path.split("/");
+		if (parts[0] === "novels") {
+			const fileName = parts[parts.length - 1];
 			const name = fileName.replace(/\.txt$/i, "");
+			if (parts.length === 3) {
+				let novelId = parts[1];
+				try {
+					novelId = decodeURIComponent(parts[1]);
+				} catch {
+					// 保留原目录名
+				}
+				if (!(await saveNovelToStorage(novelId, fileName, content))) throw new Error(`小说文件恢复失败: ${path}`);
+			} else {
+				// 旧版扁平备份：优先按备份内小说元数据定位 novelId，找不到时才按旧路径恢复
+				const novelId = findNovelIdFromBackup(data, name);
+				if (novelId) {
+					if (!(await saveNovelToStorage(novelId, fileName, content))) throw new Error(`小说文件恢复失败: ${path}`);
+				} else {
+					await writeTextFile(path, content, DOCUMENT_OPTIONS);
+				}
+			}
 			const key = getNovelStorageKey(name);
 			derivedNovelKeys.add(key);
-			if (!(key in data.novelTexts) && !(await saveNovelText(key, content))) {
+			if (!isDiskPersistenceEnabled() && !(key in data.novelTexts) && !(await saveNovelText(key, content))) {
 				throw new Error(`小说正文恢复失败: ${key}`);
 			}
 		} else {
+			if (parts.length === 3) {
+				await mkdir(`characters/${parts[1]}`, { ...DOCUMENT_OPTIONS, recursive: true });
+			}
 			await writeTextFile(path, content, DOCUMENT_OPTIONS);
 		}
 	}
-	for (const [key, text] of Object.entries(data.novelTexts)) {
-		if (!(await saveNovelText(key, text))) throw new Error(`小说正文恢复失败: ${key}`);
+	// 原生端小说正文通过 documents 直接落盘，不再写入 IndexedDB
+	if (!isDiskPersistenceEnabled()) {
+		for (const [key, text] of Object.entries(data.novelTexts)) {
+			if (!(await saveNovelText(key, text))) throw new Error(`小说正文恢复失败: ${key}`);
+		}
 	}
 
 	// 新数据全部写入后再清理备份中不存在的旧文件，避免提前删除现有内容。
 	for (const [directory, extension] of [["novels", ".txt"], ["characters", ".json"]] as const) {
-		for (const entry of await readDir(directory, DOCUMENT_OPTIONS)) {
-			if (!entry.name || entry.isDirectory || !entry.name.toLowerCase().endsWith(extension)) continue;
-			const path = `${directory}/${entry.name}`;
+		for (const path of await listDocumentFiles(directory, extension)) {
 			if (!(path in data.documents) && isSafeDocumentPath(path)) await remove(path, DOCUMENT_OPTIONS);
 		}
 	}
-	for (const key of await listNovelKeys()) {
-		if (!(key in data.novelTexts) && !derivedNovelKeys.has(key)) await deleteNovelText(key);
+	if (!isDiskPersistenceEnabled()) {
+		for (const key of await listNovelKeys()) {
+			if (!(key in data.novelTexts) && !derivedNovelKeys.has(key)) await deleteNovelText(key);
+		}
 	}
 }
 

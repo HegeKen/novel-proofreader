@@ -3,6 +3,7 @@
 // ============================================================
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createDiskPersistedStorage } from "../utils/diskPersistence";
 import type { LocalModelState } from "../types";
 import { invoke } from "@tauri-apps/api/core";
 import { normalizeLocalEndpoint } from "../utils/localEndpoint";
@@ -445,6 +446,7 @@ export const useLocalModelStore = create<LocalModelStore>()(
 }),
 		{
 			name: "novel-proofreader-local-model",
+			storage: createDiskPersistedStorage(),
 			partialize: (state) => ({ localGuideShown: state.localGuideShown }),
 		},
 	),

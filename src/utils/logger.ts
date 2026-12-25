@@ -32,6 +32,20 @@ export function setLoggerEnabled(v: boolean) {
 	enabled = v;
 }
 
+/** 截断长文本用于日志：保留前 max 个字符并注明总长度，便于定位 AI 回复问题 */
+export function clipForLog(value: unknown, max = 800): string {
+	if (value === null || value === undefined) return "(空)";
+	const text = typeof value === "string" ? value : (() => {
+		try {
+			return JSON.stringify(value);
+		} catch {
+			return String(value);
+		}
+	})();
+	if (!text) return "(空)";
+	return text.length > max ? `${text.slice(0, max)}…(共 ${text.length} 字)` : text;
+}
+
 // Error 实例经 JSON.stringify 会变成 {}，统一转为可读对象，避免日志里只显示空对象
 function normalizeLogArg(arg: unknown): unknown {
 	if (arg instanceof Error) {

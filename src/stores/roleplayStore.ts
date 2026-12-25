@@ -3,6 +3,7 @@
 // ============================================================
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createNovelScopedDiskStorage, roleplayAdapter } from "../utils/novelScopedPersistence";
 import type { RoleplayMessage, RoleplaySession } from "../types";
 import { generateId } from "../utils/id";
 import { filterRecordByKeys } from "../utils/record";
@@ -309,6 +310,7 @@ export const useRoleplayStore = create<RoleplayState>()(
 		}),
 		{
 			name: "novel-proofreader-roleplay",
+			storage: createNovelScopedDiskStorage(roleplayAdapter),
 			// v1：会话新增 presentCharacterIds（群聊在场角色列表），旧数据从历史消息扫描重建
 			version: 1,
 			migrate: (persisted, version) => {

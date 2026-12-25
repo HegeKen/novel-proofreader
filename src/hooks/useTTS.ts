@@ -17,7 +17,7 @@ import {
 	type ParagraphEmotionResult,
 	type ChatMessage,
 } from "../utils/aiClient";
-import { logger } from "../utils/logger";
+import { logger, clipForLog } from "../utils/logger";
 import { startTtsService, stopTtsService, updateTtsNotification } from "../utils/androidService";
 import { ensureLocalTtsReady, ensureVoiceDesignReady, isTauriRuntime } from "../utils/localTts";
 import { analyzeParagraphLocally } from "../utils/localEmotionAnalysis";
@@ -394,21 +394,22 @@ export function useTTS() {
 			return true;
 		}).slice(0, 10) : [];
 
+		let aiResponse = "";
 		try {
 			const messages: ChatMessage[] = [
 				{ role: 'system', content: promptConfig.readingModeTtsBatch || READING_MODE_BATCH_TTS_ENHANCE_SYSTEM_PROMPT },
 				{ role: 'user', content: buildReadingModeBatchTTSEnhanceUserPrompt(targetParagraphs, startPara, configuredCharacters, relevantEvents) }
 			];
-			const response = await sendChatCompletion(messages, { ...aiConfig, apiKey: effectiveKey });
-			const parsed = parseBatchParagraphEmotionResult(response);
+			aiResponse = await sendChatCompletion(messages, { ...aiConfig, apiKey: effectiveKey });
+			const parsed = parseBatchParagraphEmotionResult(aiResponse);
 			if (parsed && parsed.size > 0) {
 				logger.tts(`批量情感分析成功：${parsed.size} 个段落（起始段 ${startPara}）`);
 				return parsed;
 			}
-			logger.tts("批量情感分析：AI 响应无法解析为段落结果");
+			logger.tts("批量情感分析：AI 响应无法解析为段落结果", clipForLog(aiResponse));
 			return emptyResult;
 		} catch (err) {
-			logger.tts("批量情感分析失败", { error: err instanceof Error ? err.message : String(err) });
+			logger.tts("批量情感分析失败", { error: err instanceof Error ? err.message : String(err) }, "AI回复:", clipForLog(aiResponse));
 			return emptyResult;
 		}
 	}, [aiConfig, getEffectiveAiApiKey, localEmotionEnabled, currentNovelId, getCharacters, promptConfig.readingModeTtsBatch, getEvents, chapters, currentChapterIndex]);
@@ -881,17 +882,34 @@ export function useTTS() {
 		}
 	}, [chapter, ttsConfig, hasTtsCredentials, hasEmotionAnalyzer, ttsCredentialHint, localEmotionEnabled, ensureEmotionAnalyzerReady, ttsPlaying, getVoiceForCharacter, paragraphEmotionCache, analyzeParagraphEmotion, getCharacters, currentNovelId, getVoiceDesignPromptForCharacter, getLocalSpeakerRefPathForCharacter, applyDialectLabel]);
 
-	// 更新通知栏标题（章节变化时）
-	useEffect(() => {
-		if (chapter) {
-			updateTtsNotification(chapter.title || `第 ${currentChapterIndex + 1} 章`, ttsPlaying).catch(() => {});
-		}
-	}, [chapter, chapter?.title, currentChapterIndex, ttsPlaying]);
+	const ttsActive = ttsPlaying || isStreamTTSPlaying;
+	const ttsWasActiveRef = useRef(false);
 
-	// 更新通知栏播放状态
+	// 仅在真正朗读时启动前台服务并更新通知栏；挂载或未朗读时不触碰服务，避免通知栏常驻
 	useEffect(() => {
-		updateTtsNotification(chapter?.title || `第 ${currentChapterIndex + 1} 章`, ttsPlaying || isStreamTTSPlaying).catch(() => {});
-	}, [chapter, chapter?.title, currentChapterIndex, ttsPlaying, isStreamTTSPlaying]);
+		if (!ttsActive) {
+			// 朗读由进行变为停止（如流式朗读自然结束）时关闭服务
+			if (ttsWasActiveRef.current) {
+				ttsWasActiveRef.current = false;
+				stopTtsService().catch((err) => logger.warn("[TTS]", "停止朗读服务失败:", err));
+			}
+			return;
+		}
+		ttsWasActiveRef.current = true;
+		const title = chapter?.title || `第 ${currentChapterIndex + 1} 章`;
+		// 等待服务启动后再更新标题与播放状态，避免更新早于服务创建
+		startTtsService()
+			.then(() => updateTtsNotification(title, true))
+			.catch((err) => logger.warn("[TTS]", "启动朗读服务失败:", err));
+	}, [ttsActive, chapter, chapter?.title, currentChapterIndex]);
+
+	// 离开阅读面板时一并停止前台服务，避免通知栏残留
+	useEffect(() => () => {
+		if (ttsWasActiveRef.current) {
+			ttsWasActiveRef.current = false;
+			stopTtsService().catch((err) => logger.warn("[TTS]", "停止朗读服务失败:", err));
+		}
+	}, []);
 
 	return {
 		ttsPlaying,

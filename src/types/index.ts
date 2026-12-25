@@ -80,6 +80,9 @@ export interface Chapter {
 /** API 请求格式 */
 export type ApiFormat = "openai" | "anthropic";
 
+/** 云端 API 线路：公共（按量付费）与厂商套餐线路 */
+export type AIRouteId = "public" | "token-plan" | "coding-plan";
+
 /** AI 模型配置 */
 export interface AIConfig {
 	baseURL: string;
@@ -90,6 +93,8 @@ export interface AIConfig {
 	enableLogging: boolean;
 	/** API 请求格式（默认 openai） */
 	apiFormat?: ApiFormat;
+	/** 当前线路（仅支持多线路的厂商可选，默认 public） */
+	route?: AIRouteId;
 }
 
 /** 错误类型 */
@@ -225,6 +230,8 @@ export type AIProvider =
 	| "mimo"
 	| "qwen"
 	| "glm"
+	| "hunyuan"
+	| "minimax"
 	| "openrouter"
 	| "lmstudio"
 	| "ollama"

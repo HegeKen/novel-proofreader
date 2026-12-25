@@ -30,7 +30,10 @@ import { Icons } from "./components/Icons";
 import { logger } from "./utils/logger";
 import { audioCache } from "./utils/ttsService";
 import { useConfigStore } from "./stores/configStore";
-import { useCharacterStore } from "./stores/characterStore";
+import { useCharacterStore, restoreCharacterStoreBackup } from "./stores/characterStore";
+import { isDiskPersistenceEnabled } from "./utils/diskPersistence";
+import { hasNovelScopedStateOnDisk } from "./utils/novelScopedPersistence";
+import { restoreAllStoresFromDisk } from "./utils/storeDiskRegistry";
 import type { CharacterInfo, NovelEvent } from "./types";
 import { getRoleName, RELATION_TYPE_OPTIONS } from "./utils/characterRoles";
 import { useMobile } from "./hooks/useMobile";
@@ -105,6 +108,14 @@ export default function App() {
 	const selectNovel = useNovelStore((s) => s.selectNovel);
 	const showCharacterSettings = useUIStore((s) => s.showCharacterSettings);
 	const setShowCharacterSettings = useUIStore((s) => s.setShowCharacterSettings);
+	// 小说设置关闭后若仍有最小化长任务，保活组件以保留悬浮窗与任务进度
+	const [settingsHasMinimizedTask, setSettingsHasMinimizedTask] = useState(false);
+	const [settingsKeepAliveId, setSettingsKeepAliveId] = useState<string | null>(null);
+	const handleSettingsBackgroundTaskChange = useCallback((hasMinimizedTask: boolean, novelId: string) => {
+		setSettingsHasMinimizedTask(hasMinimizedTask);
+		setSettingsKeepAliveId(hasMinimizedTask ? novelId : null);
+	}, []);
+	const settingsHostNovelId = showCharacterSettings ?? (settingsHasMinimizedTask ? settingsKeepAliveId : null);
 	const toastMessages = useUIStore((s) => s.toastMessages);
 	const hideToast = useUIStore((s) => s.hideToast);
 	const [configOpen, setConfigOpen] = useState(false);
@@ -136,6 +147,28 @@ export default function App() {
 	useEffect(() => {
 		mobileTabRef.current = mobileTab;
 	}, [mobileTab]);
+
+	// 原生端启动时从 Documents 各分类文件恢复 Store；网页端恢复 localStorage/IndexedDB 备份
+	useEffect(() => {
+		void (async () => {
+			if (!isDiskPersistenceEnabled()) {
+				await restoreCharacterStoreBackup();
+				return;
+			}
+			// 首次启用磁盘存储时，若磁盘与本地缓存均无角色数据，则尝试迁移旧版 IndexedDB 配额备份
+			const hasCharacterDisk = await hasNovelScopedStateOnDisk("novel-proofreader-characters");
+			let hasCharacterLocal = false;
+			try {
+				hasCharacterLocal = !!localStorage.getItem("novel-proofreader-characters");
+			} catch {
+				// 忽略本地缓存读取失败
+			}
+			await restoreAllStoresFromDisk();
+			if (!hasCharacterDisk && !hasCharacterLocal) {
+				await restoreCharacterStoreBackup();
+			}
+		})();
+	}, []);
 
 	const switchMobileTab = useCallback((tab: MobileTab, recordHistory = true) => {
 		const current = mobileTabRef.current;
@@ -220,21 +253,20 @@ export default function App() {
 		// 恢复当前小说的剧本结果（存于 IndexedDB，localStorage 只放元数据）
 		if (currentNovelId) void hydrateScriptResults(currentNovelId);
 
-		// Tauri 环境下尝试获取 FS 文件列表（Web 端为空，直接走 IndexedDB 恢复）
-		const isTauriEnv = typeof window !== "undefined" && "__TAURI__" in window;
-		const storedFileNames = isTauriEnv ? ((await loadNovelsFromStorage()) ?? []) : [];
+		// 原生端从磁盘读取小说文件列表（Web 端不走磁盘，直接走 IndexedDB 恢复）
+		const storedFiles = isDiskPersistenceEnabled() ? ((await loadNovelsFromStorage()) ?? []) : [];
 
 		let updated = false;
 		const updatedNovels = await Promise.all(state.novels.map(async (novel) => {
 			if (novel.fullText) return novel; // 已有全文，跳过
 			const fileName = ensureTxtFilename(novel.name);
-			// 优先从 Tauri FS 加载（仅 Tauri 且有该文件时）
+			// 优先从 Tauri FS 加载（仅 Tauri 且存在该小说对应文件时）
 			let content: string | null = null;
-			if (storedFileNames.includes(fileName)) {
-				content = await loadNovelContent(fileName);
+			if (storedFiles.some((file) => file.fileName === fileName && (file.novelId === null || file.novelId === novel.id))) {
+				content = await loadNovelContent(novel.id, fileName);
 			}
-			// 如果 Tauri FS 没有（或 Web 端），从 IndexedDB 加载
-			if (!content) {
+			// 如果 Tauri FS 没有（或 Web 端），从 IndexedDB 加载（原生端已落盘，不再读写 IndexedDB）
+			if (!content && !isDiskPersistenceEnabled()) {
 				content = await loadNovelText(getNovelStorageKey(novel.name));
 			}
 			if (!content) return novel;
@@ -264,21 +296,30 @@ export default function App() {
 
 	useEffect(() => {
 		if (novels.length === 0) {
-			// 同时从 Tauri FS 与 IndexedDB 收集小说列表（Web 端依赖 IndexedDB）
-			Promise.all([loadNovelsFromStorage(), listNovelKeys()]).then(async ([storedFileNames, idbKeys]) => {
-				const names = new Set<string>();
-				for (const f of storedFileNames ?? []) {
-					if (f.toLowerCase().endsWith(".txt")) names.add(f.replace(/\.txt$/i, ""));
+			// 原生端从磁盘、网页端从 IndexedDB 收集小说列表
+			Promise.all([
+				loadNovelsFromStorage(),
+				isDiskPersistenceEnabled() ? Promise.resolve<string[]>([]) : listNovelKeys(),
+			]).then(async ([storedFiles, idbKeys]) => {
+				// 小说名 → novelId（优先使用磁盘目录中的 id，旧版扁平文件为 null 时再生成）
+				const nameToId = new Map<string, string | null>();
+				for (const file of storedFiles ?? []) {
+					if (!file.fileName.toLowerCase().endsWith(".txt")) continue;
+					const name = file.fileName.replace(/\.txt$/i, "");
+					if (!nameToId.has(name) || file.novelId) nameToId.set(name, file.novelId);
 				}
 				for (const key of idbKeys) {
 					// key 格式为 novel:名字
-					if (key.startsWith("novel:")) names.add(key.slice("novel:".length));
+					if (key.startsWith("novel:")) {
+						const name = key.slice("novel:".length);
+						if (!nameToId.has(name)) nameToId.set(name, null);
+					}
 				}
 
-				if (names.size > 0) {
+				if (nameToId.size > 0) {
 					const loadedNovels: typeof novels = [];
-					for (const name of names) {
-						const novelId = generateId("novel");
+					for (const [name, existingId] of nameToId) {
+						const novelId = existingId ?? generateId("novel");
 						loadedNovels.push({
 							id: novelId,
 							name,
@@ -340,9 +381,9 @@ export default function App() {
 			} else {
 				(async () => {
 					const fileName = ensureTxtFilename(novel.name);
-					// 优先从 Tauri FS 加载，回退到 IndexedDB
-					let content = await loadNovelContent(fileName);
-					if (!content) {
+					// 优先从 Tauri FS 加载，Web 端回退到 IndexedDB
+					let content = await loadNovelContent(novel.id, fileName);
+					if (!content && !isDiskPersistenceEnabled()) {
 						content = await loadNovelText(getNovelStorageKey(novel.name));
 					}
 					if (content) {
@@ -570,9 +611,11 @@ export default function App() {
 		saveCache();
 		const novel = novels.find((n) => n.id === currentNovelId);
 		if (novel?.fullText) {
-			await saveNovelToStorage(ensureTxtFilename(novel.name), novel.fullText);
-			// 同步到 IndexedDB（Web 端全文持久化依赖 IndexedDB，Tauri 端作为防丢失兜底）
-			await saveNovelText(getNovelStorageKey(novel.name), novel.fullText);
+			await saveNovelToStorage(novel.id, ensureTxtFilename(novel.name), novel.fullText);
+			// 网页端同步到 IndexedDB（原生端已直接落盘，不再写 IndexedDB）
+			if (!isDiskPersistenceEnabled()) {
+				await saveNovelText(getNovelStorageKey(novel.name), novel.fullText);
+			}
 		}
 		const now = new Date();
 		const timeStr = now.toLocaleTimeString("zh-CN", {
@@ -1218,12 +1261,15 @@ export default function App() {
 					open={showCJKVariantModal}
 					onClose={() => setShowCJKVariantModal(false)}
 				/>
-				{showCharacterSettings && (
+				{settingsHostNovelId && (
 					<Suspense fallback={null}>
 						<ErrorBoundary name="角色信息" fallbackLabel="角色信息">
 							<CharacterSettings
-								novelId={showCharacterSettings}
-								novelName={novels.find((n) => n.id === showCharacterSettings)?.name || ""}
+								novelId={settingsHostNovelId}
+								novelName={novels.find((n) => n.id === settingsHostNovelId)?.name || ""}
+								visible={!!showCharacterSettings}
+								onReopen={() => setShowCharacterSettings(settingsHostNovelId)}
+								onBackgroundTaskChange={handleSettingsBackgroundTaskChange}
 								onClose={() => setShowCharacterSettings(null)}
 							/>
 						</ErrorBoundary>

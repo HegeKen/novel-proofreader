@@ -2,6 +2,12 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { ProofreadQueueItem, ProofreadProgress, DictionaryWord } from "../types";
 import { logger } from "../utils/logger";
+import { isDiskPersistenceEnabled } from "../utils/diskPersistence";
+import {
+	mirrorNovelScopedStateToDisk,
+	proofreadMetaAdapter,
+	removeNovelScopedStateFromDisk,
+} from "../utils/novelScopedPersistence";
 
 // ------------------------------------------------------------
 // 进度写入防抖：校对时每处理一个段落都会调用 saveProofreadProgress，
@@ -20,6 +26,11 @@ export function flushProofreadMetaWrites(): void {
 	}
 	if (pendingWrites.size === 0) return;
 	pendingWrites.forEach((value, name) => {
+		if (isDiskPersistenceEnabled()) {
+			// 原生端直接落盘，不写 localStorage
+			mirrorNovelScopedStateToDisk(proofreadMetaAdapter, value);
+			return;
+		}
 		try {
 			localStorage.setItem(name, value);
 		} catch (e) {
@@ -43,10 +54,14 @@ if (typeof window !== "undefined") {
 }
 
 const debouncedStorage = createJSONStorage(() => ({
-	getItem: (name: string) => localStorage.getItem(name),
+	getItem: (name: string) => (isDiskPersistenceEnabled() ? null : localStorage.getItem(name)),
 	setItem: (name: string, value: string) => scheduleWrite(name, value),
 	removeItem: (name: string) => {
 		pendingWrites.delete(name);
+		if (isDiskPersistenceEnabled()) {
+			removeNovelScopedStateFromDisk(proofreadMetaAdapter);
+			return;
+		}
 		localStorage.removeItem(name);
 	},
 }));

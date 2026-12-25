@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createDiskPersistedStorage } from "../utils/diskPersistence";
 import { generateId } from "../utils/id";
 
 export interface WordReplacement {
@@ -59,6 +60,7 @@ export const useWordReplacementStore = create<WordReplacementState>()(
 		}),
 		{
 			name: "novel-proofreader-word-replacement",
+			storage: createDiskPersistedStorage(),
 			// 迁移旧数据：去掉历史规则中误带的前后空格
 			merge: (persisted, current) => {
 				const saved = (persisted ?? {}) as Partial<WordReplacementState>;

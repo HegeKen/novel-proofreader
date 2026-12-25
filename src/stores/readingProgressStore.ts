@@ -3,6 +3,7 @@
 // ============================================================
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createNovelScopedDiskStorage, readingAdapter } from "../utils/novelScopedPersistence";
 
 interface ReadingProgressEntry {
 	currentChapterIndex: number;
@@ -69,6 +70,7 @@ export const useReadingProgressStore = create<ReadingProgressState>()(
 		}),
 		{
 			name: "novel-proofreader-reading",
+			storage: createNovelScopedDiskStorage(readingAdapter),
 		},
 	),
 );

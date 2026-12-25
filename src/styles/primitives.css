@@ -481,6 +481,11 @@ div.ui-dialog.ui-dialog--inline {
 	color: var(--fg);
 }
 
+/* 最小化按钮：与关闭按钮并排，位于其左侧 */
+.ui-dialog-minimize + .ui-dialog-close {
+	margin-left: 0;
+}
+
 .ui-dialog-body {
 	flex: 1;
 	min-height: 0;
@@ -802,6 +807,10 @@ div.ui-dialog.ui-dialog--inline {
 		width: 44px;
 		height: 44px;
 		margin-right: calc(var(--sp-2) * -1);
+	}
+
+	.ui-dialog-minimize {
+		margin-right: 0;
 	}
 
 	/* 底部操作按钮占满整行、主操作在上 */

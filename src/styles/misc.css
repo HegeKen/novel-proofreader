@@ -171,3 +171,179 @@
 	overflow-y: auto;
 	line-height: 1.6;
 }
+
+/* ── 长时间任务悬浮窗（弹窗最小化后） ─────────────────── */
+.task-float {
+	position: fixed;
+	right: var(--sp-6);
+	bottom: calc(var(--sp-6) + var(--safe-bottom));
+	z-index: var(--z-floating);
+	display: flex;
+	align-items: flex-start;
+	gap: var(--sp-3);
+	width: min(320px, calc(100vw - 32px));
+	padding: var(--sp-3) var(--sp-4);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-lg);
+	background: var(--surface-2);
+	box-shadow: var(--shadow-md);
+	color: var(--fg);
+	text-align: left;
+	cursor: pointer;
+	/* 弹窗打开时 Radix 会把 body 置为 pointer-events: none，悬浮窗需显式恢复可点击 */
+	pointer-events: auto;
+	transition:
+		border-color var(--duration) var(--ease),
+		background var(--duration) var(--ease);
+}
+
+.task-float:hover {
+	background: var(--surface-hover);
+	border-color: var(--accent-line);
+}
+
+.task-float:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.task-float-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 32px;
+	height: 32px;
+	border-radius: var(--r-sm);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.task-float--success .task-float-icon {
+	background: var(--green-soft);
+	color: var(--green);
+}
+
+.task-float--error .task-float-icon {
+	background: var(--red-soft);
+	color: var(--red);
+}
+
+.task-float-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-1);
+	flex: 1;
+	min-width: 0;
+}
+
+.task-float-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-2);
+}
+
+.task-float-title {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	min-width: 0;
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.task-float-status {
+	flex: none;
+	font-size: var(--fs-2xs);
+	font-weight: 600;
+	color: var(--accent);
+}
+
+.task-float--success .task-float-status {
+	color: var(--green);
+}
+
+.task-float--error .task-float-status {
+	color: var(--red);
+}
+
+.task-float-message {
+	font-size: var(--fs-xs);
+	color: var(--fg-2);
+	line-height: 1.5;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.task-float-progress {
+	display: block;
+	height: 4px;
+	margin-top: var(--sp-1);
+	border-radius: var(--r-full);
+	background: var(--surface-3);
+	overflow: hidden;
+}
+
+.task-float-progress > span {
+	display: block;
+	height: 100%;
+	border-radius: var(--r-full);
+	background: var(--accent);
+	transition: width var(--duration-slow) var(--ease);
+}
+
+.task-float--success .task-float-progress > span {
+	background: var(--green);
+}
+
+.task-float--error .task-float-progress > span {
+	background: var(--red);
+}
+
+.task-float-meta {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	margin-top: var(--sp-1);
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+}
+
+.task-float-elapsed {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-1);
+	font-variant-numeric: tabular-nums;
+}
+
+.task-float-count {
+	font-variant-numeric: tabular-nums;
+}
+
+.task-float-restore {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+	color: var(--accent);
+}
+
+@media (max-width: 640px) {
+	.task-float {
+		right: var(--sp-4);
+		bottom: calc(var(--sp-4) + var(--safe-bottom));
+		min-height: 56px;
+	}
+}
+
+@media (max-width: 960px) {
+	body:has(.shell-mobile-nav) .task-float {
+		bottom: calc(var(--sp-4) + var(--safe-bottom) + var(--mobile-nav-h));
+	}
+}

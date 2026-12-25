@@ -342,6 +342,18 @@
 	color: var(--fg);
 }
 
+/* 提供商卡片上的套餐线路标记（Token Plan / Coding Plan） */
+.cfg-provider-badge {
+	max-width: 100%;
+	padding: 0 var(--sp-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-full);
+	color: var(--fg-3);
+	font-size: var(--fs-2xs);
+	line-height: 1.6;
+	text-align: center;
+}
+
 .cfg-provider-hint {
 	font-size: var(--fs-xs);
 	line-height: 1.55;

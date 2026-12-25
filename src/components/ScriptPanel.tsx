@@ -16,7 +16,7 @@ import { buildVoiceDesignInstruction, externalVoiceForGender, MIMO_VOICE_OPTIONS
 import { scriptToPlainText, parseScriptBlocks, parseScriptJSON, scriptJSONToBlocks, convertNonDialogueToNarrator, repairScriptContent } from "../utils/scriptMarkdown";
 import type { ScriptBlock, DialogueBlock } from "../utils/scriptMarkdown";
 import { ScriptRenderer } from "./ScriptRenderer";
-import { logger } from "../utils/logger";
+import { logger, clipForLog } from "../utils/logger";
 import { registerBackHandler } from "../utils/mobileBack";
 import type { ChatMessage } from "../utils/aiClient";
 import type { Chapter, AIConfig, CharacterInfo } from "../types";
@@ -360,6 +360,7 @@ function ScriptPanelContent({
 		setTtsProcessing(true);
 		setError("");
 
+		let lastResponse = "";
 		try {
 			// 获取当前小说的角色列表
 			const characters = currentNovelId ? getCharacters(currentNovelId) : [];
@@ -389,6 +390,7 @@ function ScriptPanelContent({
 				enhanceMessages,
 				ttsEnhanceAiConfig,
 			);
+			lastResponse = enhancedScript;
 
 			logger.tts("=== 增强后的剧本内容（原始） ===");
 			logger.tts(enhancedScript);
@@ -423,7 +425,7 @@ function ScriptPanelContent({
 			setTtsPlaying(true);
 			scriptTTSRef.current.play();
 		} catch (e) {
-			logger.errorGeneric("[Script]", "TTS播放失败:", e);
+			logger.errorGeneric("[Script]", "TTS播放失败:", e, "AI回复:", clipForLog(lastResponse));
 			setError(e instanceof Error ? e.message : "TTS播放失败");
 			setTtsPlaying(false);
 		} finally {
@@ -459,6 +461,7 @@ function ScriptPanelContent({
 		setProcessing(true);
 		setError("");
 		setResult([]);
+		let lastResponse = "";
 
 		const chapterText = chapter.content.trim();
 
@@ -489,6 +492,7 @@ function ScriptPanelContent({
 				messages,
 				scriptAiConfig,
 			);
+			lastResponse = segmentContent;
 
 			const segments: ScriptSegment[] = [{
 				chapterTitle: chapter.title,
@@ -499,7 +503,7 @@ function ScriptPanelContent({
 			setResult(segments);
 			setScriptResult(chapter.id, segments);
 		} catch (e) {
-			logger.errorGeneric("[Script]", "剧本生成失败:", e);
+			logger.errorGeneric("[Script]", "剧本生成失败:", e, "AI回复:", clipForLog(lastResponse));
 			setError(e instanceof Error ? e.message : "生成失败");
 		} finally {
 			setProcessing(false);

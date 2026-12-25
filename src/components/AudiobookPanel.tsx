@@ -10,11 +10,13 @@ import { useUIStore } from "../stores/uiStore";
 import { useAudiobookStore } from "../stores/audiobookStore";
 import { useWordReplacementStore } from "../stores/wordReplacementStore";
 import { useMobile } from "../hooks/useMobile";
+import { useTaskElapsed } from "../hooks/useElapsedTime";
 import { Icons } from "./Icons";
 import { Button } from "./Button";
 import { Button as UiButton, Dialog, IconButton, Input, Select, Slider } from "./ui";
 import { AudioPlayer } from "./AudioPlayer";
 import { AudiobookDraftModal } from "./AudiobookDraftModal";
+import { TaskFloatingWindow } from "./TaskFloatingWindow";
 import { AudiobookAmbienceModal } from "./AudiobookAmbienceModal";
 import { AudiobookAmbienceCandidates } from "./AudiobookAmbienceCandidates";
 import { SfxLibraryBar } from "./SfxLibraryBar";
@@ -44,7 +46,7 @@ import { AUDIOBOOK_EMOTIONS, TONE_LABELS } from "../utils/emotionLexicon";
 import { registerBackHandler } from "../utils/mobileBack";
 import { exportBinaryToFile } from "../utils/fileExport";
 import { exportAudiobookProject } from "../utils/audiobookProjectExport";
-import { logger } from "../utils/logger";
+import { logger, clipForLog } from "../utils/logger";
 import { playAudio, synthesizeSpeechWithVoice } from "../utils/ttsService";
 import {
 	AMBIENCE_POSITION_LABELS,
@@ -121,6 +123,9 @@ interface Props {
 	/** 作为移动端页面级 tab 内联渲染（无遮罩浮层） */
 	inline?: boolean;
 }
+
+// 面板内可最小化的长耗时 AI 分析任务
+type AudiobookAnalyzeTask = "segment" | "ambience" | "candidates";
 
 function sanitizeFileName(value: string): string {
 	return value.replace(/[\\/:*?"<>|]/g, "_").trim() || "有声书章节";
@@ -503,6 +508,42 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 	const [analyzingCandidates, setAnalyzingCandidates] = useState(false);
 	const [candidateLabel, setCandidateLabel] = useState("");
 	const candidateAbortRef = useRef<AbortController | null>(null);
+
+	// 最小化到悬浮窗状态（整章分析等长耗时 AI 分析任务）
+	const [panelMinimized, setPanelMinimized] = useState(false);
+	const [minimizedAnalyzeTask, setMinimizedAnalyzeTask] = useState<{
+		task: AudiobookAnalyzeTask;
+		title: string;
+	} | null>(null);
+	// 各分析任务耗时（进行中动态更新，结束后保留最终值）
+	const { lastElapsed: analyzingEmotionElapsed } = useTaskElapsed(analyzingEmotion);
+	const { lastElapsed: analyzingAmbienceElapsed } = useTaskElapsed(analyzingAmbience);
+	const { lastElapsed: analyzingCandidatesElapsed } = useTaskElapsed(analyzingCandidates);
+	const activeAnalyzeTask: AudiobookAnalyzeTask | null = analyzingEmotion
+		? "segment"
+		: analyzingAmbience
+			? "ambience"
+			: analyzingCandidates
+				? "candidates"
+				: null;
+	const activeAnalyzeTitle = analyzingEmotion
+		? fillingEmotion
+			? "补充情绪语调"
+			: "AI 智能切分"
+		: analyzingAmbience
+			? "AI 分析环境音"
+			: "环境音添加";
+
+	const handleMinimizePanel = useCallback(() => {
+		if (!activeAnalyzeTask) return;
+		setMinimizedAnalyzeTask({ task: activeAnalyzeTask, title: activeAnalyzeTitle });
+		setPanelMinimized(true);
+	}, [activeAnalyzeTask, activeAnalyzeTitle]);
+
+	const handleRestorePanel = useCallback(() => {
+		setPanelMinimized(false);
+		setMinimizedAnalyzeTask(null);
+	}, []);
 
 	const [previewingPreset, setPreviewingPreset] = useState<string | null>(null);
 	const audioContextRef = useRef<AudioContext | null>(null);
@@ -1288,6 +1329,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 		emotionAbortRef.current = controller;
 		setAnalyzingEmotion(true);
 		setEmotionLabel("正在准备章节目录…");
+		let lastResponse = "";
 		try {
 			const paragraphs = getNonEmptyParagraphs(chapter.content);
 			const configuredCharacters = characters.map((c) => ({
@@ -1339,10 +1381,11 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 					{ ...aiConfig, apiKey: effectiveKey },
 					controller.signal,
 				);
+				lastResponse = response;
 				if (controller.signal.aborted) return;
 				const batchParsed = parseBatchParagraphEmotionResult(response);
 				if (!batchParsed) {
-					logger.warn("[Audiobook]", `第 ${i + 1} 批段落切分结果无法解析，已跳过`);
+					logger.warn("[Audiobook]", `第 ${i + 1} 批段落切分结果无法解析，已跳过`, "AI回复:", clipForLog(response));
 					continue;
 				}
 				const shifted = shiftAnalysisIndexes(batchParsed, start, end - start);
@@ -1371,6 +1414,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 				].join("\n");
 			}
 			if (parsed.size === 0) {
+				logger.errorGeneric("[Audiobook]", "AI 切分结果无法解析", "AI回复:", clipForLog(lastResponse));
 				showToast("AI 切分结果无法解析，请重试", "error");
 				return;
 			}
@@ -1439,7 +1483,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 			);
 		} catch (error) {
 			if (isAbortError(error)) return;
-			logger.errorGeneric("[Audiobook]", "AI 智能切分失败:", error);
+			logger.errorGeneric("[Audiobook]", "AI 智能切分失败:", error, "AI回复:", clipForLog(lastResponse));
 			showToast("AI 智能切分失败，请检查模型配置后重试", "error");
 		} finally {
 			if (emotionAbortRef.current === controller) emotionAbortRef.current = null;
@@ -1474,6 +1518,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 		const controller = new AbortController();
 		emotionAbortRef.current = controller;
 		setReanalyzingParagraph(paragraphIndex);
+		let lastResponse = "";
 		try {
 			const configuredCharacters = characters.map((c) => ({
 				name: c.name,
@@ -1514,15 +1559,18 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 				{ ...aiConfig, apiKey: effectiveKey },
 				controller.signal,
 			);
+			lastResponse = response;
 			if (controller.signal.aborted) return;
 			const batchParsed = parseBatchParagraphEmotionResult(response);
 			if (!batchParsed) {
+				logger.warn("[Audiobook]", "段落重新分析结果无法解析", "AI回复:", clipForLog(response));
 				showToast("AI 段落分析结果无法解析，已保留原片段", "warning");
 				return;
 			}
 			const parsed = shiftAnalysisIndexes(batchParsed, paragraphIndex, 1);
 			const result = parsed.get(paragraphIndex);
 			if (!result || !result.segments || result.segments.length === 0) {
+				logger.warn("[Audiobook]", "段落重新分析未返回该段落的切分结果", "AI回复:", clipForLog(response));
 				showToast("AI 未返回该段落的切分结果，已保留原片段", "warning");
 				return;
 			}
@@ -1533,6 +1581,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 			}));
 			const rebuild = buildSegmentsFromAnalysisDetailed(parsed, fallback, characters);
 			if (rebuild.restoredParagraphs > 0 || rebuild.segments.length === 0) {
+				logger.warn("[Audiobook]", "段落重新分析结果与原文文本不一致", "AI回复:", clipForLog(lastResponse));
 				showToast("AI 切分结果与原文文本不一致，已保留原片段，请重试", "warning");
 				return;
 			}
@@ -1595,7 +1644,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 			);
 		} catch (error) {
 			if (isAbortError(error)) return;
-			logger.errorGeneric("[Audiobook]", "段落重新分析失败:", error);
+			logger.errorGeneric("[Audiobook]", "段落重新分析失败:", error, "AI回复:", clipForLog(lastResponse));
 			showToast("段落重新分析失败，请检查模型配置后重试", "error");
 		} finally {
 			if (emotionAbortRef.current === controller) emotionAbortRef.current = null;
@@ -1628,6 +1677,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 		setAnalyzingEmotion(true);
 		setFillingEmotion(true);
 		setEmotionLabel(`正在为 ${missing.length} 个片段补充情绪与语调…`);
+		let lastResponse = "";
 		try {
 			const indexById = new Map(missing.map((segment, index) => [segment.id, index]));
 			const messages: ChatMessage[] = [
@@ -1651,9 +1701,11 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 				{ ...aiConfig, apiKey: effectiveKey },
 				controller.signal,
 			);
+			lastResponse = response;
 			if (controller.signal.aborted) return;
 			const parsed = parseAudiobookEmotionFillResult(response);
 			if (parsed.size === 0) {
+				logger.warn("[Audiobook]", "补充情绪语调结果无法解析", "AI回复:", clipForLog(response));
 				showToast("AI 未返回可用的情绪标注，请重试", "warning");
 				return;
 			}
@@ -1701,7 +1753,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 			showToast(`已补充 ${changedIds.length} 个片段的情绪与语调，相关音频已重置`, "success");
 		} catch (error) {
 			if (isAbortError(error)) return;
-			logger.errorGeneric("[Audiobook]", "补充情绪语调失败:", error);
+			logger.errorGeneric("[Audiobook]", "补充情绪语调失败:", error, "AI回复:", clipForLog(lastResponse));
 			showToast("补充情绪语调失败，请检查模型配置后重试", "error");
 		} finally {
 			if (emotionAbortRef.current === controller) emotionAbortRef.current = null;
@@ -2435,6 +2487,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 		ambienceAbortRef.current = controller;
 		setAnalyzingAmbience(true);
 		setAmbienceLabel("正在阅读章节并判断环境音…");
+		let lastResponse = "";
 		try {
 			const paragraphs = getNonEmptyParagraphs(chapter.content);
 			// 音效库未获取时降级为无分类目录，AI 仍可给出检索词，仅跳过真实音效匹配
@@ -2451,6 +2504,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 				{ ...aiConfig, apiKey: effectiveKey },
 				controller.signal,
 			);
+			lastResponse = response;
 			if (controller.signal.aborted) return;
 			const advices = parseAudiobookAmbienceResult(
 				response,
@@ -2458,6 +2512,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 				paragraphs.length,
 			);
 			if (!advices) {
+				logger.warn("[Audiobook]", "AI 环境音分析结果无法解析", "AI回复:", clipForLog(response));
 				showToast("AI 未识别到需要插入的环境音，可手动添加", "info");
 				return;
 			}
@@ -2523,7 +2578,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 			);
 		} catch (error) {
 			if (isAbortError(error)) return;
-			logger.errorGeneric("[Audiobook]", "AI 环境音分析失败:", error);
+			logger.errorGeneric("[Audiobook]", "AI 环境音分析失败:", error, "AI回复:", clipForLog(lastResponse));
 			showToast("AI 环境音分析失败，请检查模型配置后重试", "error");
 		} finally {
 			if (ambienceAbortRef.current === controller) ambienceAbortRef.current = null;
@@ -2554,6 +2609,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 		candidateAbortRef.current = controller;
 		setAnalyzingCandidates(true);
 		setCandidateLabel("正在分析配音方案，寻找合适的环境音位置…");
+		let lastResponse = "";
 		try {
 			const paragraphs = getNonEmptyParagraphs(chapter.content);
 			// 每个段落取首个已标注情绪的片段，作为该段落的情感参考
@@ -2589,6 +2645,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 				{ ...aiConfig, apiKey: effectiveKey },
 				controller.signal,
 			);
+			lastResponse = response;
 			if (controller.signal.aborted) return;
 			const advices = parseAudiobookAmbienceCandidateResult(
 				response,
@@ -2596,6 +2653,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 				paragraphs.length,
 			);
 			if (!advices) {
+				logger.warn("[Audiobook]", "AI 环境音候选分析结果无法解析", "AI回复:", clipForLog(response));
 				showToast("AI 没有找到需要插入环境音的段落", "info");
 				return;
 			}
@@ -2625,7 +2683,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 			showToast(`已添加 ${additions.length} 个环境音候选区域，可在段落下方搜索并试听`, "success");
 		} catch (error) {
 			if (isAbortError(error)) return;
-			logger.errorGeneric("[Audiobook]", "AI 环境音候选分析失败:", error);
+			logger.errorGeneric("[Audiobook]", "AI 环境音候选分析失败:", error, "AI回复:", clipForLog(lastResponse));
 			showToast("AI 环境音分析失败，请检查模型配置后重试", "error");
 		} finally {
 			if (candidateAbortRef.current === controller) candidateAbortRef.current = null;
@@ -2900,7 +2958,7 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 	return (
 		<>
 		<Dialog
-			open
+			open={!panelMinimized}
 			onClose={handleClose}
 			title="有声书配音编排"
 			hideHeader
@@ -2949,6 +3007,15 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 							options={chapterOptions}
 						/>
 					</div>
+					{!isMobile && !inline && activeAnalyzeTask && (
+						<IconButton
+							label="最小化到悬浮窗"
+							className="audiobook-minimize-btn"
+							onClick={handleMinimizePanel}
+						>
+							<Icons.minus size={20} />
+						</IconButton>
+					)}
 					{!isMobile && (
 						<IconButton
 							label="关闭"
@@ -4563,6 +4630,28 @@ export function AudiobookPanel({ novelId, novelName, onClose, inline = false }: 
 				长章节默认按段落分批切片请求；选择「整章分析」可不切片，一次性发送整章内容进行分析匹配（可能受模型上下文长度限制）。
 			</p>
 		</Dialog>
+		{panelMinimized && minimizedAnalyzeTask && (
+			<TaskFloatingWindow
+				title={minimizedAnalyzeTask.title}
+				icon={<Icons.sparkles size={16} />}
+				status={activeAnalyzeTask === minimizedAnalyzeTask.task ? "running" : "success"}
+				message={
+					minimizedAnalyzeTask.task === "segment"
+						? (analyzingEmotion ? emotionLabel || "AI 正在分析章节并切分…" : "AI 智能切分已完成")
+						: minimizedAnalyzeTask.task === "ambience"
+							? (analyzingAmbience ? ambienceLabel || "AI 正在分析环境音…" : "环境音分析已完成")
+							: (analyzingCandidates ? candidateLabel || "AI 正在分析环境音位置…" : "环境音候选分析已完成")
+				}
+				elapsed={
+					minimizedAnalyzeTask.task === "segment"
+						? analyzingEmotionElapsed
+						: minimizedAnalyzeTask.task === "ambience"
+							? analyzingAmbienceElapsed
+							: analyzingCandidatesElapsed
+				}
+				onRestore={handleRestorePanel}
+			/>
+		)}
 		</>
 	);
 }

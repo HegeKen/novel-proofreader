@@ -135,6 +135,7 @@
 	--z-overlay-dim: 990;
 	--z-overlay: 999;
 	--z-modal: 1000;
+	--z-floating: 1100;
 	--z-toast: 1200;
 	--z-toast-float: 2000;
 	--z-max: 9999;

@@ -1,10 +1,53 @@
 # Proof Reader Changelog
 
-## 未发布
+## v0.27.0 (2026-12-25)
+
+### ✨ 非网页端数据落盘（Documents 目录分类存储）
+
+- **新增原生端磁盘持久化基础设施**（`src/utils/diskPersistence.ts`）：桌面端与 Android 端将各 Store 状态按类别独立写入 `BaseDirectory.Document`（Android 对应 `.../Android/data/cn.helilab.proofreader/files/Documents/`），网页端保持 localStorage / IndexedDB 行为不变；写入按文件串行排队，避免并发乱序
+- **按小说为单位独立存储与增量更新**（`src/utils/novelScopedPersistence.ts`）：小说、角色、配音、校对、阅读、角色扮演等数据按小说 ID 拆分到独立目录，更新时仅重写发生变化的小说文件，删除小说时同步删除对应文件：
+  - `novels/<novelId>/meta.json`（小说元数据与更新标记；全局 UI 状态在 `novels/_settings.json`）
+  - `novels/<novelId>/<name>.txt`（小说原文正文；读取/保存/重命名/删除/刷新列表均按 novelId 定位，旧版 `novels/<name>.txt` 首次读取时自动迁移并删除）
+  - `characters/<novelId>/characters.json`（角色、关系、节点坐标、忽略名单、世界观、大事记）
+  - `dubbing/<novelId>/projects.json`（有声书配音编排/分镜；全局设置在 `dubbing/_settings.json`）
+  - `audio/<novelId>/<段键>.bin`（有声书段落音频：原生端落盘到 `Documents/audio`，按小说分目录；网页端仍用 IndexedDB；单文件内嵌 8 字节时长头）
+  - `proofread/results/<novelId>/results.json`、`proofread/meta/<novelId>/meta.json`、`reading/<novelId>/progress.json`、`roleplay/<novelId>/sessions.json`
+  - `config/*.json`（配置类全局 Store 仍为单文件）
+- **设置 → 数据管理新增「落盘到内置存储」按钮**（原生端）：一键将当前 localStorage 中的全部 Store 数据写入 Documents 对应分类文件，缺失文件直接写入、已存在的同名文件覆盖写入并按小说拆分；全部写入成功后同步清空已落盘 localStorage 项，失败则保留本地缓存并提示，避免丢数据
+- **原生端改为磁盘独占读写**：桌面端与 Android 端的所有 Store 存储适配器（含角色、校对结果/进度等自定义缓存）不再读写 localStorage，后续新增、修改、删除均直接写入磁盘对应文件；网页端保持 localStorage / IndexedDB 行为
+- **启动恢复与迁移**：`main.tsx` 在渲染 `App` 前调用 `restoreAllStoresFromDisk()` 从磁盘恢复，保证首屏数据完整；localStorage 中存在旧数据时先迁移/覆盖写入磁盘，待全部写盘成功后清空对应 localStorage；旧版单文件（`novels/novels.json`、`characters/characters.json` 等）自动迁移为按小说拆分文件并在写入完成后清理；首次升级若磁盘与本地缓存均无角色数据，会从旧版 IndexedDB 配额备份迁移最新角色/大事记数据
+- **IndexedDB 业务数据同步落盘并清零**（`src/utils/idbDiskMigration.ts` 等）：原生端启动时与「落盘到内置存储」按钮都会把 IndexedDB 中残留的业务数据迁移到 Documents 并删除对应记录——小说正文 → `novels/<novelId>/<name>.txt`（磁盘已有则以磁盘为准）、剧本结果 → `novels/<novelId>/scripts/<chapterId>.json`、段落音频 → `audio/<novelId>/<key>.bin`、有声书草稿 → `dubbing/<novelId>/drafts.json`、整章校对快照 → `proofread/snapshots/<novelId>/snapshots.json`，角色配额备份在磁盘已有角色数据时直接清理；写盘失败则保留原 IndexedDB 记录不丢数据。原生端后续读写不再写入 IndexedDB（`novelStorage`、`audiobookAudioStore`、`audiobookDraftStore`、`proofreadSnapshot` 及导入/保存/更新/备份恢复路径均切换到磁盘）；加密密钥库 `novel-proofreader-keys` 保留不清理，避免已加密配置无法解密
+
+### ✨ 长任务最小化悬浮窗
+
+- **长耗时分析弹窗/面板支持最小化到悬浮窗**：新增通用 `TaskFloatingWindow` 悬浮窗组件（固定在右下角、层级 `--z-floating` 高于弹窗低于 Toast，移动端与底部导航自动避让并叠加安全区），实时展示任务标题、运行状态（运行中/已完成/失败）、当前阶段文案、进度计数与已运行/总用时，点击悬浮窗即可恢复原窗口；`Dialog` 新增 `onMinimize` / `minimizeLabel` 能力，标题栏提供最小化按钮
+- **接入范围**：`CharacterSettings` 的 AI 角色分析、重新分析角色小传、主设置弹窗中的世界观分析及关系图谱 AI 生成/梳理/布局任务；`NovelEventModal` 的小说大事记 AI 生成；`AudiobookPanel` 的 AI 智能切分（含整章分析）、补充情绪语调、环境音分析与环境音候选分析
+- **状态与计时保障**：新增 `useTaskElapsed`（结束后保留最终耗时）与 `useElapsedBetween`（基于起止时间戳计时）；关系图谱 AI 任务状态迁至模块级 `useRelationshipAITask` 追踪器（`useSyncExternalStore`），主弹窗最小化卸载图谱组件后请求仍继续执行，悬浮窗可持续显示进度、耗时与错误信息
+- **新增设计令牌与样式**：`design-tokens.css` 新增 `--z-floating: 1100`，`primitives.css` / `audiobook.css` / `misc.css` 补充最小化按钮与悬浮窗样式
+
+### 🐛 问题修复
+
+- **修复未开启 TTS 时 Android 通知栏常驻朗读通知**：原因是 `useTTS` 挂载即调用 `updateTtsNotification`（章节变化/播放状态两个 effect 无条件触发），而 `TtsPlaybackService.updateTitle/updatePlayingState` 通过 `startForegroundService` 下发更新，导致只要打开阅读面板就拉起前台服务并常驻通知、持有 WakeLock；现 `useTTS` 仅在真正朗读（普通/流式/整段）时启动服务并同步通知栏，朗读结束或离开阅读面板即停止服务（`TtsPlaybackService` 增加 `isRunning` 守卫与 `pendingTitle/pendingPlaying` 暂存，未运行时更新通知不会拉起服务，服务创建瞬间也能应用最新标题/状态）
+- **修复 Android 端落盘报 `forbidden path` 只有 `_settings.json` 写入成功**：`src-tauri/capabilities/default.json` 的 fs 插件作用域原先仅放行 `$DOCUMENT/*`、`$DOCUMENT/novels/*`、`$DOCUMENT/characters/*` 单层路径且缺少 `dubbing`、`reading`、`proofread`、`roleplay`、`config`、`audio` 等目录，导致 `dubbing/<novelId>/drafts.json`、`novels/<novelId>/meta.json` 等嵌套路径被拦截；现统一放行 `$DOCUMENT` 及 `$DOCUMENT/**`（exists / read-dir / mkdir / read-text-file / write-text-file / read-file / write-file / remove）
+- **修复落盘后重启应用长时间卡死**：此前启动阶段在渲染 App 前同步等待 IndexedDB 残留数据迁移（实机 852MB、1852 个段落音频文件逐条读 IDB + 写盘 + 删记录），首次重启被阻塞数十秒乃至数分钟看似卡死；现将启动恢复与迁移解耦——`restoreAllStoresFromDisk` 只做磁盘恢复并复用同一次恢复结果（消除 `App.tsx` 重复恢复），新增 `scheduleIdbMigrationInBackground` 在首屏渲染 1.5 秒后后台执行迁移；`migrateAudiobookAudioIdbToDisk` 改为 16 条一批读写 IDB 并跳过迁移场景无意义的旧版扁平文件检查，显著降低迁移开销
+- **修复大事记补全因 localStorage 配额溢出失败（`QuotaExceededError: novel-proofreader-characters`）**：角色存储改为配额安全的持久化策略——写入超限时先剥离可重建的节点坐标 `nodePositions` 重试，仍超限则将完整数据转存 IndexedDB 备份（不再抛出异常中断补全流程），启动时由 `restoreCharacterStoreBackup` 自动恢复最新数据，后续 localStorage 写入成功后再清理备份
+- **修复悬浮窗点击恢复无响应**：弹窗打开时 Radix 会将 `body` 置为 `pointer-events: none`，悬浮窗继承后无法点击；`.task-float` 显式声明 `pointer-events: auto`，同时恢复悬浮窗时同步重新拉起被关闭的小说设置弹窗（`CharacterSettings` 新增 `visible` / `onReopen`）
+- **修复关闭小说设置后悬浮窗与任务状态丢失**：`App` 在存在最小化长任务时保活 `CharacterSettings`（记录宿主小说 ID），关闭设置仅隐藏主弹窗，AI 角色分析 / 重新分析小传 / 世界观 / 关系图谱 / 大事记的最小化悬浮窗继续展示，点击恢复后重新打开设置与对应弹窗
+- **修复 AI 梳理/生成角色关系报 `sourceNickname is not iterable`**：模型可能把 `sourceNickname` / `targetNickname` / `relationType` 返回成字符串或省略，代码直接展开数组导致 TypeError；`RelationshipGraph` 新增 `toStringArray` 归一化（字符串转单元素数组、缺失转空数组、过滤非字符串），并跳过缺少 `sourceName` / `targetName` 的条目；合并已有关系时对旧数据缺失的称呼字段兜底为空数组
+- **AI 报错日志同步附带 AI 原始回复**：`logger.ts` 新增 `clipForLog`（截断至 800 字并标注总长度）；关系图梳理/生成/布局、角色世界观与角色分析、小说大事记、角色卡片完善、剧本生成、有声书智能切分/段落分析/补充情绪/环境音分析、音效情感标注、角色扮演、校对与批量情感分析等报错日志统一追加 `AI回复: ...`，便于直接定位模型输出无法解析的原因
+- **关系生成/梳理 0 条结果视为异常**：`RelationshipGraph` 中 AI 生成关系「新增/更新 0 条」与 AI 梳理关系「整合后 0 条」均抛出错误并在日志中以 2000 字上限附带 AI 原始回复，同时不再用空结果覆盖现有关系
+- **修复 AI 生成/梳理关系误用节点布局提示词**：此前两处请求复用了节点坐标布局的 system prompt，模型返回 `{id,name,x,y}` 坐标数组导致关系为 0 条；`aiClient.ts` 新增 `RELATIONSHIP_GRAPH_RELATION_SYSTEM_PROMPT` 专用于关系提取与合并，并输出 `sourceName/targetName/relationType/customRelationType/sourceNickname/targetNickname` 格式；前端新增 `normalizeRelationTypes` 将中文标签或非法值归一为合法 `RelationType`，无法识别的类型归入 `other` 并写入 `customRelationType`
+
+### ✨ AI 模型配置
+
+- **新增腾讯混元、MiniMax 大模型源**：模型提供商网格新增两张卡片；混元默认公共线路 `api.hunyuan.cloud.tencent.com/v1`，可选 Token Plan 线路（腾讯云 TokenHub 专属端点 `tokenhub.tencentmaas.com/plan/v3`）；MiniMax 默认 `api.minimax.cn/v1`，Token Plan 订阅线路与公共线路共用端点（sk-cp- 订阅 Key），线路切换同时持久化到 `AIConfig.route` 并随备份同步；`detectProvider` 支持 hunyuan/tencentmaas/lkeap/minimax 域名识别；`onRehydrateStorage` 恢复列表补充两个新厂商，新增 `detectProvider` 与线路切换测试 3 例
+
+- **云端厂商新增线路选项**：为支持套餐线路的厂商（小米 MiMo、通义千问、智谱GLM）在「AI 模型」的 API 配置中新增「线路」分段控件，可选公共线路与 Token Plan / Coding Plan 套餐线路；切换线路时若当前 Base URL 仍为线路预设则自动替换为该线路地址，手动改过的地址保持不动；提供商卡片同步显示套餐标记，无套餐线路的厂商（OpenAI / DeepSeek / SiliconFlow / OpenRouter / 自定义）不出现选项。线路选择持久化到 `AIConfig.route`，打开弹窗时优先按 Base URL 反推所在线路；新增 `ConfigModal` 线路切换测试 4 例
 
 ### 🛠️ 工程与质量门禁
 
 - **修复 CI 首次运行失败**：① 前端检查 `ci.yml` 钉定的 pnpm 9 只从 package.json 读取 overrides，与项目 `pnpm-workspace.yaml`（pnpm 10+ 配置布局）不匹配，`--frozen-lockfile` 报 `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`，升级为 `pnpm/action-setup@v6` + pnpm 12.18.0（与其他构建工作流一致）；② Rust 检查因 `src-tauri/.cargo/config.toml` 强制 rsproxy 国内镜像，在 GitHub 境外 runner 拉取索引持续超时（exit 101），检查步骤按配置文件注释指引临时禁用源替换，改走官方 crates.io 索引；③ `ci.yml` 对齐仓库其余工作流，`actions/checkout` / `actions/setup-node` 升级 v4 → v7，消除 Node.js 20 弃用警告
+- 版本号提升至 `0.27.0`；提交规范补充协作署名（DeepSeek / TRAE / Xiaomi MiMo）
 
 ## v0.26.0 (2026-12-19)
 

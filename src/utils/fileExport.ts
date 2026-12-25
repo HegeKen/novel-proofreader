@@ -65,7 +65,33 @@ function getNovelsSubDir(): string {
 	return 'novels';
 }
 
-function getNovelsStoragePath(fileName: string): string {
+/** 小说目录名：对 novelId 编码，防止路径穿越与非法目录名 */
+function encodeNovelIdSegment(novelId: string): string {
+	return encodeURIComponent(novelId).replace(/\.\./g, ".");
+}
+
+/** 单本小说目录（与元数据存储 novels/<novelId>/meta.json 保持一致） */
+function getNovelDirPath(novelId: string): string {
+	return `${getNovelsSubDir()}/${encodeNovelIdSegment(novelId)}`;
+}
+
+/** 小说正文落盘路径：novels/<novelId>/<name>.txt */
+export function getNovelStoragePath(novelId: string, fileName: string): string {
+	return `${getNovelDirPath(novelId)}/${sanitizeNovelFilename(fileName)}`;
+}
+
+/** 剧本结果目录：novels/<novelId>/scripts */
+export function getNovelScriptsDirPath(novelId: string): string {
+	return `${getNovelDirPath(novelId)}/scripts`;
+}
+
+/** 单章剧本结果文件路径：novels/<novelId>/scripts/<chapterId>.json */
+export function getNovelScriptPath(novelId: string, chapterId: number): string {
+	return `${getNovelScriptsDirPath(novelId)}/${chapterId}.json`;
+}
+
+/** 旧版扁平正文路径：novels/<name>.txt（仅用于兼容读取与迁移） */
+function getLegacyNovelsStoragePath(fileName: string): string {
 	return `${getNovelsSubDir()}/${sanitizeNovelFilename(fileName)}`;
 }
 
@@ -248,12 +274,50 @@ export async function flushNovelStorageWrites(): Promise<void> {
 	await fsWriteChain;
 }
 
-export async function loadNovelContent(fileName: string): Promise<string | null> {
+async function ensureNovelDirectory(novelId: string): Promise<boolean> {
+	if (!isTauri()) {
+		logger.warn('fileExport - Not in Tauri environment, skipping ensureNovelDirectory');
+		return false;
+	}
 	try {
-		const fullPath = getNovelsStoragePath(fileName);
 		const baseDir = getBaseDir();
-		const content = await readTextFile(fullPath, { baseDir });
-		logger.file('Loaded novel content from storage:', fileName);
+		const novelsPath = getNovelsSubDir();
+		if (!(await exists(novelsPath, { baseDir }))) {
+			await mkdir(novelsPath, { baseDir, recursive: true });
+		}
+		const novelDir = getNovelDirPath(novelId);
+		if (!(await exists(novelDir, { baseDir }))) {
+			await mkdir(novelDir, { baseDir, recursive: true });
+		}
+		await migrateFromDocumentDir(novelsPath);
+		return true;
+	} catch (e) {
+		logger.errorGeneric('fileExport - Failed to create novel directory:', e);
+		return false;
+	}
+}
+
+export async function loadNovelContent(novelId: string, fileName: string): Promise<string | null> {
+	try {
+		const baseDir = getBaseDir();
+		const fullPath = getNovelStoragePath(novelId, fileName);
+		if (await exists(fullPath, { baseDir })) {
+			const content = await readTextFile(fullPath, { baseDir });
+			logger.file('Loaded novel content from storage:', getNovelStoragePath(novelId, fileName));
+			return content;
+		}
+		// 兼容旧版扁平文件：读取后迁移到 novels/<novelId>/<name>.txt
+		const legacyPath = getLegacyNovelsStoragePath(fileName);
+		if (!(await exists(legacyPath, { baseDir }))) return null;
+		const content = await readTextFile(legacyPath, { baseDir });
+		try {
+			await ensureNovelDirectory(novelId);
+			await writeTextFile(fullPath, content, { baseDir });
+			await remove(legacyPath, { baseDir });
+			logger.file('Migrated legacy novel file to:', fullPath);
+		} catch (migrateError) {
+			logger.warn('[fileExport]', '旧版小说文件迁移失败:', migrateError);
+		}
 		return content;
 	} catch (e) {
 		logger.errorGeneric('[fileExport]', 'Failed to load novel:', e);
@@ -261,19 +325,24 @@ export async function loadNovelContent(fileName: string): Promise<string | null>
 	}
 }
 
-export function saveNovelToStorage(fileName: string, content: string): Promise<boolean> {
+export function saveNovelToStorage(novelId: string, fileName: string, content: string): Promise<boolean> {
 	// 串行化写盘，防止并发保存乱序
-	return enqueueFsWrite(() => doSaveNovelToStorage(fileName, content));
+	return enqueueFsWrite(() => doSaveNovelToStorage(novelId, fileName, content));
 }
 
-async function doSaveNovelToStorage(fileName: string, content: string): Promise<boolean> {
+async function doSaveNovelToStorage(novelId: string, fileName: string, content: string): Promise<boolean> {
 	try {
-		await ensureNovelsDirectory();
-		const fullPath = getNovelsStoragePath(fileName);
+		await ensureNovelDirectory(novelId);
+		const fullPath = getNovelStoragePath(novelId, fileName);
 		const baseDir = getBaseDir();
 		logger.proofread(`Saving to: ${fullPath} baseDir: ${baseDir}`);
 		logger.proofread(`Content length: ${content.length}`);
 		await writeTextFile(fullPath, content, { baseDir });
+		// 写入新路径后清理旧版扁平文件，避免刷新列表时出现重复条目
+		const legacyPath = getLegacyNovelsStoragePath(fileName);
+		if (await exists(legacyPath, { baseDir })) {
+			await remove(legacyPath, { baseDir });
+		}
 		logger.file('Save successful');
 		return true;
 	} catch (e) {
@@ -282,13 +351,13 @@ async function doSaveNovelToStorage(fileName: string, content: string): Promise<
 	}
 }
 
-export async function deleteNovelFromStorage(fileName: string): Promise<boolean> {
+export async function deleteNovelFromStorage(novelId: string, fileName: string): Promise<boolean> {
 	try {
-		const fullPath = getNovelsStoragePath(fileName);
 		const baseDir = getBaseDir();
-		const fileExists = await exists(fullPath, { baseDir });
-		if (fileExists) {
-			await remove(fullPath, { baseDir });
+		for (const path of [getNovelStoragePath(novelId, fileName), getLegacyNovelsStoragePath(fileName)]) {
+			if (await exists(path, { baseDir })) {
+				await remove(path, { baseDir });
+			}
 		}
 		return true;
 	} catch (e) {
@@ -297,19 +366,50 @@ export async function deleteNovelFromStorage(fileName: string): Promise<boolean>
 	}
 }
 
+export interface StoredNovelFile {
+	/** 所属小说目录解出的 novelId；旧版扁平文件为 null */
+	novelId: string | null;
+	fileName: string;
+}
+
 /**
- * 列出存储目录下的小说文件名。
+ * 列出存储目录下的小说文件（按小说目录递归读取，并兼容旧版扁平文件）。
  * 读取失败时返回 null（与"目录为空"区分开），避免调用方把读取失败当成书库为空。
  */
-export async function loadNovelsFromStorage(): Promise<string[] | null> {
+export async function loadNovelsFromStorage(): Promise<StoredNovelFile[] | null> {
 	try {
 		await ensureNovelsDirectory();
 		const novelsPath = getNovelsSubDir();
 		const baseDir = getBaseDir();
-		const files = await readDir(novelsPath, { baseDir });
-		const txtFiles = files.filter(f => f.name.toLowerCase().endsWith('.txt')).map(f => f.name);
-		logger.file('Loaded novels from storage:', txtFiles);
-		return txtFiles;
+		const entries = await readDir(novelsPath, { baseDir });
+		const files: StoredNovelFile[] = [];
+		for (const entry of entries) {
+			if (!entry.name) continue;
+			if (entry.isDirectory) {
+				let novelId = entry.name;
+				try {
+					novelId = decodeURIComponent(entry.name);
+				} catch {
+					// 保留原目录名
+				}
+				const dirPath = `${novelsPath}/${entry.name}`;
+				try {
+					const novelEntries = await readDir(dirPath, { baseDir });
+					for (const file of novelEntries) {
+						if (!file.name || file.isDirectory || !file.name.toLowerCase().endsWith('.txt')) continue;
+						files.push({ novelId, fileName: file.name });
+					}
+				} catch (e) {
+					logger.warn('[fileExport]', `读取小说目录失败: ${dirPath}`, e);
+				}
+				continue;
+			}
+			if (entry.name.toLowerCase().endsWith('.txt')) {
+				files.push({ novelId: null, fileName: entry.name });
+			}
+		}
+		logger.file('Loaded novels from storage:', files.map((f) => f.fileName));
+		return files;
 	} catch (e) {
 		logger.errorGeneric('[fileExport]', 'Failed to load novels:', e);
 		return null;

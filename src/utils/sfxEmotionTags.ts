@@ -13,7 +13,7 @@ import {
 } from "./aiClient";
 import { isAbortError } from "./audiobook";
 import { AUDIOBOOK_EMOTIONS } from "./emotionLexicon";
-import { logger } from "./logger";
+import { logger, clipForLog } from "./logger";
 import {
 	loadSfxCategory,
 	loadSfxIndex,
@@ -209,7 +209,11 @@ async function tagBatch(
 		},
 	];
 	const response = await sendChatCompletion(messages, config, signal);
-	return parseSfxEmotionResult(response, AUDIOBOOK_EMOTIONS);
+	const tags = parseSfxEmotionResult(response, AUDIOBOOK_EMOTIONS);
+	if (tags.size === 0) {
+		logger.warn("[SFX]", "音效情感标注结果无法解析", "AI回复:", clipForLog(response));
+	}
+	return tags;
 }
 
 async function runTagging(

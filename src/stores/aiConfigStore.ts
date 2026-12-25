@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createDiskPersistedStorage } from "../utils/diskPersistence";
 import type { AIConfig, AIProvider, LocalModelConfig } from "../types";
 import { setLoggerEnabled } from "../utils/logger";
 import { detectProvider } from "../utils/aiClient";
@@ -24,6 +25,7 @@ const DEFAULT_AI_CONFIG: AIConfig = {
 	maxCharsPerRequest: 2000,
 	enableLogging: true,
 	apiFormat: "openai",
+	route: "public",
 };
 
 const DEFAULT_LOCAL_MODEL_CONFIG: LocalModelConfig = {
@@ -79,6 +81,7 @@ export const useAIConfigStore = create<AIConfigState>()(
 		}),
 		{
 			name: "novel-proofreader-ai-config",
+			storage: createDiskPersistedStorage(),
 			partialize: (state) => ({
 				aiConfig: { ...state.aiConfig, apiKey: "" },
 				apiKeyMap: {},
@@ -88,7 +91,7 @@ export const useAIConfigStore = create<AIConfigState>()(
 				if (state) {
 					setLoggerEnabled(state.aiConfig.enableLogging);
 					await preloadSecureStorage();
-					const providers: AIProvider[] = ['openai', 'deepseek', 'siliconflow', 'mimo', 'qwen', 'glm', 'openrouter', 'lmstudio', 'ollama', 'vllm', 'custom'];
+					const providers: AIProvider[] = ['openai', 'deepseek', 'siliconflow', 'mimo', 'qwen', 'glm', 'hunyuan', 'minimax', 'openrouter', 'lmstudio', 'ollama', 'vllm', 'custom'];
 					const currentProvider = detectProvider(state.aiConfig.baseURL);
 					const nextApiKeyMap = { ...state.apiKeyMap };
 					let restoredKey = "";

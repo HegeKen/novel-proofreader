@@ -13,46 +13,39 @@
     {
       "identifier": "fs:allow-exists",
       "allow": [
-        { "path": "$DOCUMENT/*" },
-        { "path": "$DOCUMENT/novels/*" },
-        { "path": "$DOCUMENT/characters/*" },
-        { "path": "$DOCUMENT/characters" }
+        { "path": "$DOCUMENT" },
+        { "path": "$DOCUMENT/**" }
       ]
     },
     {
       "identifier": "fs:allow-read-dir",
       "allow": [
         { "path": "$DOCUMENT" },
-        { "path": "$DOCUMENT/novels" },
-        { "path": "$DOCUMENT/characters" }
+        { "path": "$DOCUMENT/**" }
       ]
     },
     {
       "identifier": "fs:allow-mkdir",
       "allow": [
-        { "path": "$DOCUMENT/novels" },
-        { "path": "$DOCUMENT/characters" }
+        { "path": "$DOCUMENT/**" }
       ]
     },
     {
       "identifier": "fs:allow-read-text-file",
       "allow": [
-        { "path": "$DOCUMENT/*" },
-        { "path": "$DOCUMENT/novels/*" },
-        { "path": "$DOCUMENT/characters/*" }
+        { "path": "$DOCUMENT/**" }
       ]
     },
     {
       "identifier": "fs:allow-write-text-file",
       "allow": [
-        { "path": "$DOCUMENT/*" },
-        { "path": "$DOCUMENT/novels/*" },
-        { "path": "$DOCUMENT/characters/*" }
+        { "path": "$DOCUMENT/**" }
       ]
     },
     {
       "identifier": "fs:allow-write-file",
       "allow": [
+        { "path": "$DOCUMENT/**" },
         { "path": "$APPDATA/novel-proofreader/sync-out/*" },
         { "path": "$APPDATA/novel-proofreader/sync-out/audio/*" },
         { "path": "$APPDATA/novel-proofreader/sync-out/ref/*" }
@@ -61,6 +54,7 @@
     {
       "identifier": "fs:allow-read-file",
       "allow": [
+        { "path": "$DOCUMENT/**" },
         { "path": "$APPDATA/novel-proofreader/sync-in/*" },
         { "path": "$APPDATA/novel-proofreader/sync-in/audio/*" },
         { "path": "$APPDATA/novel-proofreader/sync-in/ref/*" }
@@ -69,8 +63,7 @@
     {
       "identifier": "fs:allow-remove",
       "allow": [
-        { "path": "$DOCUMENT/novels/*" },
-        { "path": "$DOCUMENT/characters/*" }
+        { "path": "$DOCUMENT/**" }
       ]
     },
     "dialog:default",

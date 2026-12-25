@@ -112,6 +112,15 @@
 	color: var(--fg);
 }
 
+.audiobook-minimize-btn {
+	color: var(--fg-3);
+	flex: none;
+}
+
+.audiobook-minimize-btn:hover {
+	color: var(--fg);
+}
+
 /* ── 步骤切换 ─────────────────────────────────────────────── */
 .audiobook-steps {
 	display: flex;

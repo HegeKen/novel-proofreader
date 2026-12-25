@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createDiskPersistedStorage } from "../utils/diskPersistence";
 import type { ReadingBackground } from "../types";
 import type { ToastMessage } from "../components/Toast";
 import { generateId } from "../utils/id";
@@ -71,6 +72,7 @@ export const useUIStore = create<UIState>()(
 		}),
 		{
 			name: "novel-proofreader-ui",
+			storage: createDiskPersistedStorage(),
 			version: 1,
 			// v0 的默认值是 "cream"，用户从未改过时与主动选择无法区分；
 			// 统一迁移到 "auto"（跟随主题），需要固定米色的用户可在阅读设置里重新选择。

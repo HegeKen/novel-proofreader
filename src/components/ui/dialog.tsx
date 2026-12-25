@@ -60,6 +60,10 @@ export interface DialogProps {
 	headerExtra?: ReactNode;
 	/** 内联为页面级面板：不带传送门 / 遮罩 / 焦点陷阱，用于移动端 tab */
 	inline?: boolean;
+	/** 最小化回调：传入后标题栏显示最小化按钮 */
+	onMinimize?: () => void;
+	/** 最小化按钮提示文案（默认「最小化」） */
+	minimizeLabel?: string;
 }
 
 export function Dialog({
@@ -78,6 +82,8 @@ export function Dialog({
 	closeOnOverlayClick = true,
 	headerExtra,
 	inline = false,
+	onMinimize,
+	minimizeLabel = "最小化",
 }: DialogProps) {
 	const content = (
 		<DialogPrimitive.Content
@@ -85,7 +91,10 @@ export function Dialog({
 			aria-describedby={undefined}
 			onOpenAutoFocus={inline ? (event) => event.preventDefault() : undefined}
 			onPointerDownOutside={(event) => {
-				if (inline || !closeOnOverlayClick) event.preventDefault();
+				// 悬浮窗位于弹窗之外，点击恢复时不应被当作点击遮罩而关闭下方弹窗
+				const target = event.target as Element | null;
+				const isFloatingWindow = !!target?.closest?.(".task-float");
+				if (inline || !closeOnOverlayClick || isFloatingWindow) event.preventDefault();
 			}}
 			onFocusOutside={(event) => {
 				if (inline) event.preventDefault();
@@ -104,6 +113,17 @@ export function Dialog({
 						</div>
 					</DialogPrimitive.Title>
 					{headerExtra}
+					{onMinimize && (
+						<button
+							type="button"
+							className="ui-dialog-close ui-dialog-minimize"
+							onClick={onMinimize}
+							aria-label={minimizeLabel}
+							title={minimizeLabel}
+						>
+							<Icons.minus size={16} />
+						</button>
+					)}
 					<CloseButton onClick={onClose} />
 				</div>
 			)}

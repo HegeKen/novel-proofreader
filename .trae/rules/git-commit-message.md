@@ -42,3 +42,13 @@ scene: git_message
 - `style: 优化校对工具栏布局，统一按钮样式`
 - `chore: 更新依赖版本`
 - `release: bump version to 0.10.5`
+
+### 协作署名（Co-author）
+
+提交信息末尾固定添加以下三行署名（DeepSeek：https://github.com/deepseek-ai ，TRAE：https://github.com/Trae-AI/ ，Xiaomi MiMo：https://github.com/XiaomiMiMo ），**禁止添加 Claude 或其它 AI 署名**：
+
+```
+Co-authored-by: DeepSeek <noreply@deepseek.com>
+Co-authored-by: TRAE <noreply@trae.ai>
+Co-authored-by: Xiaomi MiMo <noreply@xiaomi.com>
+```

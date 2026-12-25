@@ -14,6 +14,7 @@ import {
 } from "../utils/fileExport";
 import { createCharacterTemplate } from "../utils/characterConfigStorage";
 import { loadNovelText, saveNovelText, deleteNovelText, getNovelStorageKey } from "../utils/novelStorage";
+import { isDiskPersistenceEnabled } from "../utils/diskPersistence";
 import { splitChapters, getChapterDisplayTitle } from "../utils/chapterSplit";
 import { decodeTextBuffer } from "../utils/decodeText";
 import { prepareNovelText } from "../utils/language";
@@ -121,15 +122,17 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		addNovel(novel);
 
 		// 保存小说到 storage（失败必须提示，否则用户会以为已保存）
-		const savedToFs = await saveNovelToStorage(`${novel.name}.txt`, text);
+		const savedToFs = await saveNovelToStorage(novel.id, `${novel.name}.txt`, text);
 		if (!savedToFs) {
 			useUIStore.getState().showToast(`保存《${novel.name}》失败，请检查磁盘空间或存储权限`, "error");
 		}
 
-		// 同步到 IndexedDB（Web 端全文持久化依赖 IndexedDB，Tauri 端作为防丢失兜底）
-		const savedToIdb = await saveNovelText(getNovelStorageKey(novel.name), text);
-		if (!savedToIdb) {
-			useUIStore.getState().showToast(`写入本地数据库《${novel.name}》失败，刷新后可能丢失`, "error");
+		// 网页端同步到 IndexedDB（原生端已落盘到磁盘，不再写 IndexedDB）
+		if (!isDiskPersistenceEnabled()) {
+			const savedToIdb = await saveNovelText(getNovelStorageKey(novel.name), text);
+			if (!savedToIdb) {
+				useUIStore.getState().showToast(`写入本地数据库《${novel.name}》失败，刷新后可能丢失`, "error");
+			}
 		}
 
 		// 为新小说创建角色模板文件
@@ -199,8 +202,8 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		// 读取旧版本全文（未选中小说的 fullText 未常驻内存，需从存储恢复）
 		let oldFullText = novel.fullText;
 		if (!oldFullText) {
-			const stored = await loadNovelContent(`${novel.name}.txt`);
-			oldFullText = stored || (await loadNovelText(getNovelStorageKey(novel.name))) || "";
+			const stored = await loadNovelContent(novel.id, `${novel.name}.txt`);
+			oldFullText = stored || (isDiskPersistenceEnabled() ? "" : (await loadNovelText(getNovelStorageKey(novel.name))) || "");
 		}
 		if (!oldFullText) {
 			useUIStore.getState().showToast("无法读取旧版本小说内容，无法比对章节变更", "error");
@@ -288,8 +291,8 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 	const resolveNovelText = async (novel: Novel): Promise<string | null> => {
 		if (novel.fullText) return novel.fullText;
 		const stored =
-			(await loadNovelContent(`${novel.name}.txt`)) ||
-			(await loadNovelText(getNovelStorageKey(novel.name)));
+			(await loadNovelContent(novel.id, `${novel.name}.txt`)) ||
+			(isDiskPersistenceEnabled() ? "" : (await loadNovelText(getNovelStorageKey(novel.name))));
 		if (!stored) {
 			useUIStore.getState().showToast("无法读取小说内容，请重新导入", "error");
 			return null;
@@ -448,9 +451,9 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 			// fullText 未持久化到 localStorage，从文件系统或 IndexedDB 恢复
 			const fileName = `${novel.name}.txt`;
 			// 优先从 Tauri FS 加载
-			let content = await loadNovelContent(fileName);
-			// 如果 Tauri FS 没有，从 IndexedDB 加载
-			if (!content) {
+			let content = await loadNovelContent(novel.id, fileName);
+			// 如果 Tauri FS 没有，Web 端从 IndexedDB 加载（原生端已落盘）
+			if (!content && !isDiskPersistenceEnabled()) {
 				content = await loadNovelText(getNovelStorageKey(novel.name));
 			}
 			if (content) {
@@ -485,8 +488,10 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 			danger: true,
 			onConfirm: async () => {
 				if (novel) {
-					await deleteNovelFromStorage(`${novel.name}.txt`);
-					await deleteNovelText(getNovelStorageKey(novel.name));
+					await deleteNovelFromStorage(novel.id, `${novel.name}.txt`);
+					if (!isDiskPersistenceEnabled()) {
+						await deleteNovelText(getNovelStorageKey(novel.name));
+					}
 				}
 				removeNovel(id);
 				setConfirmModal((prev) => ({ ...prev, show: false }));

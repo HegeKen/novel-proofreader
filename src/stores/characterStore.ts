@@ -1,8 +1,20 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import type { CharacterInfo, CharacterRelationship, NovelWorldbuilding, NovelEvent } from "../types";
 import { generateId } from "../utils/id";
 import { filterRecordByKeys } from "../utils/record";
+import { logger } from "../utils/logger";
+import {
+	deleteCharacterBackup,
+	loadCharacterBackup,
+	saveCharacterBackup,
+} from "../utils/characterBackupStorage";
+import {
+	charactersAdapter,
+	mirrorNovelScopedStateToDisk,
+	removeNovelScopedStateFromDisk,
+} from "../utils/novelScopedPersistence";
+import { isDiskPersistenceEnabled } from "../utils/diskPersistence";
 
 
 interface CharacterState {
@@ -56,6 +68,101 @@ function syncNicknamesToCharacters(
 		const existing = char.relationTerms ?? [];
 		return { ...char, relationTerms: [...new Set([...existing, ...nicknames])] };
 	});
+}
+
+/** 移除可重建的节点坐标，尽量缩小 localStorage 体积 */
+function stripRebuildableData(raw: string): string | null {
+	try {
+		const parsed = JSON.parse(raw) as { state?: Record<string, unknown>; version?: number };
+		if (!parsed?.state) return null;
+		const positions = parsed.state.nodePositions;
+		if (!positions || typeof positions !== "object" || Object.keys(positions).length === 0) return null;
+		return JSON.stringify({ ...parsed, state: { ...parsed.state, nodePositions: {} } });
+	} catch {
+		return null;
+	}
+}
+
+// IndexedDB 备份写/删按顺序串行，避免并发完成顺序错乱导致旧备份覆盖新备份
+let backupChain: Promise<unknown> = Promise.resolve();
+/** 是否存在待清理的 IndexedDB 备份 */
+let hasOverflowBackup = false;
+
+function enqueueBackup(task: () => Promise<unknown>): void {
+	backupChain = backupChain.then(task).catch(() => undefined);
+}
+
+function writeBackup(value: string): void {
+	hasOverflowBackup = true;
+	enqueueBackup(() => saveCharacterBackup(value));
+}
+
+function clearBackup(): void {
+	if (!hasOverflowBackup) return;
+	hasOverflowBackup = false;
+	enqueueBackup(deleteCharacterBackup);
+}
+
+const characterStorage = createJSONStorage<Partial<CharacterState>>(() => ({
+	getItem: (name) => (isDiskPersistenceEnabled() ? null : localStorage.getItem(name)),
+	setItem: (name, value) => {
+		// 原生端只按小说落盘到 Documents/characters/<novelId>/characters.json，不写 localStorage
+		if (isDiskPersistenceEnabled()) {
+			mirrorNovelScopedStateToDisk(charactersAdapter, value);
+			clearBackup();
+			return;
+		}
+		try {
+			localStorage.setItem(name, value);
+			clearBackup();
+			return;
+		} catch {
+			// localStorage 配额不足：先剥离可重建的节点坐标后重试
+			const stripped = stripRebuildableData(value);
+			if (stripped) {
+				try {
+					localStorage.setItem(name, stripped);
+					logger.warn("[CharacterStore]", "localStorage 配额不足，已跳过节点坐标持久化");
+					clearBackup();
+					return;
+				} catch {
+					// 仍然超出配额，继续降级到 IndexedDB 备份
+				}
+			}
+			// 清理过期缓存，避免下次启动时旧缓存覆盖磁盘最新数据
+			try {
+				localStorage.removeItem(name);
+			} catch {
+				// 忽略
+			}
+			logger.warn("[CharacterStore]", "localStorage 配额不足，角色/大事记数据已转存磁盘/IndexedDB 备份");
+			writeBackup(value);
+		}
+	},
+	removeItem: (name) => {
+		if (isDiskPersistenceEnabled()) {
+			removeNovelScopedStateFromDisk(charactersAdapter);
+			return;
+		}
+		localStorage.removeItem(name);
+		clearBackup();
+	},
+}));
+
+/** 启动时恢复因 localStorage 配额不足而转存 IndexedDB 的角色/大事记数据 */
+export async function restoreCharacterStoreBackup(): Promise<void> {
+	const raw = await loadCharacterBackup();
+	if (!raw) return;
+	try {
+		const parsed = JSON.parse(raw) as { state?: Partial<CharacterState> };
+		if (!parsed?.state) return;
+		// 保留备份标记，待后续成功写入 localStorage 后再清理
+		hasOverflowBackup = true;
+		useCharacterStore.setState(parsed.state);
+		logger.info("[CharacterStore]", "已从 IndexedDB 备份恢复角色/大事记数据");
+	} catch (e) {
+		logger.warn("[CharacterStore]", "解析 IndexedDB 备份失败:", e);
+	}
 }
 
 export const useCharacterStore = create<CharacterState>()(
@@ -284,6 +391,7 @@ export const useCharacterStore = create<CharacterState>()(
 	}),
 		{
 			name: "novel-proofreader-characters",
+			storage: characterStorage,
 			partialize: (state) => ({
 				novelCharacters: state.novelCharacters,
 				characterRelationships: state.characterRelationships,
