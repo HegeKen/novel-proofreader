@@ -219,7 +219,6 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 			}
 		}
 
-		let aiResponse = "";
 		try {
 			// 构建该批次的 textByLine（只包含非空段落，但保留原始索引）
 			const textByLine: Record<number, string> = {};
@@ -282,7 +281,7 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 				},
 			];
 
-			aiResponse = await sendChatCompletionAuto(
+			const aiResponse = await sendChatCompletionAuto(
 				messages,
 				aiConfig,
 				localModelConfig,

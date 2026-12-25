@@ -37,6 +37,7 @@
 - **AI 报错日志同步附带 AI 原始回复**：`logger.ts` 新增 `clipForLog`（截断至 800 字并标注总长度）；关系图梳理/生成/布局、角色世界观与角色分析、小说大事记、角色卡片完善、剧本生成、有声书智能切分/段落分析/补充情绪/环境音分析、音效情感标注、角色扮演、校对与批量情感分析等报错日志统一追加 `AI回复: ...`，便于直接定位模型输出无法解析的原因
 - **关系生成/梳理 0 条结果视为异常**：`RelationshipGraph` 中 AI 生成关系「新增/更新 0 条」与 AI 梳理关系「整合后 0 条」均抛出错误并在日志中以 2000 字上限附带 AI 原始回复，同时不再用空结果覆盖现有关系
 - **修复 AI 生成/梳理关系误用节点布局提示词**：此前两处请求复用了节点坐标布局的 system prompt，模型返回 `{id,name,x,y}` 坐标数组导致关系为 0 条；`aiClient.ts` 新增 `RELATIONSHIP_GRAPH_RELATION_SYSTEM_PROMPT` 专用于关系提取与合并，并输出 `sourceName/targetName/relationType/customRelationType/sourceNickname/targetNickname` 格式；前端新增 `normalizeRelationTypes` 将中文标签或非法值归一为合法 `RelationType`，无法识别的类型归入 `other` 并写入 `customRelationType`
+- **修复 ESLint `no-useless-assignment` 报错**（`src/hooks/useAICheck.ts`）：章节批次校对中的 `aiResponse` 不再在 `try` 外预置空字符串，改为在请求处声明 `const`，消除 CI 前端检查失败
 
 ### ✨ AI 模型配置
 
