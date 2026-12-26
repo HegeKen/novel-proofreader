@@ -8,7 +8,7 @@ import { useRoleplayStore } from "../stores/roleplayStore";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useConfigStore } from "../stores/configStore";
 import { useUIStore } from "../stores/uiStore";
-import { sendChatCompletion, buildRoleplayMultiSystemPrompt, parseMultiRoleplayResponse, buildRequestConfig, isBracketOnlyContent } from "../utils/aiClient";
+import { sendChatCompletionAuto, buildRoleplayMultiSystemPrompt, parseMultiRoleplayResponse, buildRequestConfig, isBracketOnlyContent, isLocalModel } from "../utils/aiClient";
 import type { ChatMessage, MultiRoleplaySegment } from "../utils/aiClient";
 import { matchCharacterByName, detectPresenceIntent } from "../utils/roleplayPresence";
 import { generateId } from "../utils/id";
@@ -103,6 +103,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 	const relationships = useCharacterStore((s) => s.characterRelationships[novelId] ?? EMPTY_RELATIONSHIPS);
 	const worldbuilding = useCharacterStore((s) => s.worldbuilding[novelId] ?? null);
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
+	const localModelConfig = useAIConfigStore((s) => s.localModelConfig);
 	const ttsConfig = useConfigStore((s) => s.ttsConfig);
 	const promptConfig = useConfigStore((s) => s.promptConfig);
 
@@ -120,6 +121,12 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 	const activeSession = useMemo(
 		() => sessions.find((s) => s.id === activeSessionId) ?? null,
 		[sessions, activeSessionId],
+	);
+
+	// AI 是否可用：启用本地模型时无需云端 API Key 与 Base URL
+	const aiReady = useMemo(
+		() => isLocalModel(localModelConfig) || (!!aiConfig.apiKey && !!aiConfig.baseURL),
+		[localModelConfig, aiConfig],
 	);
 
 	const [input, setInput] = useState("");
@@ -360,10 +367,10 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 
 		const config = buildRequestConfig(aiConfig, { enableLogging: aiConfig.enableLogging });
 		logger.info("[Roleplay]", `向「${character.name}」请求回复, 历史 ${history.length} 条`);
-		const reply = await sendChatCompletion(messages, config, signal);
+		const reply = await sendChatCompletionAuto(messages, config, localModelConfig, signal);
 		lastAiRawReplyRef.current = reply;
 		return { segments: parseMultiRoleplayResponse(reply) ?? [], raw: reply };
-	}, [aiConfig, characters, relationships, worldbuilding, chapters, promptConfig]);
+	}, [aiConfig, localModelConfig, characters, relationships, worldbuilding, chapters, promptConfig]);
 
 	/**
 	 * 请求 AI 回复并追加到会话。
@@ -372,8 +379,8 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 	 * @param userText 本次用户输入（作为最后一条 user 消息发给 AI）
 	 */
 	const requestReply = useCallback(async (session: RoleplaySession, contextMessages: RoleplayMessage[], userText: string) => {
-		if (!aiConfig.apiKey || !aiConfig.baseURL) {
-			useUIStore.getState().showToast("请先在设置中配置 AI 模型", "warning");
+		if (!aiReady) {
+			useUIStore.getState().showToast("请先在设置中配置 AI 模型或启用本地模型", "warning");
 			return;
 		}
 		const character = characters.find((c) => c.id === session.characterId);
@@ -525,14 +532,14 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 			setIsSending(false);
 			abortRef.current = null;
 		}
-	}, [aiConfig, characters, novelId, addMessage, updateSession, doRequest]);
+	}, [aiReady, characters, novelId, addMessage, updateSession, doRequest]);
 
 	/** 让某位角色单独生成一条发言（邀请入场 / 未回应补发言共用）。
 	 *  始终携带完整历史消息以保持前缀一致，命中上下文硬盘缓存 */
 	const requestSingleCharacterSpeak = useCallback(async (target: CharacterInfo, prompt: string) => {
 		const session = activeSession;
 		if (!session || isSending) return;
-		if (!aiConfig.apiKey || !aiConfig.baseURL) return;
+		if (!aiReady) return;
 		setIsSending(true);
 		const abort = new AbortController();
 		abortRef.current = abort;
@@ -575,7 +582,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 			setIsSending(false);
 			abortRef.current = null;
 		}
-	}, [activeSession, isSending, aiConfig, doRequest, characters, novelId, addMessage]);
+	}, [activeSession, isSending, aiReady, doRequest, characters, novelId, addMessage]);
 
 	/** 单独让某位未回应的角色补发言（点击"未回应"占位条触发） */
 	const handleAskCharacterSpeak = useCallback(async (target: CharacterInfo) => {
@@ -591,8 +598,8 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 		const text = input.trim();
 		if (!text || isSending || !activeSession) return;
 
-		if (!aiConfig.apiKey || !aiConfig.baseURL) {
-			useUIStore.getState().showToast("请先在设置中配置 AI 模型", "warning");
+		if (!aiReady) {
+			useUIStore.getState().showToast("请先在设置中配置 AI 模型或启用本地模型", "warning");
 			return;
 		}
 		const character = characters.find((c) => c.id === activeSession.characterId);
@@ -608,7 +615,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 		}
 
 		await requestReply(activeSession, [...activeSession.messages, { id: "pending", role: "user" as const, content: text, timestamp: Date.now() }], text);
-	}, [input, isSending, activeSession, characters, aiConfig, novelId, addMessage, updateSession, requestReply]);
+	}, [input, isSending, activeSession, characters, aiReady, novelId, addMessage, updateSession, requestReply]);
 
 	/** 开始编辑用户消息 */
 	const handleStartEdit = useCallback((msg: RoleplayMessage) => {
@@ -670,8 +677,8 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 	const handleRegenerate = useCallback(async (msg: RoleplayMessage) => {
 		const session = activeSession;
 		if (!session || isSending) return;
-		if (!aiConfig.apiKey || !aiConfig.baseURL) {
-			useUIStore.getState().showToast("请先在设置中配置 AI 模型", "warning");
+		if (!aiReady) {
+			useUIStore.getState().showToast("请先在设置中配置 AI 模型或启用本地模型", "warning");
 			return;
 		}
 		// 该消息必须是会话最后一条用户消息（其后是待替换的回复）
@@ -685,7 +692,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 			const historyBefore = latest.messages.slice(0, latest.messages.length - 1);
 			await requestReply(latest, [...historyBefore, msg], msg.content);
 		}
-	}, [activeSession, isSending, aiConfig, novelId, regenerateBranch, requestReply]);
+	}, [activeSession, isSending, aiReady, novelId, regenerateBranch, requestReply]);
 
 	/** 停止生成 */
 	const handleStop = useCallback(() => {
@@ -815,13 +822,13 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 			// 生成初始发言：新角色刚入场，基于最近两条对话自然开口
 			const target = characters.find((c) => c.id === id);
 			if (!target || isSending) return;
-			if (!aiConfig.apiKey || !aiConfig.baseURL) return;
+			if (!aiReady) return;
 			await requestSingleCharacterSpeak(
 				target,
 				`「${target.name}」刚刚来到对话现场。请仅以「${target.name}」的身份，根据上述最近的对话输出一条自然的入场发言（说出口的实质台词为主，可带少量括号描写表现入场时的神态/动作）。不要输出其他角色的发言。`,
 			);
 		},
-		[activeSession, presentCharactersOfSession, novelId, updateSession, characters, isSending, aiConfig, requestSingleCharacterSpeak],
+		[activeSession, presentCharactersOfSession, novelId, updateSession, characters, isSending, aiReady, requestSingleCharacterSpeak],
 	);
 
 	const chatHeader = activeSession && activeCharacter && (

@@ -1,5 +1,14 @@
 # Proof Reader Changelog
 
+## 未发布
+
+### 🐛 问题修复
+
+- **清理内置模型输出中的 ChatML 控制标记**：`callBuiltinChat` 返回前移除模型偶尔回显的 `<|im_start|>` / `<|im_end|>` 标记与 `<think>` 思考块，避免污染角色扮演回复与校对结果
+- **修复内置模型处理角色扮演长提示词时闪退/ANR**：Android 实机复现日志显示推理触发 `GGML_ASSERT(n_tokens_all <= cparams.n_batch)` 原生断言导致进程 abort。`LLMEngine` 此前只设置了 `n_ctx`，上下文沿用 llama.cpp 默认 `n_batch = 2048`，角色扮演携带完整角色/世界观上下文的 prompt 远超 2048 token；现将 `n_batch` 放宽到与 `context_size` 一致，使完整 prompt 可一次提交（内部按 `n_ubatch` 切分）。同时将 `llm_inference`、`llm_inference_stream`、`llm_load_model`、`llm_unload_model` 改为 async 命令并在 `spawn_blocking` 中执行，避免长耗时推理/加载阻塞 Android 主线程引发 ANR
+- **修复角色扮演无法使用本地模型**：`RoleplayModal` 此前直接调用 `sendChatCompletion` 并强制校验云端 `apiKey`/`baseURL`，导致设置中选用的本地服务（Ollama / LM Studio）或内置模型被绕过且无法发起对话；现改为通过 `sendChatCompletionAuto` 按模型来源自动路由，本地模型启用时不再要求云端 API Key 与 Base URL，并在未配置时提示「请先在设置中配置 AI 模型或启用本地模型」
+- **修复 Android 端导入本地 GGUF 模型报「源文件不存在」**：文件选择器返回 `content://` URI，`llm_import_model` 却按普通文件路径调用 `Path::exists()`，必然失败。现对 `content://` URI 通过 `tauri-plugin-fs` 的 SAF 通道打开文件描述符（兼容前导 `/` 和百分号编码路径，URI 无法解析出 `.gguf` 文件名时回退为 `imported-model.gguf`），流式复制到模型目录，并放到阻塞线程执行，避免大文件复制卡住主线程；导入改为先写临时文件再原子重命名，同名文件仍自动追加数字后缀，同时拒绝路径分隔符、非 `.gguf` 扩展名与空文件
+
 ## v0.27.0 (2026-12-25)
 
 ### ✨ 非网页端数据落盘（Documents 目录分类存储）

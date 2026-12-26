@@ -142,8 +142,12 @@ impl LLMEngine {
         let backend = self.backend.as_ref().ok_or("推理后端未初始化")?;
         let config = self.config.as_ref().ok_or("推理配置缺失")?;
 
+        // llama.cpp 默认 n_batch = 2048，llama_decode 会断言单次批次 token 总数不超过 n_batch；
+        // 角色扮演等携带长上下文的提示词很容易超过 2048 token，会触发 GGML_ASSERT 直接 abort 进程。
+        // 这里将 n_batch 放宽到与上下文窗口一致，使完整 prompt 可一次提交（内部按 n_ubatch 切分）。
         let ctx_params = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(config.context_size));
+            .with_n_ctx(NonZeroU32::new(config.context_size))
+            .with_n_batch(config.context_size.max(512));
         let mut ctx = model
             .new_context(backend, ctx_params)
             .map_err(|e| format!("创建推理上下文失败: {}", e))?;

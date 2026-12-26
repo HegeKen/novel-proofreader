@@ -401,6 +401,157 @@ pub fn scan_available_models() -> Vec<ModelInfo> {
     models
 }
 
+/// 校验并规范化导入文件名：拒绝路径分隔符，扩展名统一为小写 `.gguf`
+fn normalize_import_filename(filename: &str) -> Result<String, String> {
+    if filename.is_empty()
+        || filename == "."
+        || filename == ".."
+        || filename.contains(['/', '\\', '\0'])
+    {
+        log_error("Import", &format!("无效的模型文件名: {}", filename));
+        return Err("无效的模型文件名".to_string());
+    }
+    if filename.len() <= ".gguf".len() || !filename.to_ascii_lowercase().ends_with(".gguf") {
+        log_error("Import", &format!("文件格式不支持: {}", filename));
+        return Err("仅支持导入 .gguf 格式的模型文件".to_string());
+    }
+    Ok(format!(
+        "{}.gguf",
+        &filename[..filename.len() - ".gguf".len()]
+    ))
+}
+
+/// 百分号解码（Android SAF 返回的 content:// URI 可能对路径进行编码）
+fn percent_decode(input: &str) -> String {
+    fn hex_value(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let bytes = input.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2])) {
+                decoded.push(high * 16 + low);
+                i += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// 从 Android content:// URI 中解析模型文件名。
+///
+/// 兼容 `.../document/primary%3ADownload%2Fmodel.gguf` 这类编码路径，
+/// 以及 URI 末尾附带 query / fragment 的情况。
+pub fn filename_from_content_uri(uri: &str) -> Option<String> {
+    let path = uri.split(['?', '#']).next().unwrap_or(uri);
+    let segment = path.rsplit('/').next()?;
+    let decoded = percent_decode(segment);
+    let name = decoded.rsplit(['/', '\\']).next()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// 从调用方已经打开的数据流导入 GGUF 模型到指定目录。
+///
+/// Android 的 content:// URI 不能按普通文件路径打开，调用方需先经
+/// tauri-plugin-fs 取得文件流再传入；复制使用 `io::copy` 流式进行，
+/// 不会把整个模型读入内存。
+pub fn import_model_from_reader<R: std::io::Read>(
+    mut reader: R,
+    filename: &str,
+    dir: &std::path::Path,
+) -> Result<ModelInfo, String> {
+    let filename = normalize_import_filename(filename)?;
+    log_info("Import", &format!("开始导入模型: {}", filename));
+
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建模型目录失败: {}", e))?;
+
+    // 先写入模型目录下的临时文件，成功后再原子重命名；
+    // 避免中途失败时留下一个会被 scan_available_models 扫到的半截 .gguf。
+    let mut temp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("创建模型临时文件失败: {}", e))?;
+    let copied =
+        std::io::copy(&mut reader, &mut temp).map_err(|e| format!("复制模型文件失败: {}", e))?;
+    if copied == 0 {
+        log_error("Import", "模型文件为空");
+        return Err("模型文件为空".to_string());
+    }
+    {
+        use std::io::Write;
+        temp.flush()
+            .map_err(|e| format!("写入模型文件失败: {}", e))?;
+    }
+
+    // 若已存在同名文件则加数字后缀，最多尝试 999 次
+    let stem = std::path::Path::new(&filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("model")
+        .to_string();
+    let mut final_dest = None;
+    for i in 0..=999 {
+        let candidate = if i == 0 {
+            dir.join(&filename)
+        } else {
+            dir.join(format!("{}_{}.gguf", stem, i))
+        };
+        match temp.persist_noclobber(&candidate) {
+            Ok(_) => {
+                final_dest = Some(candidate);
+                break;
+            }
+            Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                temp = err.file;
+            }
+            Err(err) => {
+                log_error(
+                    "Import",
+                    &format!("保存模型文件失败: {} ({})", err.error, candidate.display()),
+                );
+                return Err(format!("保存模型文件失败: {}", err.error));
+            }
+        }
+    }
+    let final_dest = final_dest.ok_or_else(|| {
+        log_error("Import", "文件名冲突过多");
+        "文件名冲突过多".to_string()
+    })?;
+
+    let size_mb = copied / 1024 / 1024;
+    let final_filename = final_dest
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&filename)
+        .to_string();
+
+    log_info(
+        "Import",
+        &format!("导入成功: {} ({} MB)", final_filename, size_mb),
+    );
+
+    Ok(ModelInfo {
+        id: format!("user-imported-{}", final_filename),
+        name: final_filename.replace(".gguf", "").replace('_', " "),
+        family: "imported".to_string(),
+        filename: final_filename,
+        url: String::new(),
+        size_mb,
+        sha256: String::new(),
+        description: "用户导入模型".to_string(),
+        recommended: false,
+    })
+}
+
 /// 导入外部 GGUF 模型文件到模型目录
 pub fn import_model(src_path: &std::path::Path) -> Result<ModelInfo, String> {
     log_info("Import", &format!("开始导入模型: {}", src_path.display()));
@@ -414,65 +565,15 @@ pub fn import_model(src_path: &std::path::Path) -> Result<ModelInfo, String> {
         .and_then(|s| s.to_str())
         .ok_or("无效的文件路径")?;
     log_info("Import", &format!("文件名: {}", filename));
-    if !filename.ends_with(".gguf") {
+    if !filename.to_ascii_lowercase().ends_with(".gguf") {
         log_error("Import", &format!("文件格式不支持: {}", filename));
         return Err("仅支持导入 .gguf 格式的模型文件".to_string());
     }
 
     let dir = ensure_models_dir()?;
-    let dest = dir.join(filename);
-    // 若已存在同名文件则重命名（加数字后缀）
-    let final_dest = if dest.exists() {
-        let stem = std::path::Path::new(filename)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("model");
-        let ext = ".gguf";
-        let mut i = 1;
-        loop {
-            let alt = dir.join(format!("{}_{}{}", stem, i, ext));
-            if !alt.exists() {
-                break alt;
-            }
-            i += 1;
-            if i > 999 {
-                log_error("Import", "文件名冲突过多");
-                return Err("文件名冲突过多".to_string());
-            }
-        }
-    } else {
-        dest
-    };
-
-    log_info("Import", &format!("复制到: {}", final_dest.display()));
-    if let Err(e) = std::fs::copy(src_path, &final_dest) {
-        log_error("Import", &format!("复制模型文件失败: {} ({} -> {})", e, src_path.display(), final_dest.display()));
-        return Err(format!("复制模型文件失败: {}", e));
-    }
-
-    let size_mb = match std::fs::metadata(&final_dest) {
-        Ok(meta) => meta.len() / 1024 / 1024,
-        Err(_) => 0,
-    };
-    let final_filename = final_dest
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(filename)
-        .to_string();
-
-    log_info("Import", &format!("导入成功: {} ({} MB)", final_filename, size_mb));
-
-    Ok(ModelInfo {
-        id: format!("user-imported-{}", final_filename),
-        name: final_filename.replace(".gguf", "").replace('_', " "),
-        family: "imported".to_string(),
-        filename: final_filename,
-        url: String::new(),
-        size_mb,
-        sha256: String::new(),
-        description: "用户导入模型".to_string(),
-        recommended: false,
-    })
+    let file = std::fs::File::open(src_path)
+        .map_err(|e| format!("打开模型文件失败: {} ({})", e, src_path.display()))?;
+    import_model_from_reader(file, filename, &dir)
 }
 
 /// 按 id 查找可用模型（优先预置列表，再扫描目录）
@@ -698,5 +799,86 @@ mod tests {
         };
         assert!(!is_model_downloaded(&ghost));
         assert!(get_model_path(&ghost).is_none());
+    }
+
+    #[test]
+    fn filename_from_content_uri_handles_android_shapes() {
+        assert_eq!(
+            filename_from_content_uri(
+                "content://com.android.fileexplorer.myprovider/external_files/Download/LLMs/Qwen3-4B-TripleX-Heretic-Uncensored-Q8_0.gguf"
+            )
+            .as_deref(),
+            Some("Qwen3-4B-TripleX-Heretic-Uncensored-Q8_0.gguf")
+        );
+        assert_eq!(
+            filename_from_content_uri(
+                "content://com.android.externalstorage.documents/document/primary%3ADownload%2FLLMs%2Fqwen.gguf?foo=1"
+            )
+            .as_deref(),
+            Some("qwen.gguf")
+        );
+        assert_eq!(
+            filename_from_content_uri("content://provider/tree/download").as_deref(),
+            Some("download")
+        );
+        assert_eq!(filename_from_content_uri("content://provider/"), None);
+        assert_eq!(filename_from_content_uri("content://provider/%2F"), None);
+    }
+
+    #[test]
+    fn import_model_from_reader_writes_file_and_renames_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = b"GGUF-DEMO-MODEL-CONTENT";
+
+        let first = import_model_from_reader(
+            std::io::Cursor::new(&data[..]),
+            "Qwen3-4B-Test.gguf",
+            dir.path(),
+        )
+        .unwrap();
+        assert_eq!(first.filename, "Qwen3-4B-Test.gguf");
+        assert_eq!(first.id, "user-imported-Qwen3-4B-Test.gguf");
+        assert_eq!(
+            std::fs::read(dir.path().join("Qwen3-4B-Test.gguf")).unwrap(),
+            data
+        );
+
+        let second = import_model_from_reader(
+            std::io::Cursor::new(&data[..]),
+            "Qwen3-4B-Test.gguf",
+            dir.path(),
+        )
+        .unwrap();
+        assert_eq!(second.filename, "Qwen3-4B-Test_1.gguf");
+        assert!(dir.path().join("Qwen3-4B-Test_1.gguf").exists());
+    }
+
+    #[test]
+    fn import_model_from_reader_normalizes_extension_and_rejects_bad_names() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let imported =
+            import_model_from_reader(std::io::Cursor::new(b"data"), "Model.GGUF", dir.path())
+                .unwrap();
+        assert_eq!(imported.filename, "Model.gguf");
+
+        for bad in ["model.bin", "", "..", "../escape.gguf", "a/b.gguf", "a\\b.gguf"] {
+            assert!(
+                import_model_from_reader(std::io::Cursor::new(b"data"), bad, dir.path()).is_err(),
+                "应拒绝非法文件名: {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn import_model_from_reader_rejects_empty_file_without_leaving_artifacts() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = import_model_from_reader(
+            std::io::Cursor::new(Vec::<u8>::new()),
+            "empty.gguf",
+            dir.path(),
+        );
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

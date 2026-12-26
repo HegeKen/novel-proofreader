@@ -849,13 +849,20 @@ async function callBuiltinChat(
 
 	try {
 		const output = await invoke<string>("llm_inference", { prompt });
+		// 清理模型偶尔回显的 ChatML 控制标记与思考块，避免混入正文
+		const cleaned = output
+			.replace(/<\|im_start\|>/g, "")
+			.replace(/<\|im_end\|>/g, "")
+			.replace(/<think>[\s\S]*?<\/think>/g, "")
+			.replace(/<\/?think>/g, "")
+			.trim();
 		if (isProofread) {
 			logger.info(
 				"[AI] 内置模型校对输出（纠正后句子）:",
-				output.slice(0, 300),
+				cleaned.slice(0, 300),
 			);
 		}
-		return output;
+		return cleaned;
 	} catch (err: unknown) {
 		const msg = err instanceof Error ? err.message : String(err);
 		throw new Error(`内置模型推理失败: ${msg}`, { cause: err });
