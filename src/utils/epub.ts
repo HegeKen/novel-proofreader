@@ -20,6 +20,8 @@ interface EpubChapter {
 
 /** EPUB 附录数据（角色信息、大事记等） */
 export interface EpubAppendix {
+	/** 小说封面（data URL），嵌入为 EPUB 封面图与封面页 */
+	cover?: string;
 	/** 角色信息列表 */
 	characters?: Array<{
 		name: string;
@@ -31,6 +33,10 @@ export interface EpubAppendix {
 		appearance?: string;
 		background?: string;
 		notes?: string;
+		/** 角色当前头像（data URL），在角色附录中展示 */
+		avatar?: string;
+		/** 角色其他画面类型图片（data URL + 展示标签），在角色附录中展示 */
+		images?: Array<{ label: string; dataUrl: string }>;
 	}>;
 	/** 大事记列表 */
 	events?: Array<{
@@ -39,6 +45,8 @@ export interface EpubAppendix {
 		timeInfo?: string;
 		chapter?: string;
 		volume?: string;
+		/** 事件配图（data URL），显示在事件文字之前 */
+		image?: string;
 	}>;
 	/** 角色关系列表 */
 	relationships?: Array<{
@@ -182,6 +190,64 @@ export function parseEpub(buffer: ArrayBuffer): ParsedEpub {
 	return { title, text };
 }
 
+/** 匹配图片 data URL（支持 jpeg/jpg/png/webp/gif） */
+const IMAGE_DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/;
+
+interface DecodedImage {
+	bytes: Uint8Array;
+	mediaType: string;
+	extension: string;
+}
+
+/** 将 data URL 解码为二进制与媒体类型，无法识别时返回 null */
+function decodeImageDataUrl(dataUrl: string): DecodedImage | null {
+	const match = IMAGE_DATA_URL_RE.exec(dataUrl.trim());
+	if (!match) return null;
+	try {
+		const binary = atob(match[2].replace(/\s/g, ""));
+		const bytes = new Uint8Array(binary.length);
+		for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+		const raw = match[1].toLowerCase();
+		const mediaType = raw === "image/jpg" ? "image/jpeg" : raw;
+		const extension = mediaType.includes("png")
+			? "png"
+			: mediaType.includes("webp")
+				? "webp"
+				: mediaType.includes("gif")
+					? "gif"
+					: "jpg";
+		return { bytes, mediaType, extension };
+	} catch {
+		return null;
+	}
+}
+
+/** 封面页 XHTML：整页展示封面图，供阅读器在翻开书时首先呈现 */
+function buildCoverPageXhtml(coverSrc: string, lang: string): string {
+	return `<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${lang}">
+<head>
+  <title>封面</title>
+  <link rel="stylesheet" type="text/css" href="style.css"/>
+</head>
+<body class="cover-page">
+  <img src="${coverSrc}" alt="封面" class="cover-image"/>
+</body>
+</html>`;
+}
+
+/** 图片相关 CSS（追加到基础排版样式后） */
+const IMAGE_CSS = `
+.cover-page { margin: 0; padding: 0; text-align: center; }
+.cover-image { max-width: 100%; height: auto; }
+.character-avatar { max-width: 200px; max-height: 300px; }
+.character-shots { margin: 0.5em 0; }
+.character-shot { display: inline-block; margin: 0.4em 0.4em 0 0; vertical-align: top; }
+.character-shot img { max-width: 160px; max-height: 240px; }
+.character-shot figcaption { font-size: 0.85em; text-align: center; }
+.event-image { max-width: 300px; max-height: 200px; object-fit: cover; margin: 0.3em 0; }`;
+
 /**
  * 由章节文本生成 EPUB 电子书二进制
  * @param title 书名
@@ -198,12 +264,42 @@ export function buildEpub(
 	// 书内语言标记：影响 Kindle/Apple Books 的断词、连字与朗读发音
 	const lang = language === "en" ? "en" : "zh";
 	const chapterFiles: Record<string, Uint8Array> = {};
+	const imageFiles: Record<string, Uint8Array> = {};
 	const navItems: string[] = [];
 	const manifestItems: string[] = [];
+	const imageManifestItems: string[] = [];
 	const spineItems: string[] = [];
 
 	// 正文目录页面（toc.xhtml），点击章节标题跳转对应位置
 	const tocLinks: string[] = [];
+	let imageSeq = 0;
+
+	/** 将图片 data URL 写入 imageFiles 并返回相对 OEBPS 的路径，无法识别时返回 null */
+	const addImage = (dataUrl: string): string | null => {
+		const decoded = decodeImageDataUrl(dataUrl);
+		if (!decoded) return null;
+		const seq = imageSeq++;
+		const imgPath = `images/img-${seq}.${decoded.extension}`;
+		imageFiles[`OEBPS/${imgPath}`] = decoded.bytes;
+		imageManifestItems.push(`    <item id="img-${seq}" href="${imgPath}" media-type="${decoded.mediaType}"/>`);
+		return imgPath;
+	};
+
+	// 封面图：写入 cover-image 资源（含 properties="cover-image" 供书架缩略图）与封面页，
+	// 封面页稍后插入 spine 最前（在目录页之前）
+	let coverPageReady = false;
+	if (appendix?.cover) {
+		const decoded = decodeImageDataUrl(appendix.cover);
+		if (decoded) {
+			const coverImgPath = `images/cover.${decoded.extension}`;
+			imageFiles[`OEBPS/${coverImgPath}`] = decoded.bytes;
+			imageManifestItems.push(
+				`    <item id="cover-image" href="${coverImgPath}" media-type="${decoded.mediaType}" properties="cover-image"/>`,
+			);
+			chapterFiles["OEBPS/cover.xhtml"] = strToU8(buildCoverPageXhtml(coverImgPath, lang));
+			coverPageReady = true;
+		}
+	}
 
 	chapters.forEach((ch, i) => {
 		const fileName = `ch${String(i + 1).padStart(3, "0")}.xhtml`;
@@ -245,7 +341,24 @@ ${paras}
 					c.background && `<p><strong>背景：</strong>${escapeXml(c.background)}</p>`,
 					c.notes && `<p><strong>小传：</strong>${escapeXml(c.notes)}</p>`,
 				].filter(Boolean);
-				return `  <h2>${escapeXml(c.name)}</h2>\n${fields.join("\n")}`;
+				// 角色当前头像
+				const avatarPath = c.avatar ? addImage(c.avatar) : null;
+				const avatarTag = avatarPath
+					? `\n  <img class="character-avatar" src="${avatarPath}" alt="${escapeXml(c.name)}的头像"/>`
+					: "";
+				// 其他画面类型（半身照/全身照/三视图等），带标签的图集
+				const shots = (c.images ?? [])
+					.map((img) => ({ label: img.label, path: addImage(img.dataUrl) }))
+					.filter((s) => s.path);
+				const shotsTag = shots.length > 0
+					? `\n  <div class="character-shots">${shots
+							.map(
+								(s) =>
+									`<figure class="character-shot"><img src="${s.path}" alt="${escapeXml(c.name)}的${escapeXml(s.label)}"/><figcaption>${escapeXml(s.label)}</figcaption></figure>`,
+							)
+							.join("")}</div>`
+					: "";
+				return `  <h2>${escapeXml(c.name)}</h2>${avatarTag}${shotsTag}\n${fields.join("\n")}`;
 			})
 			.join("\n");
 		chapterFiles[`OEBPS/${fileName}`] = strToU8(`<?xml version="1.0" encoding="utf-8"?>
@@ -266,7 +379,7 @@ ${items}
 		tocLinks.push(`    <p><a href="${fileName}">附录：角色信息</a></p>`);
 	}
 
-	// 附录：大事记
+	// 附录：大事记（含事件配图）
 	if (appendix?.events && appendix.events.length > 0) {
 		const fileName = "appendix-events.xhtml";
 		const items = appendix.events
@@ -276,7 +389,12 @@ ${items}
 					e.chapter && `[${escapeXml(e.chapter)}]`,
 					e.timeInfo && `[${escapeXml(e.timeInfo)}]`,
 				].filter(Boolean).join(" ");
-				return `  <h2>${escapeXml(e.title)}</h2>\n  ${meta ? `<p class="meta">${meta}</p>` : ""}\n  <p>${escapeXml(e.description)}</p>`;
+				// 事件配图：嵌入图片并显示在事件文字之前
+				const imagePath = e.image ? addImage(e.image) : null;
+				const imageTag = imagePath
+					? `\n  <img class="event-image" src="${imagePath}" alt="${escapeXml(e.title)} 配图"/>`
+					: "";
+				return `  <h2>${escapeXml(e.title)}</h2>${imageTag}\n  ${meta ? `<p class="meta">${meta}</p>` : ""}\n  <p>${escapeXml(e.description)}</p>`;
 			})
 			.join("\n");
 		chapterFiles[`OEBPS/${fileName}`] = strToU8(`<?xml version="1.0" encoding="utf-8"?>
@@ -351,6 +469,17 @@ ${tocLinks.join("\n")}
 	// 将目录页面插入到 manifest 和 spine 的最前面（正文之前）
 	manifestItems.unshift(`    <item id="toc" href="toc.xhtml" media-type="application/xhtml+xml"/>`);
 	spineItems.unshift(`    <itemref idref="toc"/>`);
+	// 封面页插入到 spine 最前（在目录页之前），翻开书时首先看到封面
+	if (coverPageReady) {
+		manifestItems.unshift(`    <item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/>`);
+		spineItems.unshift(`    <itemref idref="cover-page"/>`);
+	}
+
+	const baseCss =
+		language === "en"
+			? // 英文排版：段间距代替首行缩进，行高略紧
+				"body { line-height: 1.6; margin: 1em; }\nh1 { text-align: center; font-size: 1.3em; margin: 1.5em 0 1.2em; }\np { margin: 0 0 0.8em; }"
+			: "body { line-height: 1.8; margin: 1em; }\nh1 { text-align: center; font-size: 1.3em; }";
 
 	const files: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {
 		// mimetype 必须是第一个条目且不压缩（EPUB 规范要求）
@@ -361,12 +490,7 @@ ${tocLinks.join("\n")}
     <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
   </rootfiles>
 </container>`),
-		"OEBPS/style.css": strToU8(
-			language === "en"
-				? // 英文排版：段间距代替首行缩进，行高略紧
-					"body { line-height: 1.6; margin: 1em; }\nh1 { text-align: center; font-size: 1.3em; margin: 1.5em 0 1.2em; }\np { margin: 0 0 0.8em; }"
-				: "body { line-height: 1.8; margin: 1em; }\nh1 { text-align: center; font-size: 1.3em; }",
-		),
+		"OEBPS/style.css": strToU8(baseCss + IMAGE_CSS),
 		"OEBPS/nav.xhtml": strToU8(`<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}">
@@ -394,12 +518,14 @@ ${navItems.join("\n")}
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     <item id="css" href="style.css" media-type="text/css"/>
 ${manifestItems.join("\n")}
+${imageManifestItems.join("\n")}
   </manifest>
   <spine>
 ${spineItems.join("\n")}
   </spine>
 </package>`),
 		...chapterFiles,
+		...imageFiles,
 	};
 
 	return zipSync(files, {

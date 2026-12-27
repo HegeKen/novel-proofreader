@@ -102,18 +102,20 @@
 
 .novel-card-title-row {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	gap: var(--sp-2);
 	min-width: 0;
 }
 
+/* 超长小说名直接换行完整显示，不做省略截断 */
 .novel-card-name {
 	font-size: var(--fs-base);
 	font-weight: 500;
 	color: var(--fg);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	line-height: 1.4;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	word-break: break-word;
 	min-width: 0;
 }
 

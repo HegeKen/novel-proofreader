@@ -5,7 +5,8 @@ import { useUIStore } from "../stores/uiStore";
 import type { CharacterInfo, CharacterRelationship, RelationType } from "../types";
 import { Icons } from "./Icons";
 import { Dialog, Select, Button, IconButton, Input, Field, Checkbox } from "./ui";
-import { CharacterAvatar } from "./CharacterAvatar";
+import { RelationCard } from "./RelationCard";
+import { getRelationshipLabel } from "../utils/characterRoles";
 import { ConfirmModal } from "./config/ConfirmModal";
 import { sendChatCompletion, extractJSON, buildRequestConfig, RELATIONSHIP_GRAPH_LAYOUT_SYSTEM_PROMPT, RELATIONSHIP_GRAPH_RELATION_SYSTEM_PROMPT } from "../utils/aiClient";
 import type { ChatMessage } from "../utils/aiClient";
@@ -1405,47 +1406,7 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 							
 							const rawRelationType = edge.relationship.relationType;
 							const relationTypes = Array.isArray(rawRelationType) ? rawRelationType : (rawRelationType ? [rawRelationType] : []);
-							const typeLabels: string[] = [];
-							const typeMap: Record<string, string> = {
-								couple: "夫妻",
-								"father-son": "父子",
-								"father-daughter": "父女",
-								"mother-son": "母子",
-								"mother-daughter": "母女",
-								brother: "兄弟",
-								sister: "姐妹",
-								"brother-sister": "兄妹",
-								"sister-brother": "姐弟",
-								"mother-daughter-in-law": "婆媳",
-								"father-daughter-in-law": "公媳",
-								"mother-son-in-law": "岳母女婿",
-								"father-son-in-law": "翁婿",
-								"co-parents-male": "亲家公",
-								"co-parents-female": "亲家母",
-								lover: "恋人",
-								"ex-lover": "前任",
-								classmate: "同学",
-								friend: "朋友",
-								bestie: "闺蜜",
-								rival: "竞争对手",
-								"arch-enemy": "宿敌",
-								enemy: "仇人",
-								"master-disciple": "师徒",
-								"teacher-student": "师生",
-								"employer-employee": "上下级",
-								colleague: "同事",
-								neighbor: "邻居",
-								relative: "亲戚",
-								stranger: "陌生人",
-							};
-							relationTypes.forEach((t) => {
-								if (t === "other") {
-									typeLabels.push(edge.relationship.customRelationType || "其他");
-								} else {
-									typeLabels.push(typeMap[t as string] || t);
-								}
-							});
-							const label = typeLabels.join("、");
+							const label = getRelationshipLabel(relationTypes, edge.relationship.customRelationType);
 							const labelWidth = Math.max(label.length * 11 + 16, 50);
 							// 垂直边的标签纵向逐字排列：
 							// 矩形宽度按单字宽度计算（字号 10px，中文字符宽约 10px，留内边距），
@@ -1511,10 +1472,42 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 								onPointerDown={(e) => handleNodePointerDown(e, node.character.id, node.x, node.y)}
 							>
 								<circle r={`${node.radius}`} className={`graph-node-circle ${node.character.gender} ${node.character.role || ''} ${node.character.id === externalFocusedId ? 'is-focused' : ''}`} />
-								<text className="graph-node-name" textAnchor="middle" dominantBaseline="middle">
-									{node.character.name.length > Math.floor(node.radius / 7)
-										? node.character.name.slice(0, Math.floor(node.radius / 7)) + "..."
-										: node.character.name}
+								{node.character.avatar && (() => {
+									const avatarRadius = Math.max(1, node.radius - 1.5);
+									const clipId = `graph-avatar-clip-${node.character.id}`;
+									return (
+										<>
+											<defs>
+												<clipPath id={clipId}>
+													<circle r={avatarRadius} />
+												</clipPath>
+											</defs>
+											<image
+												className="graph-node-avatar"
+												href={node.character.avatar}
+												x={-avatarRadius}
+												y={-avatarRadius}
+												width={avatarRadius * 2}
+												height={avatarRadius * 2}
+												preserveAspectRatio="xMidYMid slice"
+												clipPath={`url(#${clipId})`}
+											/>
+										</>
+									);
+								})()}
+								<text
+									className={`graph-node-name${node.character.avatar ? " graph-node-name--below" : ""}`}
+									textAnchor="middle"
+									dominantBaseline="middle"
+									y={node.character.avatar ? node.radius + 16 : undefined}
+								>
+									{node.character.avatar
+										? node.character.name.length > 8
+											? node.character.name.slice(0, 8) + "…"
+											: node.character.name
+										: node.character.name.length > Math.floor(node.radius / 7)
+											? node.character.name.slice(0, Math.floor(node.radius / 7)) + "..."
+											: node.character.name}
 								</text>
 								{node.character.role && (
 									<g className="graph-role-indicator" transform={`translate(0, ${node.radius * 0.63})`}>
@@ -1826,45 +1819,25 @@ ${relInfo.length > 0 ? JSON.stringify(relInfo, null, 2) : "暂无关系"}
 						) : (
 							getCharacterRelations(selectedCharacterId).map((rel) => {
 								const isSource = rel.sourceId === selectedCharacterId;
-								const otherCharId = isSource ? rel.targetId : rel.sourceId;
-								const otherChar = getCharacterById(otherCharId);
-								const nicknames = isSource ? rel.sourceNickname : rel.targetNickname;
+								const firstCharacter = getCharacterById(selectedCharacterId);
+								const secondCharacter = getCharacterById(isSource ? rel.targetId : rel.sourceId);
+								// 按筛选角色交换双方称呼位置，与桌面端关系管理卡片保持一致
+								const firstNicknames = toStringArray(isSource ? rel.sourceNickname : rel.targetNickname);
+								const secondNicknames = toStringArray(isSource ? rel.targetNickname : rel.sourceNickname);
 								return (
-									<div key={rel.id} className="graph-relation-item">
-										<div className="graph-relation-item-info">
-											<CharacterAvatar character={otherChar} className="graph-relation-avatar" />
-											<div className="graph-relation-details">
-												<div className="graph-relation-name">{otherChar?.name || "未知"}</div>
-												<div className="graph-relation-nicknames">
-													{nicknames.map((nick, i) => (
-														<span key={i} className="graph-nickname-badge">{nick}</span>
-													))}
-												</div>
-											</div>
-										</div>
-										<div className="graph-relation-actions">
-											<IconButton
-												size="sm"
-												label="编辑关系"
-												onClick={() => {
-													setShowCharacterModal(false);
-													handleOpenEditModal(rel);
-												}}
-											>
-												<Icons.edit size={14} />
-											</IconButton>
-											<IconButton
-												size="sm"
-												label="删除关系"
-												className="graph-relation-action-danger"
-												onClick={() => {
-													handleDeleteRelation(rel.id);
-												}}
-											>
-												<Icons.trash2 size={14} />
-											</IconButton>
-										</div>
-									</div>
+									<RelationCard
+										key={rel.id}
+										rel={rel}
+										firstCharacter={firstCharacter}
+										secondCharacter={secondCharacter}
+										firstNicknames={firstNicknames}
+										secondNicknames={secondNicknames}
+										onEdit={() => {
+											setShowCharacterModal(false);
+											handleOpenEditModal(rel);
+										}}
+										onDelete={() => handleDeleteRelation(rel.id)}
+									/>
 								);
 							})
 						)}

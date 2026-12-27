@@ -12,9 +12,13 @@ import {
 } from "./diskPersistence";
 import {
 	NOVEL_SCOPED_ADAPTERS,
+	registerNovelNameLookup,
 	restoreNovelScopedStoresFromDisk,
 	syncNovelScopedStateToDisk,
 } from "./novelScopedPersistence";
+
+// 角色数据按 characters/<novelId>/<小说名称>.json 落盘，注入小说名查询器
+registerNovelNameLookup((novelId) => useNovelStore.getState().novels.find((n) => n.id === novelId)?.name);
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useNovelStore } from "../stores/novelStore";
 import { useCharacterStore } from "../stores/characterStore";
@@ -28,7 +32,13 @@ import { useReadingProgressStore } from "../stores/readingProgressStore";
 import { useRoleplayStore } from "../stores/roleplayStore";
 import { useWordReplacementStore } from "../stores/wordReplacementStore";
 import { useLocalModelStore } from "../stores/localModelStore";
+import { useAvatarConfigStore } from "../stores/avatarConfigStore";
 import { migrateIndexedDbToDisk } from "./idbDiskMigration";
+import {
+	persistCharacterImages,
+	persistGeneratedNovelCover,
+	removeLegacyCharacterImageDir,
+} from "./characterImageStorage";
 import { logger } from "./logger";
 
 /** 全局配置类 Store（单文件） */
@@ -39,6 +49,7 @@ const PERSISTED_STORES: Record<string, PersistedStoreRef> = {
 	"novel-proofreader-ui": useUIStore,
 	"novel-proofreader-meta": useAppMetaStore,
 	"novel-proofreader-local-model": useLocalModelStore,
+	"novel-proofreader-avatar-config": useAvatarConfigStore,
 };
 
 /** 按小说隔离落盘的业务 Store（每个小说独立文件） */
@@ -66,6 +77,9 @@ export function restoreAllStoresFromDisk(): Promise<void> {
 			restorePersistedStoresFromDisk(PERSISTED_STORES),
 			restoreNovelScopedStoresFromDisk(NOVEL_SCOPED_STORES),
 		])
+			// 原生端 persist 水合早于磁盘恢复，磁盘中的 apiKey 已被脱敏清空，
+			// 需在恢复完成后再从安全存储回填各提供商 API Key
+			.then(() => useAIConfigStore.getState().restoreApiKeysFromSecureStorage())
 			.then(() => undefined)
 			.catch((error) => {
 				restorePromise = null;
@@ -91,6 +105,31 @@ export function scheduleIdbMigrationInBackground(): void {
 	}, 1500);
 	// 非浏览器环境兜底，避免定时器句柄阻止进程退出
 	(timer as unknown as { unref?: () => void }).unref?.();
+}
+
+/**
+ * 将所有小说的角色照片与封面按当前规范同步写入 Documents：
+ * characters/<novelId>/<角色名>-<类别>.<ext> 与 characters/<novelId>/封面.<ext>。
+ * 返回同步的角色/封面条目数，用于手动「落盘到内置存储」补齐之前漏写的图片副本。
+ */
+export async function syncAllCharacterImagesToDisk(): Promise<number> {
+	if (!isDiskPersistenceEnabled()) return 0;
+	const novels = useNovelStore.getState().novels;
+	const novelCharacters = useCharacterStore.getState().novelCharacters;
+	let count = 0;
+	for (const novel of novels) {
+		if (novel.cover) {
+			await persistGeneratedNovelCover(novel.id, novel.cover);
+			count++;
+		}
+		for (const character of novelCharacters[novel.id] ?? []) {
+			if (!character.avatar && Object.keys(character.avatarShots ?? {}).length === 0) continue;
+			await persistCharacterImages(novel.id, character);
+			count++;
+		}
+		await removeLegacyCharacterImageDir(novel.id, novel.name);
+	}
+	return count;
 }
 
 /**
@@ -148,6 +187,8 @@ export async function flushLocalStorageToDisk(): Promise<number> {
 	);
 	count += idbResult.migrated;
 	if (idbResult.failed > 0) failed = true;
+	// 同步所有小说的角色照片与封面副本，补齐此前仅在编辑单个角色时写入的遗漏
+	await syncAllCharacterImagesToDisk();
 	if (failed) {
 		throw new Error("部分数据写入磁盘失败，已保留对应本地缓存");
 	}

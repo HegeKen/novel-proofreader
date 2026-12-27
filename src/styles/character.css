@@ -77,8 +77,8 @@
 	align-items: center;
 	justify-content: center;
 	flex-shrink: 0;
-	width: 26px;
-	height: 26px;
+	width: 32px;
+	height: 32px;
 	border-radius: var(--r-full);
 	background: var(--surface-3);
 	border: 1px solid var(--line-strong);
@@ -396,6 +396,22 @@
 	color: var(--fg-2);
 	font-size: var(--fs-2xs);
 	line-height: 1.5;
+}
+
+/* 小说信息：名称与简介输入框自动换行、随内容增高 */
+.novel-info-name-input {
+	padding-top: var(--sp-1);
+	padding-bottom: var(--sp-1);
+	font-size: var(--fs-base);
+	font-weight: 500;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.novel-info-desc-input {
+	overflow-wrap: anywhere;
+	word-break: break-word;
 }
 
 .novel-info-actions {
@@ -2090,7 +2106,7 @@
 
 .manage-relation-item {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	justify-content: space-between;
 	gap: var(--sp-5);
 	padding: var(--sp-5);
@@ -2106,47 +2122,113 @@
 
 .manage-relation-info {
 	display: flex;
-	align-items: flex-start;
-	gap: var(--sp-4);
+	flex-direction: column;
+	gap: var(--sp-3);
 	flex: 1;
 	min-width: 0;
 }
 
-.manage-relation-avatar {
-	flex-shrink: 0;
+.manage-relation-pair {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--sp-3);
+	min-width: 0;
 }
 
-.manage-relation-details {
+.relation-person {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	min-width: 0;
+}
+
+.relation-person--source {
+	justify-content: flex-start;
+}
+
+.relation-person--target {
+	justify-content: flex-end;
+	text-align: right;
+}
+
+.relation-person-info {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sp-2);
-	flex: 1;
+	gap: var(--sp-1);
 	min-width: 0;
 }
 
-.manage-relation-names {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-3);
-	flex-wrap: wrap;
-	font-size: var(--fs-base);
-	font-weight: 500;
-	color: var(--fg);
+.relation-person--target .relation-person-info {
+	align-items: flex-end;
 }
 
-.manage-relation-nicknames {
+.relation-person .avatar-circle-sm {
+	width: 36px;
+	height: 36px;
+	font-size: var(--fs-sm);
+}
+
+.relation-person .relation-name {
+	min-width: 0;
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+
+.relation-center {
 	display: flex;
 	align-items: center;
-	gap: var(--sp-3);
+	justify-content: center;
+	gap: var(--sp-2);
+	min-width: 0;
+	color: var(--fg-3);
+}
+
+.relation-direction {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	color: var(--fg-2);
+}
+
+.relation-center .relation-type-badge {
+	max-width: 160px;
+	padding: var(--sp-1) var(--sp-3);
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: var(--fs-xs);
+	line-height: 1.5;
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+.relation-nicknames {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
 	flex-wrap: wrap;
 	font-size: var(--fs-xs);
 	color: var(--fg-3);
 }
 
+.relation-person--target .relation-nicknames {
+	justify-content: flex-end;
+}
+
+.relation-nicknames .nickname-badge {
+	border-color: var(--line);
+	background: var(--surface-3);
+	color: var(--fg-2);
+}
+
 .manage-relation-actions {
 	display: flex;
+	flex-direction: column;
 	align-items: center;
-	gap: var(--sp-2);
+	gap: var(--sp-1);
+	align-self: center;
 	flex-shrink: 0;
 }
 
@@ -2154,9 +2236,10 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	width: var(--control-h-sm);
 	height: var(--control-h-sm);
-	padding: 0 var(--sp-4);
-	border: 1px solid var(--line-strong);
+	padding: 0;
+	border: 1px solid var(--line);
 	border-radius: var(--r-sm);
 	background: var(--surface-2);
 	color: var(--fg-2);
@@ -2169,6 +2252,7 @@
 
 .relation-action-btn:hover {
 	background: var(--surface-hover);
+	border-color: var(--line-strong);
 	color: var(--fg);
 }
 
@@ -2439,10 +2523,55 @@
 
 	.manage-relation-item {
 		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.manage-relation-pair {
+		gap: var(--sp-2);
+	}
+
+	/* 窄屏纵向排列单个角色，仍保持左「头像、姓名」、右「姓名、头像」的顺序 */
+	.relation-person {
+		flex-direction: column;
+		justify-content: center;
+		gap: var(--sp-2);
+		text-align: center;
+	}
+
+	.relation-person--target {
+		flex-direction: column-reverse;
+	}
+
+	.relation-person .relation-name {
+		max-width: 100%;
+		font-size: var(--fs-sm);
+	}
+
+	.relation-person-info,
+	.relation-person--target .relation-person-info {
+		align-items: center;
+		max-width: 100%;
+	}
+
+	.relation-person--target .relation-nicknames {
+		justify-content: center;
+	}
+
+	.relation-center {
+		gap: var(--sp-1);
+	}
+
+	.relation-center .relation-type-badge {
+		max-width: 84px;
 	}
 
 	.manage-relation-actions {
-		align-self: flex-end;
+		gap: var(--sp-1);
+	}
+
+	.manage-relation-actions .relation-action-btn {
+		width: 32px;
+		height: 32px;
 	}
 }
 
@@ -2578,4 +2707,82 @@
 
 .char-alert-error p {
 	margin: 0;
+}
+
+/* 角色头像图片与编辑表单头像区块 */
+.char-avatar--has-image {
+	padding: 0;
+	overflow: hidden;
+	background: var(--surface-3);
+}
+
+.char-avatar--previewable {
+	cursor: zoom-in;
+}
+
+.char-avatar--previewable:hover,
+.char-avatar--previewable:focus-visible {
+	border-color: var(--accent-line);
+	outline: 1px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.char-avatar-img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.char-avatar--preview {
+	width: 72px;
+	height: 72px;
+	font-size: var(--fs-2xl);
+}
+
+/* 编辑表单预览展示完整画面，避免全身照/三视图被裁切 */
+.char-avatar--preview .char-avatar-img {
+	object-fit: contain;
+	background: var(--surface-2);
+}
+
+.char-avatar-edit {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-4);
+}
+
+.char-avatar-edit-actions {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+	min-width: 0;
+}
+
+.char-avatar-edit-buttons {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-wrap: wrap;
+}
+
+.char-avatar-import-group {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+}
+
+.char-avatar-import-label {
+	font-size: var(--fs-xs);
+	color: var(--fg-3);
+	white-space: nowrap;
+}
+
+.char-avatar-import-type {
+	width: 96px;
+}
+
+.char-avatar-import-type .ui-select-trigger {
+	height: var(--control-h-sm);
+	font-size: var(--fs-xs);
 }

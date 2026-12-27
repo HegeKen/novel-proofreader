@@ -1739,8 +1739,8 @@
 	align-items: center;
 	justify-content: center;
 	flex: none;
-	width: 68px;
-	height: 68px;
+	width: 80px;
+	height: 80px;
 	border: 1px solid var(--line);
 	border-radius: var(--r-full);
 	background: var(--surface-3);
@@ -1754,6 +1754,21 @@
 	font-weight: 600;
 	line-height: 1;
 	color: inherit;
+}
+
+.roleplay-profile-avatar.char-avatar--has-image {
+	padding: 0;
+	overflow: hidden;
+}
+
+.roleplay-profile-avatar.char-avatar--previewable {
+	cursor: zoom-in;
+}
+
+.roleplay-profile-avatar .char-avatar-img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
 }
 
 .roleplay-profile-name {

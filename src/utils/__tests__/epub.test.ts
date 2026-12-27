@@ -79,4 +79,85 @@ describe("epub", () => {
 			parseEpub(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer),
 		).toThrow();
 	});
+
+	// 1×1 透明 PNG，用于测试图片嵌入
+	const TINY_PNG =
+		"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+	it("封面图嵌入为 cover-image 资源与封面页，并位于 spine 最前", () => {
+		const data = buildEpub("带封面", chapters, { cover: TINY_PNG });
+		const files = unzipSync(data);
+		const opf = strFromU8(files["OEBPS/content.opf"]);
+		// 封面图资源带 cover-image 属性
+		expect(opf).toContain('properties="cover-image"');
+		expect(files["OEBPS/images/cover.png"]).toBeDefined();
+		// 封面页存在并在 spine 最前（在目录页之前）
+		expect(files["OEBPS/cover.xhtml"]).toBeDefined();
+		expect(opf).toContain('<item id="cover-page"');
+		const spineMatch = opf.match(/<spine>([\s\S]*?)<\/spine>/);
+		const spine = spineMatch ? spineMatch[1] : "";
+		expect(spine.indexOf("cover-page")).toBeLessThan(spine.indexOf('idref="toc"'));
+		// 封面页引用封面图
+		expect(strFromU8(files["OEBPS/cover.xhtml"])).toContain('src="images/cover.png"');
+	});
+
+	it("角色头像与画面类型图片嵌入附录页", () => {
+		const data = buildEpub("带角色图", chapters, {
+			characters: [
+				{
+					name: "林雪",
+					gender: "女",
+					avatar: TINY_PNG,
+					images: [
+						{ label: "半身照", dataUrl: TINY_PNG },
+						{ label: "三视图", dataUrl: TINY_PNG },
+					],
+				},
+			],
+		});
+		const files = unzipSync(data);
+		const opf = strFromU8(files["OEBPS/content.opf"]);
+		const appendix = strFromU8(files["OEBPS/appendix-characters.xhtml"]);
+		// 头像 + 两张画面类型图共 3 个图片资源
+		expect(opf.match(/<item id="img-\d+"/g)?.length).toBe(3);
+		expect(Object.keys(files).filter((p) => p.startsWith("OEBPS/images/img-")).length).toBe(3);
+		// 附录页包含头像图与图集标签
+		expect(appendix).toContain('class="character-avatar"');
+		expect(appendix).toContain("半身照");
+		expect(appendix).toContain("三视图");
+		expect(appendix).toContain("林雪");
+	});
+
+	it("无封面与无图片时不生成图片资源与封面页", () => {
+		const data = buildEpub("纯文本", chapters);
+		const files = unzipSync(data);
+		const opf = strFromU8(files["OEBPS/content.opf"]);
+		expect(opf).not.toContain("cover-image");
+		expect(opf).not.toContain("cover-page");
+		expect(files["OEBPS/cover.xhtml"]).toBeUndefined();
+		expect(Object.keys(files).filter((p) => p.startsWith("OEBPS/images/")).length).toBe(0);
+	});
+
+	it("事件配图嵌入大事记附录并显示在文字之前", () => {
+		const data = buildEpub("带事件图", chapters, {
+			events: [
+				{ title: "青云门拜师", description: "林雪正式拜入青云门。", image: TINY_PNG },
+				{ title: "无图事件", description: "没有配图的事件。" },
+			],
+		});
+		const files = unzipSync(data);
+		const opf = strFromU8(files["OEBPS/content.opf"]);
+		const events = strFromU8(files["OEBPS/appendix-events.xhtml"]);
+		// 只有带图的事件产生一个图片资源
+		expect(opf.match(/<item id="img-\d+"/g)?.length).toBe(1);
+		expect(Object.keys(files).filter((p) => p.startsWith("OEBPS/images/img-")).length).toBe(1);
+		// 配图 img 标签位于事件标题之后、描述文字之前
+		expect(events).toContain('class="event-image"');
+		const headingIndex = events.indexOf("<h2>青云门拜师</h2>");
+		const imageIndex = events.indexOf('class="event-image"');
+		const descIndex = events.indexOf("林雪正式拜入青云门。");
+		expect(headingIndex).toBeGreaterThanOrEqual(0);
+		expect(imageIndex).toBeGreaterThan(headingIndex);
+		expect(descIndex).toBeGreaterThan(imageIndex);
+	});
 });

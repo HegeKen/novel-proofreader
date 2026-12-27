@@ -35,7 +35,7 @@ pub fn validate_backup_data(data: &str) -> Result<(), String> {
             return Err(format!("备份数据缺少字段: {key}"));
         }
     }
-    for key in ["localStorage", "secureStorage", "novelTexts", "documents"] {
+    let section = |key: &str| -> Result<&serde_json::Map<String, Value>, String> {
         let record = object
             .get(key)
             .and_then(Value::as_object)
@@ -43,8 +43,9 @@ pub fn validate_backup_data(data: &str) -> Result<(), String> {
         if record.values().any(|value| !value.is_string()) {
             return Err(format!("备份数据字段 {key} 含有非文本内容"));
         }
-    }
-    let local_storage = object["localStorage"].as_object().unwrap();
+        Ok(record)
+    };
+    let local_storage = section("localStorage")?;
     if local_storage.keys().any(|key| {
         key != "proofreader_has_visited"
             && !key.starts_with("novel-proofreader-")
@@ -52,25 +53,19 @@ pub fn validate_backup_data(data: &str) -> Result<(), String> {
     }) {
         return Err("备份包含不属于本应用的本地设置".to_string());
     }
-    if object["secureStorage"]
-        .as_object()
-        .unwrap()
+    if section("secureStorage")?
         .keys()
         .any(|key| key.is_empty() || key.contains(['/', '\\']))
     {
         return Err("备份包含无效的安全存储键".to_string());
     }
-    if object["novelTexts"]
-        .as_object()
-        .unwrap()
+    if section("novelTexts")?
         .keys()
         .any(|key| !key.starts_with("novel:") || key.len() <= 6)
     {
         return Err("备份包含无效的小说存储键".to_string());
     }
-    if object["documents"]
-        .as_object()
-        .unwrap()
+    if section("documents")?
         .keys()
         .any(|path| !valid_document_path(path))
     {
@@ -79,27 +74,59 @@ pub fn validate_backup_data(data: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn valid_document_path(path: &str) -> bool {
-    let mut parts = path.split('/');
-    let Some(directory) = parts.next() else {
-        return false;
-    };
-    let Some(name) = parts.next() else {
-        return false;
-    };
-    if parts.next().is_some()
-        || name.is_empty()
-        || name.trim() != name
-        || name.contains("..")
-        || name.chars().any(|ch| {
+const CHARACTER_IMAGE_BASENAMES: [&str; 5] = ["当前头像", "头像", "半身照", "全身照", "三视图"];
+
+fn safe_path_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.trim() == segment
+        && !segment.contains("..")
+        && !segment.chars().any(|ch| {
             ch.is_control() || matches!(ch, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
         })
-    {
+}
+
+fn image_base_name(name: &str) -> Option<&str> {
+    let dot = name.rfind('.')?;
+    let ext = name[dot..].to_ascii_lowercase();
+    matches!(ext.as_str(), ".jpg" | ".jpeg" | ".png" | ".webp").then_some(&name[..dot])
+}
+
+/// 校验备份清单中的文档路径，兼容按小说拆分后的新结构与历史扁平结构：
+/// - novels/<name>.txt、characters/<name>.json（旧版扁平）
+/// - novels/<novelId>/<name>.txt
+/// - characters/<novelId>/<小说名称>.json、<角色名>-<类别>.<ext>、封面.<ext>
+/// - characters/<novelId>/<角色名>/<类别>.<ext>（旧版角色目录）
+fn valid_document_path(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.is_empty() || !parts.iter().all(|part| safe_path_segment(part)) {
         return false;
     }
-    let name = name.to_ascii_lowercase();
-    (directory == "novels" && name.ends_with(".txt"))
-        || (directory == "characters" && name.ends_with(".json"))
+    match parts.as_slice() {
+        [directory, name] => {
+            let lower = name.to_ascii_lowercase();
+            (directory == &"novels" && lower.ends_with(".txt"))
+                || (directory == &"characters" && lower.ends_with(".json"))
+        }
+        ["novels", _novel_id, name] => name.to_ascii_lowercase().ends_with(".txt"),
+        ["characters", _novel_id, name] => {
+            if name.to_ascii_lowercase().ends_with(".json") {
+                return true;
+            }
+            match image_base_name(name) {
+                Some("封面") => true,
+                Some(base) => CHARACTER_IMAGE_BASENAMES.iter().any(|suffix| {
+                    let needle = format!("-{suffix}");
+                    base.strip_suffix(&needle)
+                        .is_some_and(|character| !character.is_empty())
+                }),
+                None => false,
+            }
+        }
+        ["characters", _novel_id, _character_dir, name] => {
+            image_base_name(name).is_some_and(|base| CHARACTER_IMAGE_BASENAMES.contains(&base))
+        }
+        _ => false,
+    }
 }
 
 fn zip_options(large_file: bool) -> SimpleFileOptions {
@@ -535,5 +562,20 @@ mod tests {
         let result = restore_from_path(&archive_path, &models, &temp.path().join("tts-out"));
         assert!(result.is_err());
         assert!(!temp.path().join("outside.txt").exists());
+    }
+
+    #[test]
+    fn accepts_novel_scoped_document_paths_and_rejects_unsafe_ones() {
+        assert!(valid_document_path("novels/novel-1/星河.txt"));
+        assert!(valid_document_path("characters/novel-1/星河.json"));
+        assert!(valid_document_path("characters/novel-1/林雪-头像.jpg"));
+        assert!(valid_document_path("characters/novel-1/林雪-当前头像.png"));
+        assert!(valid_document_path("characters/novel-1/封面.webp"));
+        assert!(valid_document_path("characters/novel-1/林雪/半身照.jpg"));
+        assert!(valid_document_path("characters/星河/characters.json"));
+        assert!(!valid_document_path("characters/novel-1/其他文件.jpg"));
+        assert!(!valid_document_path("characters/novel-1/-头像.jpg"));
+        assert!(!valid_document_path("characters/../星河.json"));
+        assert!(!valid_document_path("characters/novel-1/林雪-头像.exe"));
     }
 }

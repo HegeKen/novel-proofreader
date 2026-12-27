@@ -15,7 +15,11 @@ interface AIConfigState {
 	setApiKeyForProvider: (provider: AIProvider, key: string) => void;
 	getApiKeyForProvider: (provider: AIProvider) => string;
 	setLocalModelConfig: (config: Partial<LocalModelConfig>) => void;
+	/** 从安全存储恢复各提供商 API Key 并回填当前配置的 apiKey（启动/磁盘恢复后调用） */
+	restoreApiKeysFromSecureStorage: () => Promise<void>;
 }
+
+const AI_PROVIDERS: AIProvider[] = ['openai', 'deepseek', 'siliconflow', 'mimo', 'qwen', 'glm', 'hunyuan', 'minimax', 'openrouter', 'lmstudio', 'ollama', 'vllm', 'custom'];
 
 const DEFAULT_AI_CONFIG: AIConfig = {
 	baseURL: "https://api.deepseek.com/v1",
@@ -78,6 +82,33 @@ export const useAIConfigStore = create<AIConfigState>()(
 				set((state) => ({
 					localModelConfig: { ...state.localModelConfig, ...config },
 				})),
+
+			restoreApiKeysFromSecureStorage: async () => {
+				await preloadSecureStorage();
+				const state = get();
+				const currentProvider = detectProvider(state.aiConfig.baseURL);
+				const nextApiKeyMap = { ...state.apiKeyMap };
+				let restoredKey = "";
+				for (const provider of AI_PROVIDERS) {
+					const savedKey = secureStorageGet(`apiKey-${provider}`);
+					if (savedKey) {
+						nextApiKeyMap[provider] = savedKey;
+						if (provider === currentProvider) restoredKey = savedKey;
+					}
+				}
+				// 已填写过 apiKey 时不覆盖，仅补齐空值
+				const nextApiKey = state.aiConfig.apiKey || restoredKey;
+				const changed =
+					nextApiKey !== state.aiConfig.apiKey ||
+					AI_PROVIDERS.some((p) => nextApiKeyMap[p] !== state.apiKeyMap[p]);
+				if (!changed) return;
+				// 回填 apiKeyMap 与当前 provider 的 apiKey，触发组件重新渲染，
+				// 避免启动后 AI 功能误提示"请先在设置中配置AI模型"
+				set({
+					apiKeyMap: nextApiKeyMap,
+					aiConfig: { ...state.aiConfig, apiKey: nextApiKey },
+				});
+			},
 		}),
 		{
 			name: "novel-proofreader-ai-config",
@@ -87,28 +118,14 @@ export const useAIConfigStore = create<AIConfigState>()(
 				apiKeyMap: {},
 				localModelConfig: state.localModelConfig,
 			}),
-			onRehydrateStorage: () => async (state) => {
-				if (state) {
-					setLoggerEnabled(state.aiConfig.enableLogging);
-					await preloadSecureStorage();
-					const providers: AIProvider[] = ['openai', 'deepseek', 'siliconflow', 'mimo', 'qwen', 'glm', 'hunyuan', 'minimax', 'openrouter', 'lmstudio', 'ollama', 'vllm', 'custom'];
-					const currentProvider = detectProvider(state.aiConfig.baseURL);
-					const nextApiKeyMap = { ...state.apiKeyMap };
-					let restoredKey = "";
-					for (const provider of providers) {
-						const savedKey = secureStorageGet(`apiKey-${provider}`);
-						if (savedKey) {
-							nextApiKeyMap[provider] = savedKey;
-							if (provider === currentProvider) restoredKey = savedKey;
-						}
-					}
-					// 通过 setState 恢复 apiKeyMap 与当前 provider 的 apiKey，
-					// 触发组件重新渲染，避免启动后 AI 功能提示"请设置 AI Key"
-					useAIConfigStore.setState({
-						apiKeyMap: nextApiKeyMap,
-						aiConfig: { ...state.aiConfig, apiKey: restoredKey || state.aiConfig.apiKey },
-					});
-				}
+			onRehydrateStorage: () => (state) => {
+				if (!state) return;
+				setLoggerEnabled(state.aiConfig.enableLogging);
+				// 延迟到当前模块初始化完成后再回填：网页端从 localStorage 恢复后执行；
+				// 原生端磁盘恢复会晚于 persist 水合，由 storeDiskRegistry 恢复完成后再次调用
+				void Promise.resolve().then(() =>
+					useAIConfigStore.getState().restoreApiKeysFromSecureStorage(),
+				);
 			},
 		},
 	),

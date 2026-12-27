@@ -21,6 +21,7 @@ import { generateChapterBridge, buildRequestConfig } from "../utils/aiClient";
 import type { BridgeParams } from "../utils/aiClient";
 import { useAIConfigStore } from "../stores/aiConfigStore";
 import { EmptyState } from "./EmptyState";
+import { CharacterAvatar } from "./CharacterAvatar";
 import { Icons } from "./Icons";
 import { Button, IconButton } from "./ui/button";
 import { Dialog } from "./ui/dialog";
@@ -104,6 +105,7 @@ export function ReaderPanel({
 	const chapters = useNovelStore((s) => s.chapters);
 	const currentChapterIndex = useNovelStore((s) => s.currentChapterIndex);
 	const currentNovelId = useNovelStore((s) => s.currentNovelId);
+	const novelCharacters = useCharacterStore((s) => (currentNovelId ? s.novelCharacters[currentNovelId] : undefined));
 	const setCurrentChapterIndex = useNovelStore((s) => s.setCurrentChapterIndex);
 	const replaceLine = useNovelStore((s) => s.replaceLine);
 	const fontSize = useUIStore((s) => s.fontSize);
@@ -249,6 +251,15 @@ export function ReaderPanel({
 		handleEnterBatchTTSSelectionMode, handleBatchEnhancedChapterTTS,
 		setIsStreamTTSWaitingForStart, setIsBatchTTSWaitingForStart, setParagraphEmotionCache,
 	} = tts;
+
+	// 当前朗读说话人对应的角色（按名字或别名匹配），用于展示生成的头像
+	const currentSpeakerCharacter = useMemo(() => {
+		if (!currentPlayingCharacter || !novelCharacters?.length) return undefined;
+		const lower = currentPlayingCharacter.toLowerCase();
+		return novelCharacters.find(
+			(c) => c.name.toLowerCase() === lower || c.aliases?.some((alias) => alias.toLowerCase() === lower),
+		);
+	}, [currentPlayingCharacter, novelCharacters]);
 
 	const {
 		showSearch, setShowSearch, searchQuery, setSearchQuery,
@@ -994,7 +1005,10 @@ export function ReaderPanel({
 							<div className="reader-playbar-info">
 								{currentPlayingCharacter && (
 									<span className="reader-speaker">
-										<Icons.user size={13} />
+										<CharacterAvatar
+											character={currentSpeakerCharacter ?? { name: currentPlayingCharacter }}
+											className="char-avatar reader-speaker-avatar"
+										/>
 										<span className="truncate">{currentPlayingCharacter}</span>
 									</span>
 								)}

@@ -22,6 +22,7 @@ import { decodeTextBuffer } from "./utils/decodeText";
 import { prepareNovelText } from "./utils/language";
 import { exportToFile, exportBinaryToFile, loadNovelsFromStorage, loadNovelContent, saveNovelToStorage, ensureTxtFilename, exportAllData } from "./utils/fileExport";
 import { parseEpub, buildEpub } from "./utils/epub";
+import { buildNovelEpubAppendix } from "./utils/epubAppendix";
 import { loadNovelText, saveNovelText, getNovelStorageKey, listNovelKeys } from "./utils/novelStorage";
 import { formatDateTime } from "./utils/formatters";
 import { parseURLParams, updateURLParams } from "./utils/urlParams";
@@ -34,11 +35,10 @@ import { useCharacterStore, restoreCharacterStoreBackup } from "./stores/charact
 import { isDiskPersistenceEnabled } from "./utils/diskPersistence";
 import { hasNovelScopedStateOnDisk } from "./utils/novelScopedPersistence";
 import { restoreAllStoresFromDisk } from "./utils/storeDiskRegistry";
-import type { CharacterInfo, NovelEvent } from "./types";
-import { getRoleName, RELATION_TYPE_OPTIONS } from "./utils/characterRoles";
 import { useMobile } from "./hooks/useMobile";
 import { ConfirmModal } from "./components/config/ConfirmModal";
 import { ModelLoadPromptModal } from "./components/ModelLoadPromptModal";
+import { AvatarLightbox } from "./components/AvatarLightbox";
 import { useModelLoadPromptStore } from "./stores/modelLoadPromptStore";
 import { cancelModelLoad } from "./utils/modelLoadGate";
 import { FirstRunGuideModal } from "./components/FirstRunGuideModal";
@@ -518,45 +518,11 @@ export default function App() {
 			content: ch.content,
 		}));
 		const epubChapters = chapters.length > 0 ? chapters : [{ title: novel.name, content: novel.fullText }];
-		// 构建附录：角色信息 + 大事记
 		const charState = useCharacterStore.getState();
 		const rawCharacters = charState.novelCharacters[novel.id] ?? [];
 		const rawEvents = charState.novelEvents[novel.id] ?? [];
 		const rawRelationships = charState.characterRelationships[novel.id] ?? [];
-		const appendix = {
-			characters: rawCharacters.map((c: CharacterInfo) => ({
-				name: c.name,
-				gender: c.gender === "male" ? "男" : c.gender === "female" ? "女" : "其他",
-				role: c.role ? getRoleName(c.role) : undefined,
-				age: c.age,
-				identity: c.identity,
-				personality: c.personality,
-				appearance: c.appearance,
-				background: c.background,
-				notes: c.notes,
-			})),
-			events: rawEvents.map((e: NovelEvent) => ({
-				title: e.title,
-				description: e.description,
-				timeInfo: e.timeInfo,
-				chapter: e.chapter,
-				volume: e.volume,
-			})),
-			relationships: rawRelationships.map((r) => {
-				const source = rawCharacters.find((c) => c.id === r.sourceId);
-				const target = rawCharacters.find((c) => c.id === r.targetId);
-				const relationLabels = (r.relationType ?? []).map(
-					(type) => RELATION_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type,
-				);
-				return {
-					sourceName: source?.name ?? "未知角色",
-					targetName: target?.name ?? "未知角色",
-					relationTypes: r.customRelationType ? [...relationLabels, r.customRelationType] : relationLabels,
-					sourceNicknames: r.sourceNickname,
-					targetNicknames: r.targetNickname,
-				};
-			}),
-		};
+		const appendix = buildNovelEpubAppendix(novel, rawCharacters, rawEvents, rawRelationships);
 
 		const data = buildEpub(novel.name, epubChapters, appendix, novel.language);
 		try {
@@ -1303,6 +1269,7 @@ export default function App() {
 					<ServerFilePickerModal />
 				</Suspense>
 				<ModelLoadPromptModal />
+				<AvatarLightbox />
 				<ToastContainer messages={toastMessages} onClose={hideToast} />
 				<ConfirmModal
 					show={confirmModal.show}

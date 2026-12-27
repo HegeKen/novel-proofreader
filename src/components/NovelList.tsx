@@ -19,6 +19,7 @@ import { splitChapters, getChapterDisplayTitle } from "../utils/chapterSplit";
 import { decodeTextBuffer } from "../utils/decodeText";
 import { prepareNovelText } from "../utils/language";
 import { parseEpub, buildEpub } from "../utils/epub";
+import { buildNovelEpubAppendix } from "../utils/epubAppendix";
 import { logger } from "../utils/logger";
 import { formatTextSize, formatFileSize, formatDateTime } from "../utils/formatters";
 import { EmptyState } from "./EmptyState";
@@ -30,9 +31,8 @@ import { Tooltip } from "./ui/tooltip";
 import { Dialog } from "./ui/dialog";
 import { DropdownMenu, type MenuItem } from "./ui/menu";
 import { useCharacterStore } from "../stores/characterStore";
-import { getRoleName, RELATION_TYPE_OPTIONS } from "../utils/characterRoles";
 import { computeChapterDiff, createNovelUpdateMark, findChaptersByTitles } from "../utils/novelUpdate";
-import type { Novel, Chapter, CharacterInfo, NovelEvent } from "../types";
+import type { Novel, Chapter } from "../types";
 
 interface UpdatePreview {
 	novel: Novel;
@@ -359,40 +359,7 @@ export function NovelList({ onNovelSelect }: { onNovelSelect?: () => void } = {}
 		const rawCharacters = charState.novelCharacters[novel.id] ?? [];
 		const rawEvents = charState.novelEvents[novel.id] ?? [];
 		const rawRelationships = charState.characterRelationships[novel.id] ?? [];
-		const appendix = {
-			characters: rawCharacters.map((c: CharacterInfo) => ({
-				name: c.name,
-				gender: c.gender === "male" ? "男" : c.gender === "female" ? "女" : "其他",
-				role: c.role ? getRoleName(c.role) : undefined,
-				age: c.age,
-				identity: c.identity,
-				personality: c.personality,
-				appearance: c.appearance,
-				background: c.background,
-				notes: c.notes,
-			})),
-			events: rawEvents.map((e: NovelEvent) => ({
-				title: e.title,
-				description: e.description,
-				timeInfo: e.timeInfo,
-				chapter: e.chapter,
-				volume: e.volume,
-			})),
-			relationships: rawRelationships.map((r) => {
-				const source = rawCharacters.find((c) => c.id === r.sourceId);
-				const target = rawCharacters.find((c) => c.id === r.targetId);
-				const relationLabels = (r.relationType ?? []).map(
-					(type) => RELATION_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type,
-				);
-				return {
-					sourceName: source?.name ?? "未知角色",
-					targetName: target?.name ?? "未知角色",
-					relationTypes: r.customRelationType ? [...relationLabels, r.customRelationType] : relationLabels,
-					sourceNicknames: r.sourceNickname,
-					targetNicknames: r.targetNickname,
-				};
-			}),
-		};
+		const appendix = buildNovelEpubAppendix(novel, rawCharacters, rawEvents, rawRelationships);
 
 		const data = buildEpub(novel.name, epubChapters, appendix, novel.language);
 		try {

@@ -18,6 +18,13 @@ import { normalizeChapterTitle, parseChapterInfo, findMatchedChapter, normalizeE
 import { findChaptersByTitles } from "../utils/novelUpdate";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { ConfirmModal } from "./config/ConfirmModal";
+import { useAvatarConfigStore } from "../stores/avatarConfigStore";
+import { isAvatarServiceConfigured } from "../utils/avatarGenerator";
+import { generateEventIllustration } from "../utils/eventIllustration";
+import { splitChapters } from "../utils/chapterSplit";
+import { loadNovelContent } from "../utils/fileExport";
+import { loadNovelText, getNovelStorageKey } from "../utils/novelStorage";
+import { isDiskPersistenceEnabled } from "../utils/diskPersistence";
 
 interface NovelEventModalProps {
 	novelId: string | null;
@@ -206,7 +213,40 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 	const novelCharactersMap = useCharacterStore((s) => s.novelCharacters);
 	const characters = useMemo(() => (novelId ? novelCharactersMap[novelId] ?? [] : []), [novelCharactersMap, novelId]);
 
-	const chapters = useNovelStore((s) => s.chapters);
+	const currentNovelId = useNovelStore((s) => s.currentNovelId);
+	const storeChapters = useNovelStore((s) => s.chapters);
+	// 非当前选中的小说（如从小说列表齿轮进入另一本小说的设置）：
+	// store.chapters 属于当前选中的小说，需按 novelId 读取目标小说全文并切分章节
+	const [targetChapters, setTargetChapters] = useState<Chapter[]>([]);
+	useEffect(() => {
+		if (!novelId || novelId === currentNovelId) {
+			setTargetChapters([]);
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			const targetNovel = useNovelStore.getState().novels.find((n) => n.id === novelId);
+			if (!targetNovel) {
+				if (!cancelled) setTargetChapters([]);
+				return;
+			}
+			let fullText = targetNovel.fullText;
+			if (!fullText) {
+				fullText =
+					(await loadNovelContent(targetNovel.id, `${targetNovel.name}.txt`)) ||
+					(isDiskPersistenceEnabled() ? "" : (await loadNovelText(getNovelStorageKey(targetNovel.name))) || "");
+			}
+			if (cancelled) return;
+			setTargetChapters(fullText ? splitChapters(fullText) : []);
+		})().catch((err) => {
+			logger.errorGeneric("[NovelEventModal]", "加载目标小说章节失败:", err);
+			if (!cancelled) setTargetChapters([]);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [novelId, currentNovelId]);
+	const chapters = novelId && novelId !== currentNovelId ? targetChapters : storeChapters;
 	// 小说更新标记：记录本次更新后尚未分析大事记的章节
 	const updateMark = useNovelStore((s) => (novelId ? s.novelUpdateMarks[novelId] : undefined));
 	const removePendingEventChapters = useNovelStore((s) => s.removePendingEventChapters);
@@ -214,6 +254,10 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 	const dismissEventUpdateBanner = useNovelStore((s) => s.dismissEventUpdateBanner);
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
 	const promptConfig = useConfigStore((s) => s.promptConfig);
+	// 事件配图生成：复用头像图片服务配置（ComfyUI / LocalDream）
+	const avatarConfig = useAvatarConfigStore((s) => s.avatarConfig);
+	const avatarConfigured = isAvatarServiceConfigured(avatarConfig);
+	const [generatingImageEventId, setGeneratingImageEventId] = useState<string | null>(null);
 
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const editFormRef = useRef<HTMLDivElement>(null);
@@ -434,6 +478,34 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 			useUIStore.getState().showToast("大事记已删除", "success");
 		},
 		[novelId, removeEvent],
+	);
+
+	/** 生成事件配图：依据事件描述与涉及角色信息，已有角色生成图时以图生图保持人物一致 */
+	const handleGenerateEventImage = useCallback(
+		async (evt: NovelEvent) => {
+			if (!novelId || generatingImageEventId !== null || !avatarConfigured) return;
+			const involved = evt.involvedCharacterIds
+				.map((id) => characters.find((c) => c.id === id))
+				.filter((c): c is CharacterInfo => Boolean(c));
+			setGeneratingImageEventId(evt.id);
+			try {
+				const { dataUrl, referenceUsed } = await generateEventIllustration(
+					avatarConfig,
+					{ event: evt, characters: involved, negativePrompt: avatarConfig.negativePrompt },
+				);
+				updateEvent(novelId, evt.id, { image: dataUrl });
+				useUIStore
+					.getState()
+					.showToast(referenceUsed ? "配图已生成（已参考角色图片）" : "配图已生成", "success");
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				logger.errorGeneric("[NovelEventModal]", "生成事件配图失败:", error);
+				useUIStore.getState().showToast(`配图生成失败：${message}`, "error");
+			} finally {
+				setGeneratingImageEventId(null);
+			}
+		},
+		[novelId, generatingImageEventId, avatarConfigured, avatarConfig, characters, updateEvent],
 	);
 
 	const toggleCharacter = useCallback((charId: string) => {
@@ -1120,6 +1192,13 @@ ${eventsJson}`;
 					<div className="event-list">
 						<div className="event-list-header">
 							<span className="event-list-count">共 {sortedEvents.length} 个事件</span>
+							{sortedEvents.length > 0 && (
+								<span className="event-list-hint">
+									{avatarConfigured
+										? "点击每条大事记的「生成配图」可生成事件插图（优先参考涉及角色的已生成头像）"
+										: "请先在 设置 → 角色头像 中配置图片服务，即可为每条大事记生成配图"}
+								</span>
+							)}
 							{completeCandidateChapters.length > 0 && (
 								<Button
 									variant={isCompletingMode ? "primary" : "secondary"}
@@ -1145,6 +1224,43 @@ ${eventsJson}`;
 											<div className="event-item-order">{idx + 1}</div>
 											<div className="event-item-title">{evt.title}</div>
 											<div className="event-item-actions">
+												{/* 事件配图按钮使用可见文字标签，避免纯图标难以发现 */}
+												<Button
+													size="sm"
+													variant="secondary"
+													className="event-image-gen-btn"
+													title={
+														avatarConfigured
+															? "根据事件描述与涉及角色生成大事记配图"
+															: "请先在 设置 → 角色头像 中配置图片服务"
+													}
+													aria-label={
+														generatingImageEventId === evt.id
+															? "生成配图中…"
+															: evt.image
+																? "重新生成配图"
+																: "生成配图"
+													}
+													onClick={() => void handleGenerateEventImage(evt)}
+													disabled={
+														editingId !== null ||
+														(generatingImageEventId !== null && generatingImageEventId !== evt.id) ||
+														!avatarConfigured
+													}
+												>
+													{generatingImageEventId === evt.id ? (
+														<Icons.loader2 size={14} className="animate-spin" />
+													) : (
+														<Icons.sparkle size={14} />
+													)}
+													<span>
+														{generatingImageEventId === evt.id
+															? "生成中…"
+															: evt.image
+																? "重新生成配图"
+																: "生成配图"}
+													</span>
+												</Button>
 												<IconButton
 													size="sm"
 													label="编辑"
@@ -1165,6 +1281,14 @@ ${eventsJson}`;
 											</div>
 										</div>
 										<div className="event-item-body">
+											{evt.image && (
+												<img
+													className="event-item-image"
+													src={evt.image}
+													alt={`${evt.title} 配图`}
+													loading="lazy"
+												/>
+											)}
 											<div className="event-item-meta">
 												{evt.chapter && (
 													<span className="event-item-chapter">

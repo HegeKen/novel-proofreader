@@ -2,7 +2,13 @@
 // App 全量备份数据清单与本地存储恢复测试
 // ============================================================
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { parseAppBackupData, replaceBackupLocalStorage, type AppBackupData } from "../appBackup";
+import {
+	isCharacterCoverDocumentPath,
+	isCharacterImageDocumentPath,
+	parseAppBackupData,
+	replaceBackupLocalStorage,
+	type AppBackupData,
+} from "../appBackup";
 
 vi.mock("../version", () => ({ getCurrentVersion: async () => "0.22.0" }));
 
@@ -40,6 +46,30 @@ describe("parseAppBackupData", () => {
 			"characters/novel-1/characters.json": "[]",
 		};
 		expect(parseAppBackupData(JSON.stringify(backup)).documents["novels/novel-1/测试小说.txt"]).toContain("正文");
+	});
+
+	it("接受按 novelId 目录与角色名-类别保存的新图片备份", () => {
+		const backup = validBackup();
+		const imagePath = "characters/novel-1/林雪-半身照.jpg";
+		const coverPath = "characters/novel-1/封面.jpg";
+		backup.documents[imagePath] = "AAAA";
+		backup.documents[coverPath] = "BBBB";
+		const parsed = parseAppBackupData(JSON.stringify(backup));
+		expect(parsed.documents[imagePath]).toBe("AAAA");
+		expect(parsed.documents[coverPath]).toBe("BBBB");
+		expect(isCharacterImageDocumentPath(imagePath)).toBe(true);
+		expect(isCharacterImageDocumentPath("characters/novel-1/林雪-当前头像.png")).toBe(true);
+		expect(isCharacterImageDocumentPath("characters/novel-1/其他文件.jpg")).toBe(false);
+		expect(isCharacterCoverDocumentPath(coverPath)).toBe(true);
+	});
+
+	it("兼容旧版按小说与角色分类保存的图片备份", () => {
+		const backup = validBackup();
+		const imagePath = "characters/星河/林雪/半身照.jpg";
+		backup.documents[imagePath] = "AAAA";
+		expect(parseAppBackupData(JSON.stringify(backup)).documents[imagePath]).toBe("AAAA");
+		expect(isCharacterImageDocumentPath(imagePath)).toBe(true);
+		expect(isCharacterImageDocumentPath("characters/星河/林雪/其他文件.jpg")).toBe(false);
 	});
 
 	it("拒绝不支持的版本", () => {

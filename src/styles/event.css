@@ -314,7 +314,19 @@
 	color: var(--fg-2);
 }
 
+.event-list-hint {
+	flex: 1;
+	min-width: 0;
+	font-size: var(--fs-2xs);
+	color: var(--fg-3);
+	line-height: 1.45;
+}
+
 .event-list-complete-btn {
+	flex-shrink: 0;
+}
+
+.event-image-gen-btn {
 	flex-shrink: 0;
 }
 
@@ -412,6 +424,17 @@
 	flex-direction: column;
 	gap: var(--sp-2);
 	min-width: 0;
+}
+
+/* 事件配图：显示在事件文字（章节/时间/描述）之前 */
+.event-item-image {
+	width: 100%;
+	max-width: 320px;
+	max-height: 220px;
+	object-fit: cover;
+	border-radius: var(--r-md);
+	border: 1px solid var(--line);
+	align-self: flex-start;
 }
 
 .event-item-meta {
@@ -682,6 +705,20 @@
 	pointer-events: none;
 }
 
+/* 有头像的节点：名字显示在头像下方并描边保证可读 */
+.graph-node-name--below {
+	paint-order: stroke;
+	stroke: var(--bg);
+	stroke-width: 3px;
+	stroke-linejoin: round;
+}
+
+.graph-node-avatar {
+	/* 节点统一处理点击与拖拽，头像不拦截指针事件 */
+	pointer-events: none;
+	cursor: inherit;
+}
+
 .graph-role-indicator {
 	pointer-events: none;
 }
@@ -928,56 +965,6 @@
 
 .graph-relations-empty > p {
 	margin: 0;
-}
-
-.graph-relation-item {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: var(--sp-4);
-	padding: var(--sp-5);
-	border: 1px solid var(--line);
-	border-radius: var(--r-md);
-	background: var(--surface-2);
-	transition: border-color var(--duration) var(--ease);
-}
-
-.graph-relation-item:hover {
-	border-color: var(--line-strong);
-}
-
-.graph-relation-item-info {
-	display: flex;
-	align-items: flex-start;
-	gap: var(--sp-4);
-	flex: 1;
-	min-width: 0;
-}
-
-.graph-relation-avatar {
-	flex-shrink: 0;
-}
-
-.graph-relation-details {
-	display: flex;
-	flex-direction: column;
-	gap: var(--sp-2);
-	flex: 1;
-	min-width: 0;
-}
-
-.graph-relation-name {
-	font-size: var(--fs-base);
-	font-weight: 500;
-	color: var(--fg);
-	line-height: 1.5;
-}
-
-.graph-relation-nicknames {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-3);
-	flex-wrap: wrap;
 }
 
 /* ── 响应式 ───────────────────────────────────────────────── */

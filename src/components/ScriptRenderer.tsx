@@ -4,6 +4,7 @@
 import { useMemo, useEffect } from "react";
 import { parseScriptBlocks, parseScriptJSON, scriptJSONToBlocks, convertNonDialogueToNarrator, type ScriptBlock } from "../utils/scriptMarkdown";
 import { Icons } from "./Icons";
+import { CharacterAvatar } from "./CharacterAvatar";
 import type { CharacterInfo } from "../types";
 
 interface ScriptRendererProps {
@@ -77,10 +78,6 @@ function findCharacterInfo(name: string, characters?: CharacterInfo[]): Characte
 	);
 }
 
-function getCharacterInitial(name: string): string {
-	return name.charAt(0);
-}
-
 function getGenderClass(gender?: string): string {
 	switch (gender) {
 		case "male":
@@ -137,7 +134,6 @@ export function ScriptRenderer({ content, currentDialogueIndex = -1, onDialogueC
 				const charName = block.character ?? "?";
 				const charInfo = findCharacterInfo(charName, characters);
 				const genderCls = getGenderClass(charInfo?.gender);
-				const initial = getCharacterInitial(charName);
 				const hasVoiceDesign = !!charInfo?.voiceDesignPrompt;
 
 				currentScene.children.push(
@@ -147,7 +143,11 @@ export function ScriptRenderer({ content, currentDialogueIndex = -1, onDialogueC
 						onClick={() => onDialogueClick?.(dIdx)}
 						data-dialogue-index={dIdx}
 					>
-						<span className={`script-dialogue-avatar ${genderCls}`}>{initial}</span>
+						<CharacterAvatar
+							character={charInfo ?? { name: charName }}
+							className={`script-dialogue-avatar ${genderCls}`}
+							previewable={false}
+						/>
 						<div className="script-dialogue-content">
 							<div className="script-dialogue-header">
 								<span className={`script-character-name ${genderCls}`}>

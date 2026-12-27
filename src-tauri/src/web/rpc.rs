@@ -6,6 +6,7 @@
 // 参数名与前端 invoke 完全一致（camelCase）。
 // ============================================================
 
+use crate::avatar;
 use crate::emotion;
 use crate::external_tts;
 use crate::llm::service as llm_service;
@@ -216,6 +217,52 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
             value(result)
         }
 
+        // ---------------- 角色头像生成服务代理 ----------------
+        "avatar_http_request" => {
+            let method = str_arg(args, &["method"])?;
+            let url = str_arg(args, &["url"])?;
+            let body = opt_string(args, &["body"]);
+            let body_base64 = opt_string(args, &["bodyBase64", "body_base64"]);
+            let content_type = opt_string(args, &["contentType", "content_type"]);
+            let timeout_secs = args
+                .get("timeoutSecs")
+                .or_else(|| args.get("timeout_secs"))
+                .and_then(|v| v.as_u64());
+            let result = avatar::avatar_http_request(
+                method,
+                url,
+                body,
+                body_base64,
+                content_type,
+                timeout_secs,
+            )
+            .await?;
+            json_value(result)
+        }
+        "avatar_http_stream" => {
+            let method = str_arg(args, &["method"])?;
+            let url = str_arg(args, &["url"])?;
+            let body = opt_string(args, &["body"]);
+            let body_base64 = opt_string(args, &["bodyBase64", "body_base64"]);
+            let content_type = opt_string(args, &["contentType", "content_type"]);
+            let timeout_secs = args
+                .get("timeoutSecs")
+                .or_else(|| args.get("timeout_secs"))
+                .and_then(|v| v.as_u64());
+            let request_id = str_arg(args, &["requestId", "request_id"])?;
+            let result = avatar::avatar_http_stream_with(
+                &SseSink,
+                method,
+                url,
+                body,
+                body_base64,
+                content_type,
+                timeout_secs,
+                request_id,
+            )
+            .await?;
+            json_value(result)
+        }
         // ---------------- 本地情感分析 ----------------
         "emotion_local_status" => json_value(emotion::emotion_local_status()),
         "emotion_local_download" => {
@@ -456,6 +503,8 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "tts_voice_design_download_model",
     "tts_voice_design_install_runtime",
     "tts_external_synthesize",
+    "avatar_http_request",
+    "avatar_http_stream",
     "emotion_local_status",
     "emotion_local_download",
     "emotion_local_import_dir",

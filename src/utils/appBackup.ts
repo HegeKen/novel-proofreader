@@ -8,13 +8,16 @@ import {
 	exists,
 	mkdir,
 	readDir,
+	readFile,
 	readTextFile,
 	remove,
+	writeFile,
 	writeTextFile,
 } from "@tauri-apps/plugin-fs";
 import { getBuildTarget } from "../lib/backend/runtime";
 import { authHeaders, withAuthQuery } from "../lib/backend/auth";
 import { cancelPendingSave, useNovelStore } from "../stores/novelStore";
+import { CHARACTER_IMAGE_FILE_NAMES } from "./characterImageStorage";
 import {
 	ensureTxtFilename,
 	flushNovelStorageWrites,
@@ -73,7 +76,49 @@ function isAppStorageKey(key: string): boolean {
 		|| key.startsWith("novel-proofreader:");
 }
 
+const CHARACTER_IMAGE_EXTENSIONS = /\.(?:jpe?g|png|webp)$/i;
+const CHARACTER_IMAGE_BASENAMES = Object.values(CHARACTER_IMAGE_FILE_NAMES);
+
+/**
+ * 分类图片采用 base64 编码写入既有 documents 清单，同时兼容新旧两种路径：
+ * - 新格式：characters/<novelId>/<角色名>-<类别>.<ext>
+ * - 旧格式：characters/<novelId>/<角色名>/<类别>.<ext>
+ */
+export function isCharacterImageDocumentPath(path: string): boolean {
+	const parts = path.split("/");
+	if ((parts.length !== 3 && parts.length !== 4) || parts[0] !== "characters") return false;
+	const novelDir = parts[1];
+	if (!novelDir || sanitizeNovelFilename(novelDir) !== novelDir) return false;
+	const fileName = parts[parts.length - 1];
+	if (!CHARACTER_IMAGE_EXTENSIONS.test(fileName)) return false;
+	const baseName = fileName.replace(CHARACTER_IMAGE_EXTENSIONS, "");
+	if (parts.length === 3) {
+		const suffix = CHARACTER_IMAGE_BASENAMES.find((name) => baseName.endsWith(`-${name}`));
+		if (!suffix) return false;
+		const characterName = baseName.slice(0, -(suffix.length + 1));
+		return !!characterName && sanitizeNovelFilename(characterName) === characterName;
+	}
+	const characterDir = parts[2];
+	return !!characterDir
+		&& sanitizeNovelFilename(characterDir) === characterDir
+		&& CHARACTER_IMAGE_BASENAMES.includes(baseName);
+}
+
+/** 小说封面图片路径：characters/<novelId>/封面.<ext> */
+export function isCharacterCoverDocumentPath(path: string): boolean {
+	const parts = path.split("/");
+	if (parts.length !== 3 || parts[0] !== "characters") return false;
+	const novelDir = parts[1];
+	return !!novelDir && sanitizeNovelFilename(novelDir) === novelDir
+		&& parts[2].replace(CHARACTER_IMAGE_EXTENSIONS, "") === "封面";
+}
+
+function isCharacterImageOrCoverPath(path: string): boolean {
+	return isCharacterImageDocumentPath(path) || isCharacterCoverDocumentPath(path);
+}
+
 function isSafeDocumentPath(path: string): boolean {
+	if (isCharacterImageOrCoverPath(path)) return true;
 	const parts = path.split("/");
 	if (parts.length !== 2 && parts.length !== 3) return false;
 	const [directory, ...rest] = parts;
@@ -139,13 +184,31 @@ async function collectDocuments(): Promise<StringRecord> {
 		for (const entry of entries) {
 			if (!entry.name) continue;
 			if (entry.isDirectory) {
-				// 按小说拆分的子目录（如 novels/<novelId>/<name>.txt、characters/<novelId>/characters.json）
+				// 按小说拆分的子目录（如 novels/<novelId>/<name>.txt、characters/<novelId>/<小说名称>.json）
 				const subDir = `${directory}/${entry.name}`;
 				if (!isSafeDocumentPath(`${subDir}/placeholder${extension}`)) continue;
 				const subEntries = await readDir(subDir, DOCUMENT_OPTIONS);
 				for (const subEntry of subEntries) {
-					if (!subEntry.name || subEntry.isDirectory || !subEntry.name.toLowerCase().endsWith(extension)) continue;
+					if (!subEntry.name) continue;
+					if (subEntry.isDirectory) {
+						if (directory !== "characters" || !isSafeDocumentPath(`${subDir}/${subEntry.name}/placeholder.json`)) continue;
+						const characterDir = `${subDir}/${subEntry.name}`;
+						for (const imageEntry of await readDir(characterDir, DOCUMENT_OPTIONS)) {
+							if (!imageEntry.name || imageEntry.isDirectory) continue;
+							const imagePath = `${characterDir}/${imageEntry.name}`;
+							if (!isCharacterImageDocumentPath(imagePath)) continue;
+							const bytes = await readFile(imagePath, DOCUMENT_OPTIONS);
+							documents[imagePath] = bytesToBase64(bytes);
+						}
+						continue;
+					}
 					const path = `${subDir}/${subEntry.name}`;
+					if (isCharacterImageOrCoverPath(path)) {
+						const bytes = await readFile(path, DOCUMENT_OPTIONS);
+						documents[path] = bytesToBase64(bytes);
+						continue;
+					}
+					if (!subEntry.name.toLowerCase().endsWith(extension)) continue;
 					if (!isSafeDocumentPath(path)) continue;
 					documents[path] = await readTextFile(path, DOCUMENT_OPTIONS);
 				}
@@ -158,6 +221,20 @@ async function collectDocuments(): Promise<StringRecord> {
 		}
 	}
 	return documents;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+	let binary = "";
+	const chunkSize = 0x8000;
+	for (let index = 0; index < bytes.length; index += chunkSize) {
+		binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+	}
+	return btoa(binary);
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+	const binary = atob(base64);
+	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
 async function collectNovelTexts(documents: StringRecord): Promise<StringRecord> {
@@ -407,6 +484,22 @@ async function restoreDocuments(data: AppBackupData): Promise<void> {
 			if (!isDiskPersistenceEnabled() && !(key in data.novelTexts) && !(await saveNovelText(key, content))) {
 				throw new Error(`小说正文恢复失败: ${key}`);
 			}
+		} else if (isCharacterImageOrCoverPath(path)) {
+			const encoded = content.replace(/\s/g, "");
+			if (!encoded || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
+				throw new Error(`角色图片备份格式无效: ${path}`);
+			}
+			try {
+				const bytes = base64ToBytes(encoded);
+				if (!bytes.length) throw new Error("图片内容为空");
+				const parentDir = parts.length === 3
+					? `characters/${parts[1]}`
+					: `characters/${parts[1]}/${parts[2]}`;
+				await mkdir(parentDir, { ...DOCUMENT_OPTIONS, recursive: true });
+				await writeFile(path, bytes, DOCUMENT_OPTIONS);
+			} catch {
+				throw new Error(`角色图片恢复失败: ${path}`);
+			}
 		} else {
 			if (parts.length === 3) {
 				await mkdir(`characters/${parts[1]}`, { ...DOCUMENT_OPTIONS, recursive: true });
@@ -422,8 +515,11 @@ async function restoreDocuments(data: AppBackupData): Promise<void> {
 	}
 
 	// 新数据全部写入后再清理备份中不存在的旧文件，避免提前删除现有内容。
-	for (const [directory, extension] of [["novels", ".txt"], ["characters", ".json"]] as const) {
-		for (const path of await listDocumentFiles(directory, extension)) {
+	for (const path of await listDocumentFiles("novels", ".txt")) {
+		if (!(path in data.documents) && isSafeDocumentPath(path)) await remove(path, DOCUMENT_OPTIONS);
+	}
+	for (const extension of [".json", ".jpg", ".jpeg", ".png", ".webp"]) {
+		for (const path of await listDocumentFiles("characters", extension)) {
 			if (!(path in data.documents) && isSafeDocumentPath(path)) await remove(path, DOCUMENT_OPTIONS);
 		}
 	}

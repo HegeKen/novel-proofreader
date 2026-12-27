@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod avatar;
 pub mod commands;
 pub mod emotion;
 pub mod events;
@@ -139,6 +140,9 @@ pub fn run() {
             voice_design::tts_voice_design_install_runtime,
             // 外部 OpenAI 兼容 TTS（Rust 侧请求，绕过 WebView CORS）
             external_tts::tts_external_synthesize,
+            // 角色头像生成服务代理（ComfyUI / LocalDream，绕过 WebView CORS）
+            avatar::avatar_http_request,
+            avatar::avatar_http_stream,
             // 本地情感分析（RoBERTa 多标签，离线）
             emotion::emotion_local_status,
             emotion::emotion_local_download,

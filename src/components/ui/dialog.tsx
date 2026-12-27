@@ -49,6 +49,8 @@ export interface DialogProps {
 	footerAlign?: "end" | "between";
 	/** 是否 Portal 到 body */
 	portal?: boolean;
+	/** Portal 挂载目标，默认 document.body；嵌套弹窗可指向父弹窗容器以保留其层叠上下文 */
+	portalContainer?: HTMLElement | null;
 	/** 遮罩层额外 className */
 	overlayClassName?: string;
 	size?: DialogSize;
@@ -76,6 +78,7 @@ export function Dialog({
 	children,
 	footer,
 	footerAlign = "end",
+	portalContainer,
 	overlayClassName,
 	size = "lg",
 	hideHeader,
@@ -158,7 +161,7 @@ export function Dialog({
 				if (!next) onClose();
 			}}
 		>
-			<DialogPrimitive.Portal>
+			<DialogPrimitive.Portal container={portalContainer ?? undefined}>
 				<DialogPrimitive.Overlay className={cn("ui-overlay", overlayClassName)}>
 					{content}
 				</DialogPrimitive.Overlay>

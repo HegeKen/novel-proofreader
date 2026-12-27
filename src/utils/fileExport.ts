@@ -66,7 +66,7 @@ function getNovelsSubDir(): string {
 }
 
 /** 小说目录名：对 novelId 编码，防止路径穿越与非法目录名 */
-function encodeNovelIdSegment(novelId: string): string {
+export function encodeNovelIdSegment(novelId: string): string {
 	return encodeURIComponent(novelId).replace(/\.\./g, ".");
 }
 

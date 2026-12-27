@@ -1,13 +1,18 @@
 // ============================================================
 // 角色内联编辑表单 — 基础信息 / 关系称谓 / 备注 / 音色与参考音频 / 事件入口
 // ============================================================
+import { useCallback } from "react";
 import type { CharacterInfo, CharacterRole } from "../../types";
+import { useCharacterStore } from "../../stores/characterStore";
 import { Icons } from "../Icons";
 import { AudioPlayer } from "../AudioPlayer";
+import { CharacterAvatarEditor } from "./CharacterAvatarEditor";
 import { GENDER_OPTIONS, ROLE_OPTIONS } from "../../utils/characterRoles";
+import { persistCharacterImages, removeCharacterImageFiles } from "../../utils/characterImageStorage";
 import { Button, Field, Input, Select, Textarea } from "../ui";
 
 interface CharacterEditFormProps {
+	novelId: string;
 	editForm: Partial<CharacterInfo>;
 	voiceOptions: Array<{ value: string; label: string }>;
 	dialectOptions: Array<{ value: string; label: string }>;
@@ -40,6 +45,7 @@ interface CharacterEditFormProps {
 }
 
 export function CharacterEditForm({
+	novelId,
 	editForm,
 	voiceOptions,
 	dialectOptions,
@@ -70,6 +76,7 @@ export function CharacterEditForm({
 	onEnhanceCharacter,
 	onShowEventModal,
 }: CharacterEditFormProps) {
+	const updateCharacter = useCharacterStore((s) => s.updateCharacter);
 	const aliases = editForm.aliases || [];
 	const relationTerms = editForm.relationTerms || [];
 	const canGenerateReference = !isGeneratingVoiceReference
@@ -77,8 +84,30 @@ export function CharacterEditForm({
 		&& !isSavingVoiceReference
 		&& !!editForm.voiceDesignPrompt?.trim();
 
+	/** 导入/生成/移除头像后立即同步角色数据并强制覆盖或删除磁盘图片，避免旧照片残留 */
+	const handleAvatarImported = useCallback((patch: Partial<Pick<CharacterInfo, "avatar" | "avatarShots">>) => {
+		if (!editForm.id) return;
+		updateCharacter(novelId, editForm.id, patch);
+		const characterName = editForm.name?.trim() || "";
+		if (patch.avatar === undefined && patch.avatarShots === undefined) {
+			void removeCharacterImageFiles(novelId, characterName);
+		} else {
+			void persistCharacterImages(novelId, { ...editForm, name: characterName, ...patch });
+		}
+	}, [editForm, novelId, updateCharacter]);
+
 	return (
 		<div className="char-form">
+			{/* ── 角色头像 ───────────────────────────────── */}
+			<section className="char-form-section">
+				<h4 className="char-form-section-title">角色头像</h4>
+				<CharacterAvatarEditor
+					character={editForm}
+					onApply={(patch) => onFormChange({ ...editForm, ...patch })}
+					onImported={handleAvatarImported}
+				/>
+			</section>
+
 			{/* ── 基础信息 ───────────────────────────────── */}
 			<section className="char-form-section">
 				<h4 className="char-form-section-title">基础信息</h4>

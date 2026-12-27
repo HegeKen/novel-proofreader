@@ -3,13 +3,17 @@
 // ============================================================
 import { useCallback, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useNovelStore } from "../../stores/novelStore";
+import { useCharacterStore } from "../../stores/characterStore";
 import { useUIStore } from "../../stores/uiStore";
 import type { NovelStatus } from "../../types";
 import { Icons } from "../Icons";
-import { Button, Field, Input, Select, Textarea } from "../ui";
+import { CoverGenerateModal } from "../CoverGenerateModal";
+import { AutoResizeTextarea } from "../AutoResizeTextarea";
+import { Button, Field, Input, Select } from "../ui";
 import { formatDateTime } from "../../utils/formatters";
 import { logger } from "../../utils/logger";
 import { parseNovelMetaFromText, parseNovelTags } from "../../utils/novelMetaParser";
+import { persistGeneratedNovelCover } from "../../utils/characterImageStorage";
 
 interface Props {
 	novelId: string;
@@ -126,8 +130,13 @@ function formatCharCount(text: string): string {
 export function NovelInfoSection({ novelId }: Props) {
 	const novel = useNovelStore((s) => s.novels.find((n) => n.id === novelId));
 	const updateNovelMeta = useNovelStore((s) => s.updateNovelMeta);
+	// 封面使用世界观概述（而非小说简介），并识别概述中提及的角色以引用其头像
+	const worldOverview = useCharacterStore((s) => s.worldbuilding[novelId]?.description ?? "");
+	const novelCharactersMap = useCharacterStore((s) => s.novelCharacters);
+	const characters = useMemo(() => novelCharactersMap[novelId] ?? [], [novelCharactersMap, novelId]);
 	const coverInputRef = useRef<HTMLInputElement>(null);
 	const [isReadingCover, setIsReadingCover] = useState(false);
+	const [isCoverModalOpen, setIsCoverModalOpen] = useState(false);
 	const [initialState] = useState(() =>
 		novel
 			? buildInitialForm(novel)
@@ -181,6 +190,17 @@ export function NovelInfoSection({ novelId }: Props) {
 			setIsReadingCover(false);
 		}
 	}, []);
+
+	/** AI 生成封面后立即保存到小说元数据，便于小说列表及时展示 */
+	const handleApplyGeneratedCover = useCallback(
+		(dataUrl: string) => {
+			setForm((prev) => ({ ...prev, cover: dataUrl }));
+			updateNovelMeta(novelId, { cover: dataUrl });
+			void persistGeneratedNovelCover(novelId, dataUrl);
+			useUIStore.getState().showToast("封面已生成并保存", "success");
+		},
+		[novelId, updateNovelMeta],
+	);
 
 	const handleReset = useCallback(() => {
 		if (!novel) return;
@@ -283,6 +303,15 @@ export function NovelInfoSection({ novelId }: Props) {
 						{isReadingCover ? <Icons.loader2 size={14} className="animate-spin" /> : <Icons.upload size={14} />}
 						<span>{form.cover ? "更换封面" : "上传封面"}</span>
 					</Button>
+					<Button
+						size="sm"
+						variant="secondary"
+						onClick={() => setIsCoverModalOpen(true)}
+						disabled={isReadingCover}
+					>
+						<Icons.sparkle size={14} />
+						<span>AI 生成封面</span>
+					</Button>
 					{form.cover && (
 						<Button
 							size="sm"
@@ -322,11 +351,21 @@ export function NovelInfoSection({ novelId }: Props) {
 				)}
 
 				<Field label="小说名称">
-					<Input
+					{/* 超长书名自动换行并随内容增高，避免单行截断 */}
+					<AutoResizeTextarea
+						className="ui-textarea novel-info-name-input"
 						value={form.name}
-						onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+						onChange={(event) =>
+							setForm((prev) => ({ ...prev, name: event.target.value.replace(/[\r\n]+/g, "") }))
+						}
+						onKeyDown={(event) => {
+							if (event.key === "Enter") event.preventDefault();
+						}}
 						placeholder="请输入小说名称"
 						maxLength={80}
+						minHeight={34}
+						maxHeight={320}
+						capToViewport={false}
 					/>
 				</Field>
 
@@ -358,12 +397,17 @@ export function NovelInfoSection({ novelId }: Props) {
 				</Field>
 
 				<Field label="简介" hint="用于概览故事内容，可留空">
-					<Textarea
+					{/* 简介随内容自动增高完整展示，不再限制在固定高度内滚动/截断 */}
+					<AutoResizeTextarea
+						className="ui-textarea novel-info-desc-input"
 						value={form.description}
 						onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
 						placeholder="请输入小说简介"
 						rows={5}
 						maxLength={2000}
+						minHeight={112}
+						maxHeight={4000}
+						capToViewport={false}
 					/>
 				</Field>
 
@@ -384,6 +428,20 @@ export function NovelInfoSection({ novelId }: Props) {
 					</Button>
 				</div>
 			</div>
+
+			<CoverGenerateModal
+				open={isCoverModalOpen}
+				onClose={() => setIsCoverModalOpen(false)}
+				novel={{
+					name: form.name,
+					author: form.author,
+					worldOverview,
+					tags: normalizeTagsInput(form.tags),
+				}}
+				characters={characters}
+				currentCover={form.cover || undefined}
+				onApply={handleApplyGeneratedCover}
+			/>
 		</div>
 	);
 }

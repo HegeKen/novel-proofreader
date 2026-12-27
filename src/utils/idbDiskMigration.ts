@@ -35,7 +35,7 @@ let inFlight: Promise<IdbMigrationResult> | null = null;
  * - 段落音频 → audio/<novelId>/<key>.bin
  * - 有声书草稿 → dubbing/<novelId>/drafts.json
  * - 整章校对快照 → proofread/snapshots/<novelId>/snapshots.json
- * - 角色配额备份 → characters/<novelId>/characters.json（磁盘已有角色数据时仅清理备份）
+ * - 角色配额备份 → characters/<novelId>/<小说名称>.json（磁盘已有角色数据时仅清理备份）
  * 加密密钥库 novel-proofreader-keys 不参与迁移与清理。
  */
 export function migrateIndexedDbToDisk(

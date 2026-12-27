@@ -60,7 +60,12 @@ export function CharacterCard({
 					onClick={isEditing ? undefined : onToggleExpand}
 					aria-expanded={isEditing ? undefined : isExpanded}
 				>
-					<CharacterAvatar character={character} size="lg" textClassName="char-avatar-text" />
+					<CharacterAvatar
+						character={character}
+						size="lg"
+						textClassName="char-avatar-text"
+						previewable={false}
+					/>
 
 					<span className="char-card-info">
 						<span className="char-card-title">

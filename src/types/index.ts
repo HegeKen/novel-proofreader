@@ -380,11 +380,49 @@ export type CharacterRole =
 	| "narrator" // 旁白
 	| "npc"; // NPC
 
+/** 头像生成服务类型 */
+export type AvatarServiceType = "comfyui" | "localdream";
+
+/** 生成画面类型：头像 / 半身 / 全身 / 三视图 */
+export type AvatarShotType = "portrait" | "halfBody" | "fullBody" | "threeView";
+
+/** 角色头像生成配置（远程 ComfyUI / LocalDream） */
+export interface AvatarConfig {
+	service: AvatarServiceType;
+	/** 服务地址，如 http://192.168.1.100:8188 或 http://127.0.0.1:8081 */
+	endpoint: string;
+	/** 写实画风提示词前缀 */
+	stylePrompt: string;
+	/** 反向提示词 */
+	negativePrompt: string;
+	/** 小说封面风格提示词前缀 */
+	coverStylePrompt: string;
+	steps: number;
+	cfgScale: number;
+	/** 基准尺寸（短边），其余画面类型按比例自动换算宽高 */
+	width: number;
+	height: number;
+	/** 默认画面类型 */
+	shotType: AvatarShotType;
+	/** 固定种子，-1 表示每次随机 */
+	seed: number;
+	/** ComfyUI 默认工作流使用的 Checkpoint 名称，留空自动选用首个可用模型 */
+	comfyCheckpoint: string;
+	/** ComfyUI 自定义 API 格式工作流模板（JSON，可含 {{prompt}} 等占位符） */
+	comfyWorkflowJson: string;
+	/** LocalDream 采样调度器 */
+	localDreamScheduler: string;
+}
+
 /** 角色信息 */
 export interface CharacterInfo {
 	id: string;
 	name: string;
 	gender: "male" | "female" | "other";
+	/** 角色头像（data URL，由头像生成服务生成） */
+	avatar?: string;
+	/** 各画面类型已生成的图片（data URL），用于其他画面类型图生图时作为参考 */
+	avatarShots?: Partial<Record<AvatarShotType, string>>;
 	role?: CharacterRole; // 角色类型
 	age?: string; // 年龄描述（如：20多岁、中年、年过半百等）
 	appearance?: string; // 外貌特征（身高、体型、面容、穿着风格等）
@@ -416,6 +454,8 @@ export interface NovelEvent {
 	chapter: string; // 发生章节（如：第1章、第一章）
 	volume?: string; // 所属分卷标题（如：第一卷·风起，无分卷时为空）
 	involvedCharacterIds: string[]; // 涉及的角色ID列表
+	/** 事件配图（data URL，由图片生成服务依据事件描述与涉及角色生成） */
+	image?: string;
 }
 
 /** 剧本块类型 */

@@ -393,6 +393,23 @@
 	color: var(--fg-3);
 }
 
+/* 朗读播放条说话人头像 */
+.reader-speaker-avatar {
+	width: 28px;
+	height: 28px;
+	flex: none;
+	font-size: var(--fs-2xs);
+}
+
+.reader-speaker-avatar.char-avatar--has-image {
+	padding: 0;
+	overflow: hidden;
+}
+
+.reader-speaker-avatar.char-avatar--previewable {
+	cursor: zoom-in;
+}
+
 .reader-speaker {
 	display: inline-flex;
 	align-items: center;

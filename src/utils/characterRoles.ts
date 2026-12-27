@@ -60,6 +60,20 @@ export const RELATION_TYPE_OPTIONS: Array<{ value: RelationType; label: string }
 	{ value: "other", label: "其他" },
 ];
 
+/** 将角色关系类型列表转换为中文显示名称，支持自定义关系 */
+export function getRelationshipLabel(
+	relationTypes: ReadonlyArray<RelationType | string> | undefined,
+	customRelationType?: string,
+): string {
+	const custom = customRelationType?.trim();
+	// 兼容只保存自定义关系、未保存 other 枚举的历史数据
+	const types = relationTypes?.length ? relationTypes : custom ? ["other"] : [];
+	return types.map((type) => {
+		if (type === "other") return custom || "其他";
+		return RELATION_TYPE_OPTIONS.find((option) => option.value === type)?.label || type;
+	}).join("、");
+}
+
 /** 角色性别选项（下拉共用） */
 export const GENDER_OPTIONS: Array<{ value: "male" | "female" | "other"; label: string }> = [
 	{ value: "male", label: "男" },

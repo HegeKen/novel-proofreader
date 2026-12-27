@@ -838,7 +838,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 				onClick={() => setProfileCharacter(activeCharacter)}
 				title="查看个人主页"
 			>
-				<CharacterAvatar character={activeCharacter} className="roleplay-actor-avatar" fallbackClass="outer" textClassName="roleplay-avatar-text" />
+				<CharacterAvatar character={activeCharacter} previewable={false} className="roleplay-actor-avatar" fallbackClass="outer" textClassName="roleplay-avatar-text" />
 				<div className="roleplay-actor-info">
 					<span className="roleplay-actor-name">{activeCharacter.name}</span>
 					<span className="roleplay-actor-desc">
@@ -1088,6 +1088,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 							fallback={isUser ? "旁" : "?"}
 							fallbackClass="outer"
 							textClassName="roleplay-avatar-text"
+							previewable={false}
 							onClick={
 								speaker
 									? (e) => {
@@ -1418,7 +1419,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 															setMobileView("chat");
 														}}
 														>
-															<CharacterAvatar character={char} className="roleplay-mobile-session-avatar" fallbackClass="outer" textClassName="roleplay-avatar-text" />
+															<CharacterAvatar character={char} previewable={false} className="roleplay-mobile-session-avatar" fallbackClass="outer" textClassName="roleplay-avatar-text" />
 															<div className="roleplay-mobile-session-info">
 																<div className="roleplay-mobile-session-line">
 																	<span className="roleplay-mobile-session-name">
@@ -1499,7 +1500,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 														className={`roleplay-mobile-picker-item${selectedIdx >= 0 ? " selected" : ""}`}
 														onClick={() => handleTogglePickerCharacter(c.id)}
 													>
-														<CharacterAvatar character={c} className="roleplay-mobile-picker-avatar" fallbackClass="outer" textClassName="roleplay-avatar-text" />
+														<CharacterAvatar character={c} previewable={false} className="roleplay-mobile-picker-avatar" fallbackClass="outer" textClassName="roleplay-avatar-text" />
 														<div className="roleplay-mobile-picker-info">
 															<span className="roleplay-mobile-picker-name">
 																{c.name}
@@ -1637,7 +1638,7 @@ export const RoleplayModal: React.FC<RoleplayModalProps> = ({ novelId, novelName
 														className={`roleplay-picker-card${selectedIdx >= 0 ? " selected" : ""}`}
 														onClick={() => handleTogglePickerCharacter(c.id)}
 													>
-														<CharacterAvatar character={c} className="roleplay-picker-avatar" fallbackClass="outer" textClassName="roleplay-avatar-text" />
+														<CharacterAvatar character={c} previewable={false} className="roleplay-picker-avatar" fallbackClass="outer" textClassName="roleplay-avatar-text" />
 														<span className="roleplay-picker-name">{c.name}</span>
 														<span className="roleplay-picker-role">
 															{getRoleName(c.role)}

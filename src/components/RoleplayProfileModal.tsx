@@ -2,6 +2,7 @@
 // 角色扮演 - 角色个人主页弹窗（IM 个人名片式布局）
 // ============================================================
 import { CloseButton, Dialog } from "./ui";
+import { CharacterAvatar } from "./CharacterAvatar";
 import { getRoleName, getGenderName } from "../utils/characterRoles";
 import type { CharacterInfo } from "../types";
 
@@ -53,9 +54,12 @@ export const RoleplayProfileModal: React.FC<RoleplayProfileModalProps> = ({
 			{/* 头部：大头像 + 名字 + 徽章 */}
 			<div className="roleplay-profile-hero">
 				<CloseButton className="roleplay-profile-close" onClick={onClose} />
-				<span className={`roleplay-profile-avatar ${character.gender}`}>
-					<span className="roleplay-profile-avatar-text">{character.name.charAt(0)}</span>
-				</span>
+				<CharacterAvatar
+					character={character}
+					className="roleplay-profile-avatar"
+					textClassName="roleplay-profile-avatar-text"
+					previewable={false}
+				/>
 				<div className="roleplay-profile-name">{character.name}</div>
 				<div className="roleplay-profile-badges">
 					<span className={`roleplay-profile-badge roleplay-profile-gender roleplay-gender-${character.gender}`}>

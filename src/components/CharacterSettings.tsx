@@ -45,7 +45,9 @@ import { useRelationshipAITask } from "../hooks/useRelationshipAITask";
 import type { RelationshipAITaskKind } from "../hooks/useRelationshipAITask";
 import { TaskFloatingWindow } from "./TaskFloatingWindow";
 import { CharacterCard } from "./character-settings/CharacterCard";
+import { RelationCard } from "./RelationCard";
 import { CharacterEditForm } from "./character-settings/CharacterEditForm";
+import { CharacterAvatarEditor } from "./character-settings/CharacterAvatarEditor";
 import { audioCache, synthesizeSpeechWithVoice } from "../utils/ttsService";
 import { isTauriRuntime, saveCharacterVoiceReference, synthesizeLocalSpeech } from "../utils/localTts";
 import { buildVoiceDesignInstruction, externalVoiceForGender, MIMO_VOICE_OPTIONS } from "../utils/ttsVoice";
@@ -56,6 +58,10 @@ import { formatElapsedTime } from "../utils/formatters";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { CharacterSortingSection } from "./CharacterSortingSection";
 import { NovelInfoSection } from "./character-settings/NovelInfoSection";
+import {
+	persistCharacterImages,
+	removeCharacterImageFiles,
+} from "../utils/characterImageStorage";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeTextFile as writeTextFileFs } from "@tauri-apps/plugin-fs";
 
@@ -1200,10 +1206,21 @@ export function CharacterSettings({
 			setIsGeneratingVoiceReference(false);
 			setIsGeneratingVoiceReferenceMimo(false);
 			clearVoiceReferenceDraft();
+			const previous = characters.find((character) => character.id === editingId);
+			const updated = { ...previous, ...editForm, name: editForm.name?.trim() || previous?.name || "" };
 			updateCharacter(novelId, editingId, editForm);
+			if (updated.avatar || updated.avatarShots) {
+				// 不传 previous：保存时强制覆盖所有画面类型，确保磁盘照片与当前头像一致
+				void persistCharacterImages(novelId, updated);
+				if (previous?.name && previous.name !== updated.name) {
+					void removeCharacterImageFiles(novelId, previous.name);
+				}
+			} else if (previous?.avatar || previous?.avatarShots) {
+				void removeCharacterImageFiles(novelId, previous.name);
+			}
 			setEditingId(null);
 		}
-	}, [editingId, novelId, editForm, updateCharacter, clearVoiceReferenceDraft]);
+	}, [characters, editingId, novelId, editForm, updateCharacter, clearVoiceReferenceDraft]);
 
 	const cancelEdit = useCallback(() => {
 		voiceReferenceAbortRef.current?.abort();
@@ -1290,14 +1307,21 @@ export function CharacterSettings({
 			personality: editForm.personality,
 			background: editForm.background,
 			characterArc: editForm.characterArc,
+			avatar: editForm.avatar,
+			avatarShots: editForm.avatarShots,
 			notes: editForm.notes,
 			voice: editForm.voice,
 			voiceDesignPrompt: editForm.voiceDesignPrompt,
 			aliases: editForm.aliases || [],
 			relationTerms: editForm.relationTerms || [],
 		});
+		void persistCharacterImages(novelId, {
+			name: editForm.name.trim(),
+			avatar: editForm.avatar,
+			avatarShots: editForm.avatarShots,
+		});
 		setShowAddForm(false);
-		setEditForm({ name: "", gender: "other", notes: "", voice: "", voiceDesignPrompt: "", aliases: [], relationTerms: [] });
+		setEditForm({ name: "", gender: "other", notes: "", voice: "", voiceDesignPrompt: "", avatar: undefined, avatarShots: undefined, aliases: [], relationTerms: [] });
 		setNewAlias("");
 		setNewRelationTerm("");
 	}, [editForm, novelId, addCharacter, setShowAddForm]);
@@ -2859,6 +2883,13 @@ ${JSON.stringify(existingInfo, null, 2)}
 					</div>
 
 					<div className="char-form">
+						<section className="char-form-section">
+							<h4 className="char-form-section-title">角色头像</h4>
+							<CharacterAvatarEditor
+								character={editForm}
+								onApply={(patch) => setEditForm((prev) => ({ ...prev, ...patch }))}
+							/>
+						</section>
 						<div className="char-form-grid">
 							<Field label="角色名">
 								<Input
@@ -2988,7 +3019,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 								variant="ghost"
 								onClick={() => {
 									setShowAddForm(false);
-									setEditForm({ name: "", gender: "other", role: undefined, notes: "", voice: "", aliases: [], relationTerms: [] });
+									setEditForm({ name: "", gender: "other", role: undefined, notes: "", voice: "", aliases: [], relationTerms: [], avatar: undefined, avatarShots: undefined });
 									setNewAlias("");
 									setNewRelationTerm("");
 								}}
@@ -3063,6 +3094,7 @@ ${JSON.stringify(existingInfo, null, 2)}
 													{isEditing && (
 														<div ref={editFormRef}>
 															<CharacterEditForm
+															novelId={novelId}
 															editForm={editForm}
 															voiceOptions={voiceOptions}
 															dialectOptions={dialectOptions}
@@ -3696,11 +3728,11 @@ ${JSON.stringify(existingInfo, null, 2)}
 								: relationships;
 
 							if (selectedCharacterForRelations) {
-								filteredRels = filteredRels.filter(rel => 
+								filteredRels = filteredRels.filter(rel =>
 									rel.sourceId === selectedCharacterForRelations || rel.targetId === selectedCharacterForRelations
 								);
 							}
-							
+
 							return filteredRels.length === 0
 								? <p className="char-muted char-empty">暂无关系，请通过AI分析或关系图谱添加</p>
 								: (
@@ -3708,82 +3740,31 @@ ${JSON.stringify(existingInfo, null, 2)}
 										{filteredRels.map((rel) => {
 											const sourceChar = characters.find(c => c.id === rel.sourceId);
 											const targetChar = characters.find(c => c.id === rel.targetId);
-											
-											let displayNicknames: string[] = [];
-											
-											if (selectedCharacterForRelations) {
-												const isSource = rel.sourceId === selectedCharacterForRelations;
-												if (isSource) {
-													displayNicknames = rel.sourceNickname;
-												} else {
-													displayNicknames = rel.targetNickname;
-												}
-											}
-											
+											const firstCharacter = selectedCharacterForRelations
+												? characters.find(c => c.id === selectedCharacterForRelations)
+												: sourceChar;
+											const secondCharacter = selectedCharacterForRelations
+												? (rel.sourceId === selectedCharacterForRelations ? targetChar : sourceChar)
+												: targetChar;
+											const isFirstSource = !selectedCharacterForRelations || rel.sourceId === selectedCharacterForRelations;
+											const sourceNicknames = Array.isArray(rel.sourceNickname) ? rel.sourceNickname : [];
+											const targetNicknames = Array.isArray(rel.targetNickname) ? rel.targetNickname : [];
+											const firstNicknames = isFirstSource ? sourceNicknames : targetNicknames;
+											const secondNicknames = isFirstSource ? targetNicknames : sourceNicknames;
+
 											logger.debug("[关系列表] relId:", rel.id, "sourceId:", rel.sourceId, "targetId:", rel.targetId, "源角色:", sourceChar?.name || "未知", "目标角色:", targetChar?.name || "未知");
 											return (
-										<div key={rel.id} className="manage-relation-item">
-											<div className="manage-relation-info">
-												<div className="manage-relation-avatar">
-													<div className={`avatar-circle-sm ${(selectedCharacterForRelations ? characters.find(c => c.id === selectedCharacterForRelations) : sourceChar)?.gender || "other"}`}>
-														{(selectedCharacterForRelations ? characters.find(c => c.id === selectedCharacterForRelations) : sourceChar)?.name.charAt(0) || "?"}
-													</div>
-												</div>
-												<div className="manage-relation-details">
-													<div className="manage-relation-names">
-														{selectedCharacterForRelations ? (
-															<>
-																<span className="relation-name">{characters.find(c => c.id === selectedCharacterForRelations)?.name || "未知"}</span>
-																<span className="relation-arrow">
-																	<Icons.chevronRight size={14} />
-																	<span className="relation-type-badge">
-																		{rel.relationType?.[0] || "其他"}
-																	</span>
-																	<Icons.chevronRight size={14} />
-																</span>
-																<span className="relation-name">{
-																	(rel.sourceId === selectedCharacterForRelations ? targetChar : sourceChar)?.name || "未知"
-																}</span>
-															</>
-														) : (
-															<>
-																<span className="relation-name">{sourceChar?.name || "未知"}</span>
-																<span className="relation-arrow">
-																	<Icons.chevronRight size={14} />
-																	<span className="relation-type-badge">
-																		{rel.relationType?.[0] || "其他"}
-																	</span>
-																	<Icons.chevronRight size={14} />
-																</span>
-																<span className="relation-name">{targetChar?.name || "未知"}</span>
-															</>
-														)}
-													</div>
-													<div className="manage-relation-nicknames">
-														{selectedCharacterForRelations ? (
-															displayNicknames?.map((nick, i) => (
-																<span key={i} className="nickname-badge">{nick}</span>
-															))
-														) : (
-															<>
-																{rel.sourceNickname?.map((nick, i) => (
-																	<span key={i} className="nickname-badge">{nick}</span>
-																))}
-																{rel.targetNickname?.map((nick, i) => (
-																	<span key={i} className="nickname-badge">{nick}</span>
-																))}
-															</>
-														)}
-													</div>
-												</div>
-											</div>
-											<div className="manage-relation-actions">
-												<button
-													className="relation-action-btn"
-													onClick={() => {
+												<RelationCard
+													key={rel.id}
+													rel={rel}
+													firstCharacter={firstCharacter}
+													secondCharacter={secondCharacter}
+													firstNicknames={firstNicknames}
+													secondNicknames={secondNicknames}
+													onEdit={() => {
 														let validSourceId = rel.sourceId;
 														let validTargetId = rel.targetId;
-														
+
 														if (!characters.find(c => c.id === rel.sourceId)) {
 															validSourceId = characters[0]?.id || "";
 														}
@@ -3793,26 +3774,20 @@ ${JSON.stringify(existingInfo, null, 2)}
 														if (validSourceId === validTargetId && characters.length > 1) {
 															validTargetId = characters[1]?.id || "";
 														}
-														
+
 														setRelationForm({
 															sourceId: validSourceId,
 															targetId: validTargetId,
 															relationType: [...(rel.relationType || [])],
 															customRelationType: "",
-															sourceNickname: [...(rel.sourceNickname || [])],
-															targetNickname: [...(rel.targetNickname || [])],
+															sourceNickname: [...sourceNicknames],
+															targetNickname: [...targetNicknames],
 															newSourceNickname: "",
 															newTargetNickname: "",
 														});
 														setEditingRelation({ ...rel, sourceId: validSourceId, targetId: validTargetId });
 													}}
-													title="编辑"
-												>
-													<Icons.edit size={14} />
-												</button>
-												<button
-													className="relation-action-btn danger"
-													onClick={() => {
+													onDelete={() => {
 														setConfirmModal({
 															show: true,
 															title: "删除关系",
@@ -3824,13 +3799,8 @@ ${JSON.stringify(existingInfo, null, 2)}
 															},
 														});
 													}}
-													title="删除"
-												>
-													<Icons.trash2 size={14} />
-												</button>
-											</div>
-										</div>
-									);
+												/>
+											);
 										})}
 									</div>
 								);

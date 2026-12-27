@@ -20,7 +20,7 @@ pub fn get_total_memory_mb() -> u64 {
     {
         let mut size: u64 = 0;
         let mut len = std::mem::size_of::<u64>();
-        let name = std::ffi::CString::new("hw.memsize").unwrap();
+        let name = std::ffi::CString::new("hw.memsize").expect("常量字符串不含 NUL");
         let ok = unsafe {
             libc::sysctlbyname(
                 name.as_ptr(),

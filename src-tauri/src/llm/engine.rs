@@ -71,12 +71,13 @@ impl LLMEngine {
                 config.gpu_layers as u32
             };
             let model_params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
-            let model = LlamaModel::load_from_file(
-                self.backend.as_ref().or(backend.as_ref()).unwrap(),
-                &path,
-                &model_params,
-            )
-            .map_err(|e| format!("模型加载失败: {}", e))?;
+            let backend_ref = self
+                .backend
+                .as_ref()
+                .or(backend.as_ref())
+                .ok_or_else(|| "推理后端未初始化".to_string())?;
+            let model = LlamaModel::load_from_file(backend_ref, &path, &model_params)
+                .map_err(|e| format!("模型加载失败: {}", e))?;
 
             if let Some(b) = backend {
                 self.backend = Some(b);

@@ -257,12 +257,12 @@ export function DataManagementSection() {
 						<div className="cfg-card-heading">
 							<span className="cfg-card-label">落盘本地数据</span>
 							<span className="cfg-card-desc">
-								将当前 localStorage 中的小说、角色、配音、校对、阅读进度、配置，以及 IndexedDB 中的小说正文、剧本、音频、有声书草稿、校对快照等数据写入磁盘并清空对应本地缓存：磁盘缺失的文件直接写入，已存在的同名文件将被覆盖。
+								将当前 localStorage 中的小说、角色、配音、校对、阅读进度、配置，以及 IndexedDB 中的小说正文、剧本、音频、有声书草稿、校对快照等数据写入磁盘并清空对应本地缓存；同时把所有小说的角色照片与封面同步写入磁盘：磁盘缺失的文件直接写入，已存在的同名文件将被覆盖。
 							</span>
 						</div>
 					</div>
 					<div className="cfg-card-foot">
-						<span className="cfg-card-note"><Icons.alertCircle size={14} />按小说拆分的数据会写入各自独立的目录文件；加密密钥库会保留以确保已加密配置可正常解密。</span>
+						<span className="cfg-card-note"><Icons.alertCircle size={14} />角色数据存为 characters/&lt;小说ID&gt;/&lt;小说名称&gt;.json，照片存为 &lt;角色名&gt;-&lt;类别&gt;.&lt;扩展名&gt;；加密密钥库会保留以确保已加密配置可正常解密。</span>
 						<div className="cfg-actions">
 							<Button variant="secondary" onClick={() => { void handleFlushToDisk(); }} disabled={diskFlushRunning}>
 								{diskFlushRunning ? <Icons.loader2 size={14} className="spin" /> : <Icons.saveOriginal size={14} />}

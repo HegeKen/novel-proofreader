@@ -32,6 +32,7 @@ export const STORE_DISK_PATHS: Record<string, string> = {
 	"novel-proofreader-ui": "config/ui.json",
 	"novel-proofreader-meta": "config/app-meta.json",
 	"novel-proofreader-local-model": "config/local-model.json",
+	"novel-proofreader-avatar-config": "config/avatar-config.json",
 };
 
 /** 仅原生端（桌面 / Android）启用磁盘落盘；网页端不启用 */

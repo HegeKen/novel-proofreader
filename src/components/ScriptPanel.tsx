@@ -9,6 +9,7 @@ import { useConfigStore } from "../stores/configStore";
 import { sendChatCompletion, buildScriptUserPrompt, SCRIPT_SYSTEM_PROMPT, SCRIPT_TTS_ENHANCE_SYSTEM_PROMPT, buildScriptTTSEnhanceUserPrompt, cleanEnhancedScript } from "../utils/aiClient";
 import { exportToFile } from "../utils/fileExport";
 import { EmptyState } from "./EmptyState";
+import { CharacterAvatar } from "./CharacterAvatar";
 import { Icons } from "./Icons";
 import { Badge, Button, Select, Spinner, Textarea } from "./ui";
 import { ScriptTTSPlayer, parseScriptContent } from "../utils/ttsService";
@@ -75,6 +76,16 @@ function ScriptPanelContent({
 	const updateTTSConfig = useConfigStore((s) => s.updateTTSConfig);
 	const promptConfig = useConfigStore((s) => s.promptConfig);
 	const ttsConfigRef = useRef(ttsConfig);
+
+	// 当前朗读说话人对应的角色，用于在「正在朗读」徽标中展示生成的头像
+	const playingCharacterInfo = useMemo(() => {
+		if (!currentPlayingCharacter) return undefined;
+		const characters = currentNovelId ? getCharacters(currentNovelId) : [];
+		const lower = currentPlayingCharacter.toLowerCase();
+		return characters.find(
+			(c) => c.name.toLowerCase() === lower || c.aliases?.some((alias) => alias.toLowerCase() === lower),
+		);
+	}, [currentPlayingCharacter, currentNovelId, getCharacters]);
 
 	const detectedCharacters = useMemo(() => {
 		if (result.length > 0 && result[0].content) {
@@ -648,6 +659,10 @@ function ScriptPanelContent({
 										章节转换完成
 										{currentPlayingCharacter && ttsPlaying && (
 											<Badge tone="accent" className="script-playing-badge">
+												<CharacterAvatar
+													character={playingCharacterInfo ?? { name: currentPlayingCharacter }}
+													className="char-avatar script-playing-avatar"
+												/>
 												正在朗读：{currentPlayingCharacter}
 											</Badge>
 										)}

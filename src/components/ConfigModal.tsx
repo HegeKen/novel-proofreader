@@ -25,6 +25,7 @@ import { BalanceSection } from "./config/BalanceSection";
 import { APIUsageSection } from "./config/APIUsageSection";
 import { ProofreadSettingsSection } from "./config/ProofreadSettingsSection";
 import { TTSConfigSection } from "./config/TTSConfigSection";
+import { AvatarSettingsSection } from "./config/AvatarSettingsSection";
 import { LocalEmotionConfigSection } from "./config/LocalEmotionConfigSection";
 import { DataManagementSection } from "./config/DataManagementSection";
 import { PromptSettingsSection } from "./config/PromptSettingsSection";
@@ -158,7 +159,7 @@ interface ConfigState {
 	route: AIRouteId;
 }
 
-export type ConfigTab = "ai" | "proofread" | "tts" | "emotion" | "data" | "dev";
+export type ConfigTab = "ai" | "proofread" | "tts" | "avatar" | "emotion" | "data" | "dev";
 
 /** 标签页取值（情感分析已合并进「语音朗读」） */
 type PanelTab = Exclude<ConfigTab, "emotion">;
@@ -283,6 +284,7 @@ function ConfigModalContent({
 		{ value: "ai", label: "AI 模型", icon: <Icons.brain size={14} /> },
 		{ value: "proofread", label: "校对设置", icon: <Icons.bolt size={14} /> },
 		{ value: "tts", label: "语音朗读", icon: <Icons.volume size={14} /> },
+		{ value: "avatar", label: "角色头像", icon: <Icons.sparkle size={14} /> },
 		{ value: "data", label: "数据管理", icon: <Icons.server size={14} /> },
 		{ value: "dev", label: "开发者工具", icon: <Icons.codeXml size={14} /> },
 	];
@@ -507,6 +509,11 @@ function ConfigModalContent({
 					<TTSConfigSection />
 					{!isWebBuild && <LocalEmotionConfigSection />}
 					<WordReplacementModal open={showWordReplacementModal} onClose={() => setShowWordReplacementModal(false)} />
+				</TabsContent>
+
+				{/* ── 角色头像 ──────────────────────────────────── */}
+				<TabsContent value="avatar" className="cfg-pane">
+					<AvatarSettingsSection />
 				</TabsContent>
 
 				{/* ── 数据管理 ──────────────────────────────────── */}

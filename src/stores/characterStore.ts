@@ -106,7 +106,7 @@ function clearBackup(): void {
 const characterStorage = createJSONStorage<Partial<CharacterState>>(() => ({
 	getItem: (name) => (isDiskPersistenceEnabled() ? null : localStorage.getItem(name)),
 	setItem: (name, value) => {
-		// 原生端只按小说落盘到 Documents/characters/<novelId>/characters.json，不写 localStorage
+		// 原生端只按小说落盘到 Documents/characters/<novelId>/<小说名称>.json，不写 localStorage
 		if (isDiskPersistenceEnabled()) {
 			mirrorNovelScopedStateToDisk(charactersAdapter, value);
 			clearBackup();

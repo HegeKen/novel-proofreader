@@ -21,6 +21,14 @@ import {
 	type PersistedStoreRef,
 } from "./diskPersistence";
 import { logger } from "./logger";
+import { sanitizeNovelFilename } from "./fileExport";
+
+/** 小说 ID → 小说名称查询器，由 storeDiskRegistry 在初始化时注入，避免与 novelStore 循环依赖 */
+let novelNameLookup: (novelId: string) => string | undefined = () => undefined;
+
+export function registerNovelNameLookup(lookup: (novelId: string) => string | undefined): void {
+	novelNameLookup = lookup;
+}
 
 export interface NovelScopedSplit {
 	/** 与小说无关的全局数据 */
@@ -34,8 +42,10 @@ export interface NovelScopedAdapter {
 	name: string;
 	/** Documents 下的类别目录 */
 	dir: string;
-	/** 每个小说目录下的文件名 */
+	/** 每个小说目录下的默认文件名 */
 	novelFile: string;
+	/** 动态文件名（如角色数据按小说名称命名），返回 null 表示小说名未知，沿用已有路径或 novelFile */
+	resolveNovelFile?: (novelId: string) => string | null;
 	/** 是否存在全局配置文件（默认 true，文件名为 _settings.json） */
 	hasGlobal?: boolean;
 	/** 旧版单文件路径，用于启动时迁移 */
@@ -143,6 +153,11 @@ const charactersAdapter: NovelScopedAdapter = {
 	name: "novel-proofreader-characters",
 	dir: "characters",
 	novelFile: "characters.json",
+	// 角色数据按 characters/<novelId>/<小说名称>.json 存放；未知小说名时返回 null，避免误切回旧文件名
+	resolveNovelFile: (novelId) => {
+		const name = novelNameLookup(novelId);
+		return name ? `${sanitizeNovelFilename(name)}.json` : null;
+	},
 	hasGlobal: false,
 	legacyPath: "characters/characters.json",
 	split(state) {
@@ -340,6 +355,8 @@ export { novelsAdapter, charactersAdapter, audiobookAdapter, readingAdapter, pro
 interface ScopedRuntime {
 	/** 已写入（或已从磁盘读入）的每个小说文件快照 */
 	novelSnapshots: Map<string, string>;
+	/** 每个小说实际对应的磁盘文件路径，用于改名或删除时清理旧文件 */
+	novelFiles: Map<string, string>;
 	/** 全局文件快照 */
 	globalSnapshot: string | null;
 }
@@ -349,7 +366,7 @@ const runtimes = new Map<string, ScopedRuntime>();
 function getRuntime(adapter: NovelScopedAdapter): ScopedRuntime {
 	let runtime = runtimes.get(adapter.name);
 	if (!runtime) {
-		runtime = { novelSnapshots: new Map(), globalSnapshot: null };
+		runtime = { novelSnapshots: new Map(), novelFiles: new Map(), globalSnapshot: null };
 		runtimes.set(adapter.name, runtime);
 	}
 	return runtime;
@@ -360,7 +377,13 @@ function getNovelDirPath(adapter: NovelScopedAdapter, novelId: string): string {
 }
 
 function getNovelFilePath(adapter: NovelScopedAdapter, novelId: string): string {
-	return `${getNovelDirPath(adapter, novelId)}/${adapter.novelFile}`;
+	const dirPath = getNovelDirPath(adapter, novelId);
+	const fileName = adapter.resolveNovelFile?.(novelId) ?? null;
+	if (fileName) return `${dirPath}/${fileName}`;
+	// 小说名未知时沿用已读取/已写入的实际路径，避免文件名来回切换导致旧文件被误删
+	const existing = runtimes.get(adapter.name)?.novelFiles.get(novelId);
+	if (existing) return existing;
+	return `${dirPath}/${adapter.novelFile}`;
 }
 
 function getGlobalFilePath(adapter: NovelScopedAdapter): string {
@@ -373,14 +396,19 @@ function writeSplitToDisk(adapter: NovelScopedAdapter, split: NovelScopedSplit):
 	for (const [novelId, data] of Object.entries(split.novels)) {
 		nextIds.add(novelId);
 		const snapshot = stableStringify(data);
+		const path = getNovelFilePath(adapter, novelId);
+		const previousPath = runtime.novelFiles.get(novelId);
+		if (previousPath && previousPath !== path) enqueueDiskDelete(previousPath);
+		runtime.novelFiles.set(novelId, path);
 		if (runtime.novelSnapshots.get(novelId) === snapshot) continue;
 		runtime.novelSnapshots.set(novelId, snapshot);
-		enqueueDiskWrite(getNovelFilePath(adapter, novelId), prettyStringify(data));
+		enqueueDiskWrite(path, prettyStringify(data));
 	}
 	for (const novelId of [...runtime.novelSnapshots.keys()]) {
 		if (nextIds.has(novelId)) continue;
 		runtime.novelSnapshots.delete(novelId);
-		enqueueDiskDelete(getNovelFilePath(adapter, novelId));
+		enqueueDiskDelete(runtime.novelFiles.get(novelId) ?? getNovelFilePath(adapter, novelId));
+		runtime.novelFiles.delete(novelId);
 	}
 	if (adapter.hasGlobal === false) return;
 	const globalData = split.global ?? {};
@@ -418,18 +446,23 @@ export async function syncNovelScopedStateToDisk(
 
 	for (const [novelId, data] of Object.entries(split.novels)) {
 		const content = prettyStringify(data);
-		const ok = await writeDiskFileNow(getNovelFilePath(adapter, novelId), content);
+		const path = getNovelFilePath(adapter, novelId);
+		const previousPath = runtime.novelFiles.get(novelId);
+		const ok = await writeDiskFileNow(path, content);
 		if (ok) {
 			runtime.novelSnapshots.set(novelId, stableStringify(data));
+			runtime.novelFiles.set(novelId, path);
+			if (previousPath && previousPath !== path) await deleteDiskFileNow(previousPath);
 		} else {
 			allOk = false;
 		}
 	}
 	for (const novelId of [...runtime.novelSnapshots.keys()]) {
 		if (nextIds.has(novelId)) continue;
-		const ok = await deleteDiskFileNow(getNovelFilePath(adapter, novelId));
+		const ok = await deleteDiskFileNow(runtime.novelFiles.get(novelId) ?? getNovelFilePath(adapter, novelId));
 		if (ok) {
 			runtime.novelSnapshots.delete(novelId);
+			runtime.novelFiles.delete(novelId);
 		} else {
 			allOk = false;
 		}
@@ -451,9 +484,10 @@ export function removeNovelScopedStateFromDisk(adapter: NovelScopedAdapter): voi
 	if (!isDiskPersistenceEnabled()) return;
 	const runtime = getRuntime(adapter);
 	for (const novelId of [...runtime.novelSnapshots.keys()]) {
-		enqueueDiskDelete(getNovelFilePath(adapter, novelId));
+		enqueueDiskDelete(runtime.novelFiles.get(novelId) ?? getNovelFilePath(adapter, novelId));
 	}
 	runtime.novelSnapshots.clear();
+	runtime.novelFiles.clear();
 	if (adapter.hasGlobal !== false) {
 		runtime.globalSnapshot = null;
 		enqueueDiskDelete(getGlobalFilePath(adapter));
@@ -497,10 +531,16 @@ interface ScopedDiskData {
 	novels: Record<string, Record<string, unknown>>;
 	global: Record<string, unknown>;
 	hasGlobal: boolean;
+	/** novelId → 实际读取的文件路径 */
+	novelFiles: Map<string, string>;
+	/** 文件名不符合当前规范的历史文件路径（恢复后迁移到新文件名并删除） */
+	legacyFiles: string[];
 }
 
 async function readScopedDiskData(adapter: NovelScopedAdapter): Promise<ScopedDiskData> {
 	const novels: Record<string, Record<string, unknown>> = {};
+	const novelFiles = new Map<string, string>();
+	const legacyFiles: string[] = [];
 	const entries = await readDiskDirEntries(adapter.dir);
 	for (const entry of entries) {
 		if (!entry.isDirectory) continue;
@@ -510,13 +550,26 @@ async function readScopedDiskData(adapter: NovelScopedAdapter): Promise<ScopedDi
 		} catch {
 			// 保留原目录名
 		}
-		const raw = await readDiskFile(`${adapter.dir}/${entry.name}/${adapter.novelFile}`);
+		const dirPath = `${adapter.dir}/${entry.name}`;
+		// 仅在能确定规范文件名时才标记旧文件；小说名未知时不把实际读取的文件当作旧文件删除
+		const resolvedFile = adapter.resolveNovelFile?.(novelId) ?? null;
+		const preferredFile = resolvedFile ?? adapter.novelFile;
+		const jsonEntries = (await readDiskDirEntries(dirPath))
+			.filter((file) => !file.isDirectory && file.name.toLowerCase().endsWith(".json"));
+		const chosen = jsonEntries.find((file) => file.name === preferredFile) ?? jsonEntries[0];
+		if (!chosen) continue;
+		const filePath = `${dirPath}/${chosen.name}`;
+		const raw = await readDiskFile(filePath);
 		if (!raw) continue;
 		try {
 			const data = JSON.parse(raw) as unknown;
-			if (isRecord(data)) novels[novelId] = data;
+			if (isRecord(data)) {
+				novels[novelId] = data;
+				novelFiles.set(novelId, filePath);
+				if (resolvedFile && chosen.name !== resolvedFile) legacyFiles.push(filePath);
+			}
 		} catch (e) {
-			logger.warn("[diskPersistence]", `解析小说文件失败: ${adapter.dir}/${entry.name}`, e);
+			logger.warn("[diskPersistence]", `解析小说文件失败: ${dirPath}/${chosen.name}`, e);
 		}
 	}
 	let global: Record<string, unknown> = {};
@@ -535,14 +588,39 @@ async function readScopedDiskData(adapter: NovelScopedAdapter): Promise<ScopedDi
 			}
 		}
 	}
-	return { novels, global, hasGlobal };
+	return { novels, global, hasGlobal, novelFiles, legacyFiles };
+}
+
+/** 将旧文件名迁移到当前规范路径，确保新文件写成功后才删除旧文件 */
+async function migrateLegacyNovelFiles(
+	adapter: NovelScopedAdapter,
+	legacyFiles: string[],
+	state: Record<string, unknown>,
+	needsSync: boolean,
+): Promise<void> {
+	if (legacyFiles.length === 0) return;
+	if (needsSync) {
+		const ok = await syncNovelScopedStateToDisk(adapter, JSON.stringify({ state, version: 0 }));
+		if (!ok) return;
+	}
+	// 同步后实际路径可能仍是原文件（如启动初期小说名尚未解析），当前在用文件不得删除
+	const runtime = getRuntime(adapter);
+	const activeFiles = new Set(runtime.novelFiles.values());
+	const removable = legacyFiles.filter((path) => !activeFiles.has(path));
+	for (const path of removable) await deleteDiskFileNow(path);
+	if (removable.length > 0) {
+		logger.info("[diskPersistence]", `已迁移旧版小说文件: ${removable.join(", ")}`);
+	}
 }
 
 function seedRuntimeFromDisk(adapter: NovelScopedAdapter, disk: ScopedDiskData): void {
 	const runtime = getRuntime(adapter);
 	runtime.novelSnapshots.clear();
+	runtime.novelFiles.clear();
 	for (const [novelId, data] of Object.entries(disk.novels)) {
 		runtime.novelSnapshots.set(novelId, stableStringify(data));
+		const path = disk.novelFiles.get(novelId);
+		if (path) runtime.novelFiles.set(novelId, path);
 	}
 	runtime.globalSnapshot =
 		adapter.hasGlobal !== false && disk.hasGlobal ? stableStringify(disk.global) : null;
@@ -567,6 +645,7 @@ async function restoreNovelScopedAdapter(
 		const ok = await syncNovelScopedStateToDisk(adapter, localRaw as string);
 		if (ok) {
 			safeLocalRemove(adapter.name);
+			await migrateLegacyNovelFiles(adapter, disk.legacyFiles, localParsed.state, false);
 			if (legacyRaw && adapter.legacyPath) await deleteDiskFileNow(adapter.legacyPath);
 		}
 		return;
@@ -578,6 +657,7 @@ async function restoreNovelScopedAdapter(
 		store.setState(merged, false);
 		logger.info("[diskPersistence]", `已从磁盘恢复: ${adapter.dir}/<小说>/...`);
 		if (localRaw) safeLocalRemove(adapter.name);
+		await migrateLegacyNovelFiles(adapter, disk.legacyFiles, merged, true);
 		if (legacyRaw && adapter.legacyPath) await deleteDiskFileNow(adapter.legacyPath);
 		return;
 	}
@@ -588,9 +668,10 @@ async function restoreNovelScopedAdapter(
 			adapter,
 			JSON.stringify({ state: legacyParsed.state, version: 0 }),
 		);
-		if (ok && adapter.legacyPath) {
+		if (ok) {
+			await migrateLegacyNovelFiles(adapter, disk.legacyFiles, legacyParsed.state, false);
 			// 拆分写入成功后再删除旧版单文件，避免迁移中途失败丢数据
-			await deleteDiskFileNow(adapter.legacyPath);
+			if (adapter.legacyPath) await deleteDiskFileNow(adapter.legacyPath);
 		}
 		if (ok) logger.info("[diskPersistence]", `已从磁盘旧版文件恢复并拆分: ${adapter.dir}/<小说>/...`);
 		return;
@@ -619,12 +700,13 @@ export async function restoreNovelScopedStoresFromDisk(
 	stores: Record<string, PersistedStoreRef>,
 ): Promise<void> {
 	if (!isDiskPersistenceEnabled()) return;
-	await Promise.all(
-		Object.entries(stores).map(async ([name, store]) => {
-			const adapter = NOVEL_SCOPED_ADAPTERS[name];
-			if (!adapter) return;
-			await restoreNovelScopedAdapter(adapter, store);
-		}),
-	);
+	const entries = Object.entries(stores).filter(([name]) => !!NOVEL_SCOPED_ADAPTERS[name]);
+	// 先恢复小说列表，保证角色等按小说名称命名的 Store 在恢复和写盘时都能解析到正确的文件名
+	const novelEntries = entries.filter(([name]) => name === novelsAdapter.name);
+	const otherEntries = entries.filter(([name]) => name !== novelsAdapter.name);
+	const restoreEntries = (list: Array<[string, PersistedStoreRef]>) =>
+		Promise.all(list.map(([name, store]) => restoreNovelScopedAdapter(NOVEL_SCOPED_ADAPTERS[name], store)));
+	await restoreEntries(novelEntries);
+	await restoreEntries(otherEntries);
 	await flushDiskPersistenceWrites();
 }
