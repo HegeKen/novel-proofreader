@@ -96,6 +96,7 @@ jobs:
           compression-level: 0
 
   # ========== 内置模型推理版本（--features local-llm） ==========
+  # Windows ARM64 使用 clang-cl + Ninja，并禁用 OpenMP 以避免额外 DLL 依赖。
   build-local-llm:
     strategy:
       fail-fast: false
@@ -142,9 +143,34 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
-      - name: Install Windows tools (NuGet / cmake)
-        run: choco install nuget.commandline cmake -y
+      - name: Install Windows tools (NuGet / cmake / LLVM / Ninja)
         shell: powershell
+        run: |
+          choco install nuget.commandline cmake -y
+          if ('${{ matrix.target }}' -eq 'aarch64-pc-windows-msvc') {
+            choco install llvm ninja -y
+            Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files\LLVM\bin" -Encoding utf8
+          }
+
+      - name: Configure Windows ARM64 Clang toolchain
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: powershell
+        run: |
+          clang-cl --version
+          ninja --version
+          $vars = @(
+            "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
+            "CC=clang-cl"
+            "CXX=clang-cl"
+            "CMAKE_C_COMPILER=clang-cl"
+            "CMAKE_CXX_COMPILER=clang-cl"
+            "CMAKE_GENERATOR=Ninja"
+            "CFLAGS=--target=aarch64-pc-windows-msvc"
+            "CXXFLAGS=--target=aarch64-pc-windows-msvc /EHsc"
+            "CMAKE_C_FLAGS=--target=aarch64-pc-windows-msvc"
+            "CMAKE_CXX_FLAGS=--target=aarch64-pc-windows-msvc /EHsc"
+          )
+          Add-Content -Path $env:GITHUB_ENV -Value $vars -Encoding utf8
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile

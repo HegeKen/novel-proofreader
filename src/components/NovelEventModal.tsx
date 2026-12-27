@@ -59,6 +59,8 @@ const emptyForm: EventFormData = {
 	involvedCharacterIds: [],
 };
 
+const EMPTY_CHAPTERS: Chapter[] = [];
+
 interface EventEditFormContentProps {
 	formData: EventFormData;
 	setFormData: React.Dispatch<React.SetStateAction<EventFormData>>;
@@ -217,17 +219,18 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 	const storeChapters = useNovelStore((s) => s.chapters);
 	// 非当前选中的小说（如从小说列表齿轮进入另一本小说的设置）：
 	// store.chapters 属于当前选中的小说，需按 novelId 读取目标小说全文并切分章节
-	const [targetChapters, setTargetChapters] = useState<Chapter[]>([]);
+	// 异步结果携带小说 ID，避免在 effect 内同步清空状态或复用上一本小说的章节
+	const [targetChaptersResult, setTargetChaptersResult] = useState<{
+		novelId: string;
+		chapters: Chapter[];
+	} | null>(null);
 	useEffect(() => {
-		if (!novelId || novelId === currentNovelId) {
-			setTargetChapters([]);
-			return;
-		}
+		if (!novelId || novelId === currentNovelId) return;
 		let cancelled = false;
 		void (async () => {
 			const targetNovel = useNovelStore.getState().novels.find((n) => n.id === novelId);
 			if (!targetNovel) {
-				if (!cancelled) setTargetChapters([]);
+				if (!cancelled) setTargetChaptersResult({ novelId, chapters: [] });
 				return;
 			}
 			let fullText = targetNovel.fullText;
@@ -237,16 +240,18 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 					(isDiskPersistenceEnabled() ? "" : (await loadNovelText(getNovelStorageKey(targetNovel.name))) || "");
 			}
 			if (cancelled) return;
-			setTargetChapters(fullText ? splitChapters(fullText) : []);
+			setTargetChaptersResult({ novelId, chapters: fullText ? splitChapters(fullText) : [] });
 		})().catch((err) => {
 			logger.errorGeneric("[NovelEventModal]", "加载目标小说章节失败:", err);
-			if (!cancelled) setTargetChapters([]);
+			if (!cancelled) setTargetChaptersResult({ novelId, chapters: [] });
 		});
 		return () => {
 			cancelled = true;
 		};
 	}, [novelId, currentNovelId]);
-	const chapters = novelId && novelId !== currentNovelId ? targetChapters : storeChapters;
+	const chapters = novelId && novelId !== currentNovelId
+		? targetChaptersResult?.novelId === novelId ? targetChaptersResult.chapters : EMPTY_CHAPTERS
+		: storeChapters;
 	// 小说更新标记：记录本次更新后尚未分析大事记的章节
 	const updateMark = useNovelStore((s) => (novelId ? s.novelUpdateMarks[novelId] : undefined));
 	const removePendingEventChapters = useNovelStore((s) => s.removePendingEventChapters);

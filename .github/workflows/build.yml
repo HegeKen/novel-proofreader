@@ -82,10 +82,14 @@ jobs:
           # 与 toolchain 同批安装目标架构，避免单独 rustup target add 的重复下载与竞争
           targets: ${{ matrix.target }}
 
-      - name: Install Windows tools (NuGet)
+      - name: Install Windows tools (NuGet / cmake / LLVM / Ninja)
         if: matrix.platform == 'windows-latest'
-        run: choco install nuget.commandline
         shell: powershell
+        run: |
+          choco install nuget.commandline cmake -y
+          if ('${{ matrix.target }}' -eq 'aarch64-pc-windows-msvc') {
+            choco install llvm ninja -y
+          }
 
       - name: Setup Java for Android
         if: matrix.android
@@ -114,7 +118,7 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04' && !matrix.android
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev cmake
 
       - name: Install Android Linux dependencies
         if: matrix.android
@@ -212,91 +216,36 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  # ========== 内置模型推理版本（--features local-llm） ==========
-  # 桌面端在下方 build-local-llm 构建；Android 端由 build-android-local-llm 单独产出。
-  # Windows ARM64 同样不启用：llama.cpp 的 CMake 明确拒绝 MSVC 编译 ARM
-  # （"MSVC is not supported for ARM, use clang"），clang-cl 交叉工具链
-  # 在 CI 上不稳定；该架构由常规 build job 覆盖（无内置模型）。
-  build-local-llm:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            target: aarch64-apple-darwin
-          - platform: macos-latest
-            target: x86_64-apple-darwin
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-          - platform: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
+      # 普通版 Artifact 已上传；仅清空安装包目录，保留 Cargo target 供 LLM 构建复用。
+      - name: Prepare desktop local-llm build
+        if: "!matrix.android"
+        shell: bash
+        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
 
-    runs-on: ${{ matrix.platform }}
-
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      AZURE_CODE_SIGNING_ENDPOINT: ${{ secrets.AZURE_CODE_SIGNING_ENDPOINT }}
-      AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
-      AZURE_CODE_SIGNING_CERTIFICATE_PROFILE: ${{ secrets.AZURE_CODE_SIGNING_CERTIFICATE_PROFILE }}
-      # 未配置有效签名 key 时允许 unsigned 产物（可在 Secrets 中设 false 强制签名）
-      DSH_ALLOW_UNSIGNED: ${{ secrets.DSH_ALLOW_UNSIGNED || 'true' }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 12.18.0
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-          targets: ${{ matrix.target }}
-
-      - name: Install cmake (llama.cpp 编译依赖)
-        if: matrix.platform == 'windows-latest'
-        run: choco install cmake -y
+      - name: Configure Windows ARM64 Clang toolchain
+        if: matrix.target == 'aarch64-pc-windows-msvc'
         shell: powershell
-
-      - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev cmake
+          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files\LLVM\bin" -Encoding utf8
+          clang-cl --version
+          ninja --version
+          $vars = @(
+            "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
+            "CC=clang-cl"
+            "CXX=clang-cl"
+            "CMAKE_C_COMPILER=clang-cl"
+            "CMAKE_CXX_COMPILER=clang-cl"
+            "CMAKE_GENERATOR=Ninja"
+            "CFLAGS=--target=aarch64-pc-windows-msvc"
+            "CXXFLAGS=--target=aarch64-pc-windows-msvc /EHsc"
+            "CMAKE_C_FLAGS=--target=aarch64-pc-windows-msvc"
+            "CMAKE_CXX_FLAGS=--target=aarch64-pc-windows-msvc /EHsc"
+          )
+          Add-Content -Path $env:GITHUB_ENV -Value $vars -Encoding utf8
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Setup release signing
-        uses: ./.github/actions/setup-release-signing
-        with:
-          restore-android: "false"
-          require-signing: "false"
-          apple-certificate: ${{ secrets.APPLE_CERTIFICATE }}
-          apple-certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          apple-signing-identity: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          apple-id: ${{ secrets.APPLE_ID }}
-          apple-password: ${{ secrets.APPLE_PASSWORD }}
-          apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
-          apple-api-key: ${{ secrets.APPLE_API_KEY }}
-          apple-api-issuer: ${{ secrets.APPLE_API_ISSUER }}
-          apple-api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
-
-      - name: Build Tauri app with local-llm
+      - name: Build desktop app with local-llm
+        if: "!matrix.android"
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -304,6 +253,7 @@ jobs:
           args: --target ${{ matrix.target }} ${{ env.DSH_TAURI_CONFIG_ARGS }} --features local-llm
 
       - name: Rename bundle files with local-llm suffix
+        if: "!matrix.android"
         shell: bash
         run: |
           set -euo pipefail
@@ -316,10 +266,12 @@ jobs:
             mv "$f" "$dir/${name}-local-llm.${ext}"
           done
 
-      - name: Generate artifact manifest
+      - name: Generate artifact manifest (local-llm)
+        if: "!matrix.android"
         run: node scripts/build-release.mjs --target=${{ matrix.target }} --skip-build --out=release-manifest-${{ matrix.target }}-local-llm.json
 
       - name: Upload artifacts (local-llm)
+        if: "!matrix.android"
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}-local-llm
@@ -458,7 +410,7 @@ jobs:
   # ========== Docker 镜像（随 release 一同构建并推送） ==========
   # 复用 docker.yml；等待桌面端构建成功后再推送，避免构建失败时仍发布镜像。
   docker:
-    needs: [build, build-local-llm]
+    needs: [build]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       # contents: write 供被调用的 docker.yml 把 tar 包附加到 Release
@@ -468,7 +420,7 @@ jobs:
     secrets: inherit
 
   release:
-    needs: [build, build-local-llm, build-android-local-llm]
+    needs: [build, build-android-local-llm]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     env:

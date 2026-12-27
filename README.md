@@ -38,7 +38,7 @@
 
 > **本地情感分析入口：设置 → 语音朗读**（情感分析配置已并入该标签页）。阅读模式下打开「语音设置」→「情感分析 → 配置」也可直接跳转。
 >
-> 「正常版」= 默认发布构建（`pnpm tauri build`）；「LLM cmake 版」= 额外启用 Rust 原生 llama.cpp 推理（`pnpm tauri build -- --features local-llm`，编译需要 cmake 与 C++ 工具链）。
+> 「正常版」= 默认发布构建（`pnpm tauri build`）；「LLM cmake 版」= 额外启用 Rust 原生 llama.cpp 推理（`pnpm tauri build -- --features local-llm`，编译需要 cmake 与 C++ 工具链；Windows ARM64 还需 LLVM `clang-cl` 与 Ninja，见脚注 1）。
 
 | 平台 | 构建 | 云端大模型 | 外部本地服务<sup>4</sup><br/>Ollama/LM Studio | 内置 llama.cpp<br/>本地 GGUF | 本地 TTS<sup>2</sup><br/>Base / VoiceDesign | 外部 TTS<br/>OpenAI 兼容 | 本地情感分析<br/>RoBERTa |
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -47,15 +47,17 @@
 | Windows x64 | 正常版 | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
 | Windows x64 | LLM cmake 版 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Windows ARM64 | 正常版 | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
-| Windows ARM64 | LLM cmake 版 | ⚪ 未发布<sup>1</sup> | ⚪ | ⚪ | ⚪ | ⚪ | ⚪ |
+| Windows ARM64 | LLM cmake 版 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Linux x64 | 正常版 | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
 | Linux x64 | LLM cmake 版 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Android<br/>arm64 / armv7 | 正常版 | ✅ | ✅<sup>4</sup> | ❌ | ❌<sup>2</sup> | ✅ | ✅<sup>3</sup> |
+| Android<br/>arm64 | LLM cmake 版<sup>5</sup> | ✅ | ✅<sup>4</sup> | ✅ | ❌<sup>2</sup> | ✅ | ✅<sup>3</sup> |
 
-<sup>1</sup> 官方 tag 发布流程（`.github/workflows/build.yml`）不构建 Windows ARM64 的 LLM 版：llama.cpp 的 CMake 明确拒绝 MSVC 编译 ARM；手动触发的 `windows.yml` 提供了该组合的构建入口，但稳定性由 clang-cl 工具链决定。
+<sup>1</sup> Windows ARM64 的 LLM 版由官方 tag 发布流程（`.github/workflows/build.yml`）与手动触发的 `windows.yml` 共同构建：llama.cpp 的 CMake 拒绝 MSVC 编译 ARM，因此该组合改用 LLVM 的 `clang-cl` + Ninja 编译并启用 `/EHsc`；同时 Cargo 仅对 Windows ARM64 的 `llama-cpp-2` 禁用 OpenMP（保留 `common`），避免产物运行时依赖 `libomp140.aarch64.dll`，其他平台特性不变。
 <sup>2</sup> 本地 TTS 依赖应用外部下载的 `llama-server` / `crispasr` 运行时，Android 端无可用运行时，调用会直接提示使用桌面版。Windows ARM64 的 Base 引擎使用 llama.cpp arm64 运行时；VoiceDesign 的 CrispASR 目前只有 x86_64 包，依赖系统模拟。
 <sup>3</sup> 本地情感分析使用纯 Rust `candle` CPU 推理，Android 构建已通过交叉编译检查，但尚未在实机验证；模型约 390MB，低端设备推理可能较慢。
 <sup>4</sup> 外部本地服务由 WebView 直接发起请求，应用 CSP 仅放行 localhost / 127.0.0.1 / [::1] 与 HTTPS。桌面端可连接本机 Ollama / LM Studio；Android 上 `127.0.0.1` 指向手机自身，连接电脑上的服务需使用 HTTPS 反向代理或局域网 HTTPS 地址（局域网明文 HTTP 会被 CSP 拦截）。
+<sup>5</sup> Android 的 LLM cmake 版仅构建 arm64（`aarch64`）包，由 `build.yml` 的独立 `build-android-local-llm` 任务与普通版分别产出，APK/AAB 文件名带 `-local-llm` 后缀；armv7 仅提供正常版。Android 端依赖 llama-cpp-sys 交叉编译（自动关闭 OpenMP 并静态链接 libc++，避免缺 `libc++_shared.so`）。
 
 > 说明：云端大模型覆盖校对、角色分析、关系图谱、剧本转换、角色扮演等所有 AI 功能；LLM cmake 版额外提供「内置模型（Rust 原生推理）」来源，正常版在设置中仍可见该入口，但引擎会返回「当前构建未启用本地推理引擎」。
 
@@ -496,7 +498,7 @@ novel-proofreader/
 - pnpm（推荐）
 - Rust >= 1.77
 - Tauri 2 系统依赖（参考 [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/)）
-- **本地 LLM 推理（可选）**：`cmake` + C++ 工具链（编译 llama.cpp 所需）
+- **本地 LLM 推理（可选）**：`cmake` + C++ 工具链（编译 llama.cpp 所需；Windows ARM64 需 LLVM `clang-cl` + Ninja，并以 `clang-cl` 作为 `CC`/`CXX` 构建）
 - **Android 构建（可选）**：Android SDK + NDK + `cargo-ndk`
 
 ### 安装依赖
@@ -663,6 +665,7 @@ cargo test --manifest-path src-tauri/Cargo.toml   # Rust 单元测试
 
 - `local-llm` feature 默认关闭（保证标准安装包体积与 CI 速度），启用后会编译 llama.cpp，首次耗时较长
 - macOS 启用 Metal GPU 加速；Linux / Windows 自动回退 CPU 推理
+- Windows ARM64 使用 `clang-cl` + Ninja 编译 llama.cpp 以绕开 llama.cpp 对 MSVC ARM 的限制，并禁用 OpenMP（无需额外分发 `libomp140.aarch64.dll`）
 - Android 端依赖 llama-cpp-sys 自带的 NDK 交叉编译支持（自动探测 `ANDROID_NDK`、按 ABI 映射工具链、自动关闭 OpenMP），
   通过 `pnpm tauri android build --target aarch64 --features local-llm` 构建；Android 使用 `android-static-stdcxx`
   静态链接 libc++，避免 APK 缺 `libc++_shared.so` 导致运行时加载失败
