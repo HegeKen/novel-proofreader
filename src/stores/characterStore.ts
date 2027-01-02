@@ -14,7 +14,8 @@ import {
 	mirrorNovelScopedStateToDisk,
 	removeNovelScopedStateFromDisk,
 } from "../utils/novelScopedPersistence";
-import { isDiskPersistenceEnabled } from "../utils/diskPersistence";
+import { flushDiskPersistenceWrites, isDiskPersistenceEnabled } from "../utils/diskPersistence";
+import { persistEventImage, removeEventImage } from "../utils/characterImageStorage";
 
 
 interface CharacterState {
@@ -46,15 +47,15 @@ interface CharacterState {
 	getWorldbuilding: (novelId: string) => NovelWorldbuilding | null;
 	setWorldbuilding: (novelId: string, wb: NovelWorldbuilding) => void;
 
-	// 小说大事记
+	// 小说大事记（返回 Promise<boolean> 表示事件配图文件落盘/清理是否成功）
 	getEvents: (novelId: string) => NovelEvent[];
 	addEvent: (novelId: string, event: Omit<NovelEvent, "id">) => void;
-	updateEvent: (novelId: string, eventId: string, updates: Partial<Omit<NovelEvent, "id">>) => void;
-	removeEvent: (novelId: string, eventId: string) => void;
-	setEvents: (novelId: string, events: NovelEvent[]) => void;
+	updateEvent: (novelId: string, eventId: string, updates: Partial<Omit<NovelEvent, "id">>) => Promise<boolean>;
+	removeEvent: (novelId: string, eventId: string) => Promise<boolean>;
+	setEvents: (novelId: string, events: NovelEvent[]) => Promise<boolean>;
 
-	clearNovelData: (novelId: string) => void;
-	rebuildStatistics: (validNovelIds: string[]) => void;
+	clearNovelData: (novelId: string) => Promise<boolean>;
+	rebuildStatistics: (validNovelIds: string[]) => Promise<boolean>;
 }
 
 function syncNicknamesToCharacters(
@@ -317,20 +318,31 @@ export const useCharacterStore = create<CharacterState>()(
 				});
 			},
 
-			updateEvent: (novelId, eventId, updates) =>
-				set((state) => {
-					const current = state.novelEvents[novelId] ?? [];
-					return {
-						novelEvents: {
-							...state.novelEvents,
-							[novelId]: current
-								.map((evt) => (evt.id === eventId ? { ...evt, ...updates } : evt))
-								.sort((a, b) => a.timeOrder - b.timeOrder),
-						},
-					};
-				}),
+			updateEvent: (novelId, eventId, updates) => {
+				const current = get().novelEvents[novelId] ?? [];
+				const target = current.find((evt) => evt.id === eventId);
+				const previousImage = target?.image;
+				set((state) => ({
+					novelEvents: {
+						...state.novelEvents,
+						[novelId]: (state.novelEvents[novelId] ?? [])
+							.map((evt) => (evt.id === eventId ? { ...evt, ...updates } : evt))
+							.sort((a, b) => a.timeOrder - b.timeOrder),
+					},
+				}));
+				if (!target || !Object.prototype.hasOwnProperty.call(updates, "image")) {
+					return Promise.resolve(true);
+				}
+				if (updates.image) {
+					if (updates.image === previousImage) return Promise.resolve(true);
+					return persistEventImage(novelId, eventId, updates.image);
+				}
+				if (!previousImage) return Promise.resolve(true);
+				return removeEventImage(novelId, eventId);
+			},
 
-			removeEvent: (novelId, eventId) =>
+			removeEvent: (novelId, eventId) => {
+				const target = (get().novelEvents[novelId] ?? []).find((evt) => evt.id === eventId);
 				set((state) => {
 					const current = state.novelEvents[novelId] ?? [];
 					return {
@@ -339,55 +351,98 @@ export const useCharacterStore = create<CharacterState>()(
 							[novelId]: current.filter((evt) => evt.id !== eventId),
 						},
 					};
-				}),
+				});
+				return target?.image
+					? removeEventImage(novelId, eventId)
+					: Promise.resolve(true);
+			},
 
-			setEvents: (novelId, events) =>
+			setEvents: (novelId, events) => {
+				const previous = get().novelEvents[novelId] ?? [];
+				const sorted = [...events].sort((a, b) => a.timeOrder - b.timeOrder);
 				set((state) => ({
 					novelEvents: {
 						...state.novelEvents,
-						[novelId]: [...events].sort((a, b) => a.timeOrder - b.timeOrder),
+						[novelId]: sorted,
 					},
-				})),
+				}));
+				// 双写同步：新增/更换图片写文件，删除/清除图片清理文件
+				const previousImages = new Map(previous.map((evt) => [evt.id, evt.image]));
+				const nextEvents = new Map(sorted.map((evt) => [evt.id, evt]));
+				const tasks: Promise<boolean>[] = [];
+				for (const prev of previous) {
+					if (!prev.image) continue;
+					const next = nextEvents.get(prev.id);
+					if (!next?.image) tasks.push(removeEventImage(novelId, prev.id));
+				}
+				for (const evt of sorted) {
+					if (!evt.image || evt.image === previousImages.get(evt.id)) continue;
+					tasks.push(persistEventImage(novelId, evt.id, evt.image));
+				}
+				return tasks.length
+					? Promise.all(tasks).then((results) => results.every(Boolean))
+					: Promise.resolve(true);
+			},
 
 			clearNovelData: (novelId) => {
-			const state = get();
-			const updatedWorldbuilding = { ...state.worldbuilding };
-			delete updatedWorldbuilding[novelId];
-			set({
-				novelCharacters: {
-					...state.novelCharacters,
-					[novelId]: [],
-				},
-				characterRelationships: {
-					...state.characterRelationships,
-					[novelId]: [],
-				},
-				nodePositions: {
-					...state.nodePositions,
-					[novelId]: {},
-				},
-				ignoredCharacterNames: {
-					...state.ignoredCharacterNames,
-					[novelId]: [],
-				},
-				worldbuilding: updatedWorldbuilding,
-				novelEvents: {
-					...state.novelEvents,
-					[novelId]: [],
-				},
-			});
-		},
+				const state = get();
+				const previousEvents = state.novelEvents[novelId] ?? [];
+				const updatedWorldbuilding = { ...state.worldbuilding };
+				delete updatedWorldbuilding[novelId];
+				set({
+					novelCharacters: {
+						...state.novelCharacters,
+						[novelId]: [],
+					},
+					characterRelationships: {
+						...state.characterRelationships,
+						[novelId]: [],
+					},
+					nodePositions: {
+						...state.nodePositions,
+						[novelId]: {},
+					},
+					ignoredCharacterNames: {
+						...state.ignoredCharacterNames,
+						[novelId]: [],
+					},
+					worldbuilding: updatedWorldbuilding,
+					novelEvents: {
+						...state.novelEvents,
+						[novelId]: [],
+					},
+				});
+				const tasks = previousEvents
+					.filter((evt) => evt.image)
+					.map((evt) => removeEventImage(novelId, evt.id));
+				return tasks.length
+					? Promise.all(tasks).then((results) => results.every(Boolean))
+					: Promise.resolve(true);
+			},
 
-		rebuildStatistics: (validNovelIds) => {
-			set((state) => ({
-				novelCharacters: filterRecordByKeys(state.novelCharacters, validNovelIds),
-				characterRelationships: filterRecordByKeys(state.characterRelationships, validNovelIds),
-				nodePositions: filterRecordByKeys(state.nodePositions, validNovelIds),
-				ignoredCharacterNames: filterRecordByKeys(state.ignoredCharacterNames, validNovelIds),
-				worldbuilding: filterRecordByKeys(state.worldbuilding, validNovelIds),
-				novelEvents: filterRecordByKeys(state.novelEvents, validNovelIds),
-			}));
-		},
+			rebuildStatistics: (validNovelIds) => {
+				const state = get();
+				const validSet = new Set(validNovelIds);
+				const removedEvents = Object.entries(state.novelEvents)
+					.filter(([novelId]) => !validSet.has(novelId))
+					.flatMap(([novelId, events]) =>
+						events.filter((evt) => evt.image).map((evt) => ({ novelId, eventId: evt.id })),
+					);
+				set((state) => ({
+					novelCharacters: filterRecordByKeys(state.novelCharacters, validNovelIds),
+					characterRelationships: filterRecordByKeys(state.characterRelationships, validNovelIds),
+					nodePositions: filterRecordByKeys(state.nodePositions, validNovelIds),
+					ignoredCharacterNames: filterRecordByKeys(state.ignoredCharacterNames, validNovelIds),
+					worldbuilding: filterRecordByKeys(state.worldbuilding, validNovelIds),
+					novelEvents: filterRecordByKeys(state.novelEvents, validNovelIds),
+				}));
+				const tasks = removedEvents.map(({ novelId, eventId }) =>
+					removeEventImage(novelId, eventId),
+				);
+				return tasks.length
+					? Promise.all(tasks).then((results) => results.every(Boolean))
+					: Promise.resolve(true);
+			},
 	}),
 		{
 			name: "novel-proofreader-characters",
@@ -403,3 +458,13 @@ export const useCharacterStore = create<CharacterState>()(
 		},
 	),
 );
+
+// 页面隐藏/卸载前刷新待写队列，降低事件数据 JSON 未落盘的风险
+if (typeof window !== "undefined") {
+	window.addEventListener("pagehide", () => {
+		void flushDiskPersistenceWrites();
+	});
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") void flushDiskPersistenceWrites();
+	});
+}

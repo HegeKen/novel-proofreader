@@ -8,6 +8,13 @@ import type { BuiltinModelInfo } from "../stores/localModelStore";
 import { useUIStore } from "../stores/uiStore";
 import { isAndroidPlatform } from "../utils/mobile";
 import { logger } from "../utils/logger";
+import {
+	MODEL_TYPE_LABELS,
+	getModelTypeSelection,
+	inferModelTypeFromMetadata,
+	updateModelTypeOverrides,
+} from "../utils/modelProfile";
+import type { ModelTypePreference } from "../utils/modelProfile";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Icons } from "./Icons";
 import { Badge, Button, Checkbox, Field, IconButton, Input, Select } from "./ui";
@@ -50,6 +57,13 @@ const PRESET_FAMILY_ORDER: readonly string[] = Object.keys(PRESET_FAMILY_META);
 
 /** 记忆上次查看的预置模型家族 */
 const PRESET_FAMILY_STORAGE_KEY = "novel-proofreader-preset-family";
+
+/** 模型类型手动设置选项 */
+const MODEL_TYPE_OPTIONS = [
+	{ value: "auto", label: "自动推断" },
+	{ value: "general", label: MODEL_TYPE_LABELS.general },
+	{ value: "correction", label: MODEL_TYPE_LABELS.correction },
+] as const;
 
 /** 推荐外部模型列表（按模型家族分组，均可通过 Ollama 拉取） */
 const RECOMMENDED_MODEL_GROUPS: readonly RecommendedModelGroup[] = [
@@ -304,6 +318,21 @@ export function LocalModelSettings() {
 	const source = localModelConfig.modelSource;
 	const sys = builtin.systemInfo;
 	const isAndroid = isAndroidPlatform();
+	const modelTypeSelection = getModelTypeSelection(localModelConfig);
+
+	const handleModelTypeChange = useCallback(
+		(preference: ModelTypePreference) => {
+			if (!modelTypeSelection.key) return;
+			setLocalModelConfig({
+				modelTypeOverrides: updateModelTypeOverrides(
+					localModelConfig,
+					modelTypeSelection.key,
+					preference,
+				),
+			});
+		},
+		[localModelConfig, modelTypeSelection.key, setLocalModelConfig],
+	);
 
 	return (
 		<div className="cfg-model">
@@ -384,6 +413,24 @@ export function LocalModelSettings() {
 									<><Icons.play size={14} />测试</>
 								)}
 							</Button>
+						</div>
+					</Field>
+
+					{/* 模型类型 */}
+					<Field
+						label="模型类型"
+						hint="自动推断会按模型名称识别常见纠错模型；识别不准确时可手动指定"
+					>
+						<Select
+							value={modelTypeSelection.preference}
+							onChange={(v) => handleModelTypeChange(v as ModelTypePreference)}
+							options={[...MODEL_TYPE_OPTIONS]}
+						/>
+						<div className="cfg-hint">
+							当前识别：{modelTypeSelection.profile.typeLabel}
+							{modelTypeSelection.profile.type === "correction"
+								? "（仅支持逐段校对，固定使用「文本纠错：\\n原文」原生格式，自定义校对 Prompt 不生效）"
+								: "（支持全部 AI 功能）"}
 						</div>
 					</Field>
 
@@ -491,6 +538,29 @@ export function LocalModelSettings() {
 									)}
 								</div>
 							)}
+
+							{/* 模型类型 */}
+							<Field
+								label="模型类型"
+								hint={
+									builtin.loadedModelId
+										? "自动推断会按模型元数据/名称识别常见纠错模型；识别不准确时可手动指定"
+										: "加载内置模型后可手动修正识别结果"
+								}
+							>
+								<Select
+									value={modelTypeSelection.preference}
+									onChange={(v) => handleModelTypeChange(v as ModelTypePreference)}
+									options={[...MODEL_TYPE_OPTIONS]}
+									disabled={!builtin.loadedModelId}
+								/>
+								<div className="cfg-hint">
+									当前识别：{modelTypeSelection.profile.typeLabel}
+									{modelTypeSelection.profile.type === "correction"
+										? "（仅支持逐段校对，固定使用「文本纠错：\\n原文」原生格式，自定义校对 Prompt 不生效）"
+										: "（支持全部 AI 功能）"}
+								</div>
+							</Field>
 
 							{/* 内置模型列表（按家族分组） */}
 							<Field label="预置模型（按家族分类）">
@@ -642,6 +712,13 @@ export function LocalModelSettings() {
 									<div className="cfg-model-list">
 										{builtin.importedModels.map((m) => {
 											const isLoaded = builtin.loadedModelId === m.id;
+											const importedType = inferModelTypeFromMetadata({
+												modelType: m.model_type,
+												family: m.family,
+												filename: m.filename,
+												name: m.name,
+												id: m.id,
+											});
 											return (
 												<div
 													key={m.id}
@@ -650,6 +727,9 @@ export function LocalModelSettings() {
 													<div className="cfg-model-item-main">
 														<div className="cfg-model-item-name">
 															{m.name}
+															<Badge tone={importedType === "correction" ? "warning" : "neutral"}>
+																{MODEL_TYPE_LABELS[importedType]}
+															</Badge>
 															<span className="cfg-model-item-size cfg-model-item-size--spaced">
 																{Math.round(m.size_mb / 1024 * 10) / 10} GB
 															</span>

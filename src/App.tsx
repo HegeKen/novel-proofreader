@@ -17,6 +17,7 @@ import { useReadingProgressStore } from "./stores/readingProgressStore";
 import { useLocalModelStore } from "./stores/localModelStore";
 import { useAIConfigStore } from "./stores/aiConfigStore";
 import { useProofreadMetaStore } from "./stores/proofreadMetaStore";
+import { useProofreadStore } from "./stores/proofreadStore";
 import { splitChapters, chaptersNeedResplit, getChapterDisplayTitle } from "./utils/chapterSplit";
 import { decodeTextBuffer } from "./utils/decodeText";
 import { prepareNovelText } from "./utils/language";
@@ -153,20 +154,22 @@ export default function App() {
 		void (async () => {
 			if (!isDiskPersistenceEnabled()) {
 				await restoreCharacterStoreBackup();
-				return;
+			} else {
+				// 首次启用磁盘存储时，若磁盘与本地缓存均无角色数据，则尝试迁移旧版 IndexedDB 配额备份
+				const hasCharacterDisk = await hasNovelScopedStateOnDisk("novel-proofreader-characters");
+				let hasCharacterLocal = false;
+				try {
+					hasCharacterLocal = !!localStorage.getItem("novel-proofreader-characters");
+				} catch {
+					// 忽略本地缓存读取失败
+				}
+				await restoreAllStoresFromDisk();
+				if (!hasCharacterDisk && !hasCharacterLocal) {
+					await restoreCharacterStoreBackup();
+				}
 			}
-			// 首次启用磁盘存储时，若磁盘与本地缓存均无角色数据，则尝试迁移旧版 IndexedDB 配额备份
-			const hasCharacterDisk = await hasNovelScopedStateOnDisk("novel-proofreader-characters");
-			let hasCharacterLocal = false;
-			try {
-				hasCharacterLocal = !!localStorage.getItem("novel-proofreader-characters");
-			} catch {
-				// 忽略本地缓存读取失败
-			}
-			await restoreAllStoresFromDisk();
-			if (!hasCharacterDisk && !hasCharacterLocal) {
-				await restoreCharacterStoreBackup();
-			}
+			// 上次异常退出时未完成的段落可能仍停留在 checking，启动后统一复位为 pending
+			useProofreadStore.getState().resetStaleCheckingStatuses();
 		})();
 	}, []);
 

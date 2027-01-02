@@ -1,8 +1,57 @@
 import { describe, it, expect, vi } from 'vitest'
 import { repairTruncatedJson, extractJSON, normalizeErrors, parseMultiRoleplayResponse, hasSubstantiveContent, isBracketOnlyContent, parseBatchParagraphEmotionResult, parseAudiobookAmbienceResult, buildAudiobookAmbienceUserPrompt, buildAudiobookSegmentUserPrompt, AUDIOBOOK_SEGMENT_ENHANCE_SYSTEM_PROMPT, buildAudiobookEmotionFillUserPrompt, parseAudiobookEmotionFillResult, buildSfxEmotionUserPrompt, parseSfxEmotionResult, buildAudiobookAmbienceCandidateUserPrompt, parseAudiobookAmbienceCandidateResult } from '../aiClient'
-import { isLocalModel, getEffectiveBaseURL, detectProvider, sendChatCompletionAuto, analyzeCharactersFromKnowledge, buildCharacterKnowledgeSystemPrompt } from '../aiClient'
+import { isLocalModel, getEffectiveBaseURL, detectProvider, sendChatCompletionAuto, analyzeCharactersFromKnowledge, buildCharacterKnowledgeSystemPrompt, generateCoverImagePrompt, sanitizeCoverImagePrompt, splitCorrectionChunks } from '../aiClient'
 import { normalizeLocalEndpoint } from '../localEndpoint'
 import type { AIConfig, LocalModelConfig } from '../../types'
+
+describe('splitCorrectionChunks', () => {
+	it('keeps short paragraph as a single chunk', () => {
+		expect(splitCorrectionChunks('少先队员因该为老人让坐。')).toEqual(['少先队员因该为老人让坐。'])
+	})
+
+	it('splits long paragraph at sentence boundaries and preserves all characters', () => {
+		const text = '第一句话有一点小错误。第二句话稍微长一些，但也没有问题！第三句话结束了？'
+		const chunks = splitCorrectionChunks(text, 20)
+		expect(chunks.length).toBeGreaterThan(1)
+		expect(chunks.join('')).toBe(text)
+		for (const chunk of chunks) {
+			expect(Array.from(chunk).length).toBeLessThanOrEqual(20)
+		}
+	})
+
+	it('hard splits a single overlong sentence', () => {
+		const text = '啊'.repeat(45)
+		const chunks = splitCorrectionChunks(text, 20)
+		expect(chunks).toEqual(['啊'.repeat(20), '啊'.repeat(20), '啊'.repeat(5)])
+	})
+
+	it('rejects general tasks for correction-only external model', async () => {
+		const aiConfig: AIConfig = {
+			baseURL: 'https://api.example.com/v1',
+			apiKey: 'test-key',
+			model: 'test-model',
+			customHeaders: {},
+			maxCharsPerRequest: 2000,
+			enableLogging: false,
+			apiFormat: 'openai',
+			route: 'public',
+		}
+		const localConfig: LocalModelConfig = {
+			modelSource: 'local-external',
+			externalEndpoint: 'http://localhost:11434',
+			externalApiKey: '',
+			externalModel: 'my-correction-model',
+			builtinModelPath: '',
+			builtinContextSize: 4096,
+			gpuLayers: -1,
+			enabled: true,
+			modelTypeOverrides: { 'external:my-correction-model': 'correction' },
+		}
+		await expect(
+			sendChatCompletionAuto([{ role: 'user', content: '你好' }], aiConfig, localConfig),
+		).rejects.toThrow('仅支持逐段校对')
+	})
+})
 
 describe('repairTruncatedJson', () => {
 	it('returns valid JSON unchanged', () => {
@@ -481,6 +530,114 @@ describe('sendChatCompletionAuto - 模型来源路由', () => {
 		await expect(
 			sendChatCompletionAuto(messages, cloudConfig, makeLocal({ modelSource: 'local-builtin' }), controller.signal),
 		).rejects.toThrow('请求已取消')
+	})
+})
+
+describe('generateCoverImagePrompt - 封面生图提示词', () => {
+	const config: AIConfig = {
+		baseURL: 'https://api.deepseek.com/v1',
+		apiKey: 'test-key',
+		model: 'deepseek-chat',
+		customHeaders: {},
+		maxCharsPerRequest: 2000,
+		enableLogging: false,
+		apiFormat: 'openai',
+	}
+	const localConfig: LocalModelConfig = {
+		modelSource: 'cloud',
+		externalEndpoint: '',
+		externalApiKey: '',
+		externalModel: '',
+		builtinModelPath: '',
+		builtinContextSize: 4096,
+		gpuLayers: -1,
+		enabled: false,
+	}
+
+	it('sanitizeCoverImagePrompt 去除代码块、前缀、引号与多余换行', () => {
+		expect(sanitizeCoverImagePrompt('```\nPrompt: "cinematic book cover,\n ancient city at dusk"\n```')).toBe(
+			'cinematic book cover, ancient city at dusk',
+		)
+		expect(sanitizeCoverImagePrompt('正向提示词：book cover, lone city')).toBe('book cover, lone city')
+	})
+
+	it('把小说信息、封面画风与参考角色交给 AI 并清洗返回结果', async () => {
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				choices: [
+					{
+						message: {
+							content:
+								'```\nPrompt: cinematic book cover, ancient city at dusk, the Chinese book title "孤城" at top, author "©作者：张三" at bottom\n```',
+						},
+					},
+				],
+			}),
+		})
+		vi.stubGlobal('fetch', fetchMock)
+		try {
+			const result = await generateCoverImagePrompt(
+				{
+					novelName: '孤城',
+					author: '张三',
+					tags: ['悬疑'],
+					worldOverview: '林雪踏入孤城',
+					stylePrompt: 'cinematic cover art',
+					character: { name: '林雪', gender: 'female', appearance: '长发白衣' },
+					currentPrompt: '旧提示词',
+				},
+				config,
+				localConfig,
+			)
+			expect(result).toBe(
+				'cinematic book cover, ancient city at dusk, the Chinese book title "孤城" at top, author "©作者：张三" at bottom',
+			)
+			const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+				messages: { role: string; content: string }[]
+				temperature: number
+			}
+			expect(body.temperature).toBe(0.75)
+			const systemPrompt = body.messages.find((m) => m.role === 'system')?.content ?? ''
+			expect(systemPrompt).toContain('严禁逐句翻译')
+			expect(systemPrompt).toContain('严禁翻译成英文')
+			const userPrompt = body.messages.find((m) => m.role === 'user')?.content ?? ''
+			expect(userPrompt).toContain('书名：孤城')
+			expect(userPrompt).toContain('作者：张三')
+			expect(userPrompt).toContain('长发白衣')
+			expect(userPrompt).toContain('不要逐句翻译')
+			expect(userPrompt).toContain('旧提示词')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
+	it('AI 将书名或作者翻译成英文时，兜底补回原文约束', async () => {
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				choices: [{ message: { content: 'cinematic book cover, Lone City, author Zhang San' } }],
+			}),
+		})
+		vi.stubGlobal('fetch', fetchMock)
+		try {
+			const result = await generateCoverImagePrompt(
+				{ novelName: '孤城', author: '张三', worldOverview: '雪夜孤城' },
+				config,
+				localConfig,
+			)
+			expect(result).toContain('孤城')
+			expect(result).toContain('©作者：张三')
+			expect(result).toContain('untranslated')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
+	it('未配置 AI 模型时抛出明确错误', async () => {
+		await expect(
+			generateCoverImagePrompt({ novelName: '孤城' }, { ...config, apiKey: '' }, localConfig),
+		).rejects.toThrow('AI配置不完整')
 	})
 })
 

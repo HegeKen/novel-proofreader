@@ -47,4 +47,40 @@ describe("proofreadStore 小说隔离", () => {
 		expect(parsed.state).toHaveProperty("results");
 		expect(parsed.state).not.toHaveProperty("applyAnimation");
 	});
+
+	it("段落索引与数组下标对齐，更新原始索引不会产生重复或错位结果", () => {
+		const store = useProofreadStore.getState();
+		store.setResults(3, [makeResult(3, "第一段"), makeResult(5, "第二段")], "novel-a");
+		const key = proofreadResultKey("novel-a", 3);
+		let list = useProofreadStore.getState().results[key];
+		expect(list).toHaveLength(6);
+		expect(list[3].originalText).toBe("第一段");
+		expect(list[5].originalText).toBe("第二段");
+
+		useProofreadStore.getState().updateParagraphResult(3, 5, { status: "done" }, "novel-a");
+		list = useProofreadStore.getState().results[key];
+		expect(list[3].originalText).toBe("第一段");
+		expect(list[3].status).toBe("pending");
+		expect(list[5].originalText).toBe("第二段");
+		expect(list[5].status).toBe("done");
+		expect(list.filter((r) => r.status === "done")).toHaveLength(1);
+	});
+
+	it("启动清理时规范化历史重复结果，按 paragraphIndex 保留最后一条", () => {
+		const key = proofreadResultKey("novel-a", 7);
+		useProofreadStore.setState({
+			results: {
+				[key]: [
+					{ ...makeResult(3, "第一段"), status: "done" },
+					{ ...makeResult(5, "第二段"), status: "done" },
+					{ ...makeResult(3, "第一段"), status: "pending" },
+				],
+			},
+		});
+		useProofreadStore.getState().resetStaleCheckingStatuses();
+		const list = useProofreadStore.getState().results[key];
+		expect(list).toHaveLength(6);
+		expect(list[3].status).toBe("pending");
+		expect(list[5].status).toBe("done");
+	});
 });

@@ -274,6 +274,9 @@ export interface DictionaryWord {
 /** 模型来源 */
 export type ModelSource = "cloud" | "local-external" | "local-builtin";
 
+/** 模型任务类型：通用指令模型 / 纠错专用微调模型 */
+export type ModelTaskType = "general" | "correction";
+
 /** 本地模型配置 */
 export interface LocalModelConfig {
 	/** 模型来源 */
@@ -292,6 +295,8 @@ export interface LocalModelConfig {
 	gpuLayers: number;
 	/** 是否启用本地模型 */
 	enabled: boolean;
+	/** 用户手动覆盖的模型类型标签，key 为 `${来源}:${模型标识}`，未配置时自动推断 */
+	modelTypeOverrides?: Record<string, ModelTaskType>;
 }
 
 /** 本地模型状态 */
@@ -381,15 +386,15 @@ export type CharacterRole =
 	| "npc"; // NPC
 
 /** 头像生成服务类型 */
-export type AvatarServiceType = "comfyui" | "localdream";
+export type AvatarServiceType = "comfyui" | "localdream" | "nightmare";
 
 /** 生成画面类型：头像 / 半身 / 全身 / 三视图 */
 export type AvatarShotType = "portrait" | "halfBody" | "fullBody" | "threeView";
 
-/** 角色头像生成配置（远程 ComfyUI / LocalDream） */
+/** 角色头像生成配置（远程 ComfyUI / LocalDream / Nightmare） */
 export interface AvatarConfig {
 	service: AvatarServiceType;
-	/** 服务地址，如 http://192.168.1.100:8188 或 http://127.0.0.1:8081 */
+	/** 服务地址，如 http://192.168.1.100:8188、http://127.0.0.1:8081 或 http://192.168.1.6:8820 */
 	endpoint: string;
 	/** 写实画风提示词前缀 */
 	stylePrompt: string;
@@ -412,6 +417,10 @@ export interface AvatarConfig {
 	comfyWorkflowJson: string;
 	/** LocalDream 采样调度器 */
 	localDreamScheduler: string;
+	/** Nightmare API 访问令牌（设置 → 高级 → API） */
+	nightmareToken: string;
+	/** Nightmare 模型 ID，留空自动选用首个已安装图像模型 */
+	nightmareModel: string;
 }
 
 /** 角色信息 */

@@ -36,6 +36,7 @@ import { useAvatarConfigStore } from "../stores/avatarConfigStore";
 import { migrateIndexedDbToDisk } from "./idbDiskMigration";
 import {
 	persistCharacterImages,
+	persistEventImage,
 	persistGeneratedNovelCover,
 	removeLegacyCharacterImageDir,
 } from "./characterImageStorage";
@@ -108,14 +109,14 @@ export function scheduleIdbMigrationInBackground(): void {
 }
 
 /**
- * 将所有小说的角色照片与封面按当前规范同步写入 Documents：
- * characters/<novelId>/<角色名>-<类别>.<ext> 与 characters/<novelId>/封面.<ext>。
- * 返回同步的角色/封面条目数，用于手动「落盘到内置存储」补齐之前漏写的图片副本。
+ * 将所有小说的角色照片、封面与事件配图按当前规范同步写入 Documents：
+ * characters/<novelId>/<角色名>-<类别>.<ext>、封面.<ext> 与 大事记-<eventId>.<ext>。
+ * 返回同步的角色/封面/事件配图条目数，用于手动「落盘到内置存储」补齐之前漏写的图片副本。
  */
 export async function syncAllCharacterImagesToDisk(): Promise<number> {
 	if (!isDiskPersistenceEnabled()) return 0;
 	const novels = useNovelStore.getState().novels;
-	const novelCharacters = useCharacterStore.getState().novelCharacters;
+	const { novelCharacters, novelEvents } = useCharacterStore.getState();
 	let count = 0;
 	for (const novel of novels) {
 		if (novel.cover) {
@@ -126,6 +127,10 @@ export async function syncAllCharacterImagesToDisk(): Promise<number> {
 			if (!character.avatar && Object.keys(character.avatarShots ?? {}).length === 0) continue;
 			await persistCharacterImages(novel.id, character);
 			count++;
+		}
+		for (const event of novelEvents?.[novel.id] ?? []) {
+			if (!event.image) continue;
+			if (await persistEventImage(novel.id, event.id, event.image)) count++;
 		}
 		await removeLegacyCharacterImageDir(novel.id, novel.name);
 	}

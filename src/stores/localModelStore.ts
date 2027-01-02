@@ -13,6 +13,8 @@ import { logger } from "../utils/logger";
 export interface BuiltinModelInfo {
 	id: string;
 	name: string;
+	/** 任务类型标签（general / correction），由 Rust 侧模型元数据或导入文件名推断 */
+	model_type?: string;
 	/** 所属模型家族（qwen / gemma / glm / deepseek / minicpm / yi / llama / correction / imported） */
 	family: string;
 	filename: string;

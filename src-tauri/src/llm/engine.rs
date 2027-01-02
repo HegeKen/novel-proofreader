@@ -169,6 +169,8 @@ impl LLMEngine {
         }
 
         let mut sampler = LlamaSampler::chain_simple([
+            // 轻微重复惩罚，抑制小模型（如 1.5B 纠错模型）在长文本上复读陷入死循环
+            LlamaSampler::penalties(model.n_vocab(), 128, 1.08, 0.0, 0.0),
             LlamaSampler::temp(config.temperature),
             LlamaSampler::dist(42),
         ]);
@@ -188,6 +190,8 @@ impl LLMEngine {
         // 逐 token 生成
         let max_tokens = (config.max_tokens as usize).min(n_ctx - tokens.len());
         let mut n_cur = tokens.len();
+        // 多字节字符可能被拆分到多个字节回退 token，需要缓存不完整字节等待后续拼接
+        let mut pending_bytes: Vec<u8> = Vec::new();
         for _ in 0..max_tokens {
             let token = sampler.sample(&ctx, -1);
             sampler.accept(token);
@@ -195,16 +199,37 @@ impl LLMEngine {
                 break;
             }
 
-            let piece = vocab.token_to_piece(token, true, None);
-            match String::from_utf8(piece) {
-                Ok(text) => {
-                    if !on_piece(text) {
-                        break; // 上层请求中断
+            pending_bytes.extend_from_slice(&vocab.token_to_piece(token, true, None));
+            let mut text = String::new();
+            loop {
+                match std::str::from_utf8(&pending_bytes) {
+                    Ok(valid) => {
+                        text.push_str(valid);
+                        pending_bytes.clear();
+                        break;
+                    }
+                    Err(err) => {
+                        let valid_up_to = err.valid_up_to();
+                        if valid_up_to > 0 {
+                            if let Ok(valid) = std::str::from_utf8(&pending_bytes[..valid_up_to]) {
+                                text.push_str(valid);
+                            }
+                            pending_bytes.drain(..valid_up_to);
+                        }
+                        match err.error_len() {
+                            Some(invalid_len) => {
+                                pending_bytes.drain(..invalid_len);
+                            }
+                            None => break, // 末尾为不完整字符，等待下一个 token 补全
+                        }
                     }
                 }
-                Err(_) => continue, // 跳过不完整 UTF-8 片段（多字节 token 边界）
+            }
+            if !text.is_empty() && !on_piece(text) {
+                break; // 上层请求中断
             }
 
+            // 无论片段是否可解码都必须解码该 token 推进 KV 缓存，否则后续会复用过期 logits
             batch.clear();
             batch
                 .add(token, n_cur as i32, &[0], true)
@@ -212,6 +237,13 @@ impl LLMEngine {
             ctx.decode(&mut batch)
                 .map_err(|e| format!("推理失败: {}", e))?;
             n_cur += 1;
+        }
+
+        if !pending_bytes.is_empty() {
+            let tail = String::from_utf8_lossy(&pending_bytes).to_string();
+            if !tail.is_empty() {
+                on_piece(tail);
+            }
         }
 
         Ok(())

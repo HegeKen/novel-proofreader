@@ -1,5 +1,5 @@
 // ============================================================
-// 角色头像生成弹窗 — 编辑提示词、调用 ComfyUI / LocalDream 并预览应用
+// 角色头像生成弹窗 — 编辑提示词、调用 ComfyUI / LocalDream / Nightmare 并预览应用
 // ============================================================
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AvatarShotType, CharacterInfo } from "../types";
@@ -9,6 +9,7 @@ import {
 	buildAvatarPrompt,
 	findImg2ImgReference,
 	generateAvatar,
+	getAvatarServiceLabel,
 	getAvatarShotOption,
 	isAvatarServiceConfigured,
 	normalizeAvatarEndpoint,
@@ -69,7 +70,7 @@ function AvatarGenerateModalContent({ onClose, character, currentAvatar, onApply
 
 	const configured = isAvatarServiceConfigured(avatarConfig);
 	const endpoint = normalizeAvatarEndpoint(avatarConfig.endpoint);
-	const serviceLabel = avatarConfig.service === "comfyui" ? "ComfyUI" : "LocalDream";
+	const serviceLabel = getAvatarServiceLabel(avatarConfig.service);
 	const shotOption = getAvatarShotOption(shotType);
 	const dimensions = resolveAvatarDimensions(avatarConfig, shotType);
 	// 已生成过其他画面类型（或角色已有头像）时自动切换为图生图
@@ -246,7 +247,7 @@ function AvatarGenerateModalContent({ onClose, character, currentAvatar, onApply
 				<div className="avatar-gen-form">
 					{!configured && (
 						<div className="avatar-gen-alert">
-							请先在 设置 → 角色头像 中配置 {serviceLabel} 服务地址（当前为空）。
+							请先在 设置 → 角色头像 中完成 {serviceLabel} 服务配置（服务地址{avatarConfig.service === "nightmare" ? "与 API 令牌" : ""}不能为空）。
 						</div>
 					)}
 					<Field

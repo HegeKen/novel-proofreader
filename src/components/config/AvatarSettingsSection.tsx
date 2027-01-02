@@ -1,18 +1,22 @@
 // ============================================================
-// 角色头像生成设置 — 远程 ComfyUI / LocalDream 服务与绘制参数
+// 角色头像生成设置 — 远程 ComfyUI / LocalDream / Nightmare 服务与绘制参数
 // ============================================================
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAvatarConfigStore } from "../../stores/avatarConfigStore";
-import type { AvatarServiceType, AvatarShotType } from "../../types";
+import type { AvatarConfig, AvatarServiceType, AvatarShotType } from "../../types";
 import {
 	AVATAR_SHOT_OPTIONS,
+	DEFAULT_NIGHTMARE_ENDPOINT,
 	getAvatarShotOption,
 	isAvatarServiceConfigured,
+	listNightmareModels,
 	normalizeAvatarEndpoint,
+	parseNightmareEndpoint,
 	resolveAvatarDimensions,
 	resolveEndpointForServiceChange,
 	testAvatarService,
 } from "../../utils/avatarGenerator";
+import type { NightmareModel } from "../../utils/avatarGenerator";
 import { logger } from "../../utils/logger";
 import { Button, Field, Input, Segmented, Select, Textarea } from "../ui";
 import { Icons } from "../Icons";
@@ -20,6 +24,7 @@ import { Icons } from "../Icons";
 const SERVICE_OPTIONS = [
 	{ value: "comfyui", label: "ComfyUI" },
 	{ value: "localdream", label: "LocalDream" },
+	{ value: "nightmare", label: "Nightmare" },
 ];
 
 const SHOT_OPTIONS = AVATAR_SHOT_OPTIONS.map((item) => ({ value: item.value, label: item.label }));
@@ -41,6 +46,48 @@ export function AvatarSettingsSection() {
 	const updateAvatarConfig = useAvatarConfigStore((s) => s.updateAvatarConfig);
 	const [testing, setTesting] = useState(false);
 	const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+	const [nightmareModels, setNightmareModels] = useState<NightmareModel[]>([]);
+	const [nightmareModelsError, setNightmareModelsError] = useState("");
+	const [nightmareModelsLoadedKey, setNightmareModelsLoadedKey] = useState("");
+	const [nightmareModelsReloadKey, setNightmareModelsReloadKey] = useState(0);
+
+	// Nightmare 支持直接粘贴完整 API 链接（如 http://host:8820/modules?token=xxx）
+	const parsedNightmareEndpoint = parseNightmareEndpoint(avatarConfig.endpoint);
+	const nightmareEndpoint = parsedNightmareEndpoint.endpoint;
+	const nightmareToken = avatarConfig.nightmareToken.trim() || parsedNightmareEndpoint.token;
+	const canLoadNightmare =
+		avatarConfig.service === "nightmare" && !!nightmareEndpoint && !!nightmareToken;
+	const nightmareModelsKey = `${nightmareEndpoint}\u0000${nightmareToken}\u0000${nightmareModelsReloadKey}`;
+	const nightmareModelsLoading = canLoadNightmare && nightmareModelsLoadedKey !== nightmareModelsKey;
+	const visibleNightmareModels =
+		canLoadNightmare && !nightmareModelsLoading ? nightmareModels : [];
+	const visibleNightmareError =
+		canLoadNightmare && !nightmareModelsLoading ? nightmareModelsError : "";
+
+	// 服务地址 / 令牌变化时防抖读取 Nightmare 模型列表，供下拉选择
+	useEffect(() => {
+		if (!canLoadNightmare) return;
+		let cancelled = false;
+		const timer = setTimeout(() => {
+			listNightmareModels({ endpoint: nightmareEndpoint, nightmareToken })
+				.then((models) => {
+					if (cancelled) return;
+					setNightmareModels(models);
+					setNightmareModelsError("");
+					setNightmareModelsLoadedKey(nightmareModelsKey);
+				})
+				.catch((error) => {
+					if (cancelled) return;
+					setNightmareModels([]);
+					setNightmareModelsError(error instanceof Error ? error.message : String(error));
+					setNightmareModelsLoadedKey(nightmareModelsKey);
+				});
+		}, 400);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	}, [canLoadNightmare, nightmareEndpoint, nightmareToken, nightmareModelsKey]);
 
 	const handleTest = useCallback(async () => {
 		setTesting(true);
@@ -95,9 +142,28 @@ export function AvatarSettingsSection() {
 	);
 
 	const isComfy = avatarConfig.service === "comfyui";
+	const isLocalDream = avatarConfig.service === "localdream";
+	const isNightmare = avatarConfig.service === "nightmare";
 	const shotOption = getAvatarShotOption(avatarConfig.shotType ?? "portrait");
 	const previewDims = resolveAvatarDimensions(avatarConfig, avatarConfig.shotType ?? "portrait");
 	const baseSize = Math.min(avatarConfig.width, avatarConfig.height);
+	const currentNightmareModel = avatarConfig.nightmareModel.trim();
+	const nightmareModelOptions = [
+		{ value: "", label: "自动选择（首个已安装图像模型）" },
+		...visibleNightmareModels.map((model) => ({
+			value: model.id,
+			label: model.label && model.label !== model.id ? `${model.label}（${model.id}）` : model.id,
+		})),
+	];
+	if (
+		currentNightmareModel &&
+		!nightmareModelOptions.some((option) => option.value === currentNightmareModel)
+	) {
+		nightmareModelOptions.push({
+			value: currentNightmareModel,
+			label: `${currentNightmareModel}（未在当前列表中）`,
+		});
+	}
 
 	return (
 		<>
@@ -123,7 +189,9 @@ export function AvatarSettingsSection() {
 						hint={
 							isComfy
 								? "如 http://192.168.1.100:8188。ComfyUI 需以 --listen 启动并开放局域网访问；本机可填 http://127.0.0.1:8188"
-								: "如 http://127.0.0.1:8081。LocalDream 仅监听本机 127.0.0.1:8081，同设备直接填写即可；跨设备需先执行 adb forward tcp:8081 tcp:8081"
+								: isLocalDream
+									? "如 http://127.0.0.1:8081。LocalDream 仅监听本机 127.0.0.1:8081，同设备直接填写即可；跨设备需先执行 adb forward tcp:8081 tcp:8081"
+									: "如 http://192.168.1.6:8820，也可直接粘贴完整 API 链接（如 http://192.168.31.11:8820/models?token=xxx），会自动提取根地址与令牌。Nightmare 默认端口 8820，需在手机「设置 → 高级 → API」开启「在本地网络监听」；网页版还需打开「允许浏览器页面」以放行跨域请求"
 						}
 						htmlFor="cfg-avatar-endpoint"
 					>
@@ -131,8 +199,20 @@ export function AvatarSettingsSection() {
 							id="cfg-avatar-endpoint"
 							value={avatarConfig.endpoint}
 							onChange={(e) => updateAvatarConfig({ endpoint: e.target.value })}
-							onBlur={(e) => updateAvatarConfig({ endpoint: normalizeAvatarEndpoint(e.target.value) })}
-							placeholder={isComfy ? "http://192.168.1.100:8188" : "http://127.0.0.1:8081"}
+							onBlur={(e) => {
+								const raw = e.target.value;
+								if (isNightmare) {
+									const parsed = parseNightmareEndpoint(raw);
+									const patch: Partial<AvatarConfig> = { endpoint: parsed.endpoint };
+									if (parsed.token && !avatarConfig.nightmareToken.trim()) {
+										patch.nightmareToken = parsed.token;
+									}
+									updateAvatarConfig(patch);
+									return;
+								}
+								updateAvatarConfig({ endpoint: normalizeAvatarEndpoint(raw) });
+							}}
+							placeholder={isComfy ? "http://192.168.1.100:8188" : isLocalDream ? "http://127.0.0.1:8081" : DEFAULT_NIGHTMARE_ENDPOINT}
 						/>
 					</Field>
 					<div className="cfg-avatar-test-row">
@@ -289,7 +369,7 @@ export function AvatarSettingsSection() {
 						</Field>
 					</div>
 				</div>
-			) : (
+			) : isLocalDream ? (
 				<div className="cfg-group">
 					<div className="cfg-group-head">
 						<div className="cfg-group-heading">
@@ -306,6 +386,68 @@ export function AvatarSettingsSection() {
 								onChange={(value) => updateAvatarConfig({ localDreamScheduler: value })}
 								options={LOCAL_DREAM_SCHEDULERS}
 							/>
+						</Field>
+					</div>
+				</div>
+			) : (
+				<div className="cfg-group">
+					<div className="cfg-group-head">
+						<div className="cfg-group-heading">
+							<div className="cfg-group-title"><Icons.server size={14} />Nightmare 参数</div>
+							<p className="cfg-group-desc">
+								Nightmare 把本机推理能力开放为 HTTP API（默认端口 8820）；生成前会先读取已安装模型，再按头像/封面尺寸调用 <code>/run</code>：SDXL、SDXL Swap、Anima 等固定画布模型自动换算为最近宽高比，其余模型直接传宽高；已生成过一种画面类型后，其余画面类型自动传入参考图走 <code>img2img</code>。每次渲染期间手机端画布会被占用，若手机正在渲染会返回 409。
+							</p>
+						</div>
+					</div>
+					<div className="cfg-group-body">
+						<Field
+							label="API 令牌"
+							hint="在手机 Nightmare「设置 → 高级 → API」复制；除 /info 外的调用都需要携带，错误或过期会返回 401"
+							htmlFor="cfg-avatar-nightmare-token"
+						>
+							<Input
+								id="cfg-avatar-nightmare-token"
+								type="password"
+								value={avatarConfig.nightmareToken}
+								onChange={(e) => updateAvatarConfig({ nightmareToken: e.target.value })}
+								placeholder="粘贴 Nightmare API 令牌"
+							/>
+						</Field>
+						<Field
+							label="模型"
+							hint={
+								!canLoadNightmare
+									? "填写服务地址与 API 令牌后自动读取 Nightmare 已安装的图像模型；选择「自动选择」时生成会使用第一个可用模型"
+									: nightmareModelsLoading
+										? "正在读取 Nightmare 模型列表…"
+										: visibleNightmareError
+											? `读取模型列表失败：${visibleNightmareError}`
+											: visibleNightmareModels.length > 0
+												? `共 ${visibleNightmareModels.length} 个可用图像模型，可按需切换`
+												: "Nightmare 未安装图像模型"
+							}
+						>
+							<div className="cfg-avatar-nightmare-model-row">
+								<Select
+									value={currentNightmareModel}
+									onChange={(value) => updateAvatarConfig({ nightmareModel: value })}
+									options={nightmareModelOptions}
+									disabled={nightmareModelsLoading}
+								/>
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={() => setNightmareModelsReloadKey((key) => key + 1)}
+									disabled={!canLoadNightmare || nightmareModelsLoading}
+								>
+									{nightmareModelsLoading ? (
+										<Icons.loader2 size={14} className="animate-spin" />
+									) : (
+										<Icons.refreshCw size={14} />
+									)}
+									<span>刷新</span>
+								</Button>
+							</div>
 						</Field>
 					</div>
 				</div>

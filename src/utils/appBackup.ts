@@ -17,7 +17,7 @@ import {
 import { getBuildTarget } from "../lib/backend/runtime";
 import { authHeaders, withAuthQuery } from "../lib/backend/auth";
 import { cancelPendingSave, useNovelStore } from "../stores/novelStore";
-import { CHARACTER_IMAGE_FILE_NAMES } from "./characterImageStorage";
+import { CHARACTER_IMAGE_FILE_NAMES, EVENT_IMAGE_FILE_PREFIX } from "./characterImageStorage";
 import {
 	ensureTxtFilename,
 	flushNovelStorageWrites,
@@ -113,8 +113,24 @@ export function isCharacterCoverDocumentPath(path: string): boolean {
 		&& parts[2].replace(CHARACTER_IMAGE_EXTENSIONS, "") === "封面";
 }
 
+/** 事件配图路径：characters/<novelId>/大事记-<eventId>.<ext> */
+export function isCharacterEventImageDocumentPath(path: string): boolean {
+	const parts = path.split("/");
+	if (parts.length !== 3 || parts[0] !== "characters") return false;
+	const novelDir = parts[1];
+	if (!novelDir || sanitizeNovelFilename(novelDir) !== novelDir) return false;
+	const fileName = parts[2];
+	if (!CHARACTER_IMAGE_EXTENSIONS.test(fileName)) return false;
+	const baseName = fileName.replace(CHARACTER_IMAGE_EXTENSIONS, "");
+	if (!baseName.startsWith(EVENT_IMAGE_FILE_PREFIX)) return false;
+	const eventId = baseName.slice(EVENT_IMAGE_FILE_PREFIX.length);
+	return !!eventId && sanitizeNovelFilename(eventId) === eventId;
+}
+
 function isCharacterImageOrCoverPath(path: string): boolean {
-	return isCharacterImageDocumentPath(path) || isCharacterCoverDocumentPath(path);
+	return isCharacterImageDocumentPath(path)
+		|| isCharacterCoverDocumentPath(path)
+		|| isCharacterEventImageDocumentPath(path);
 }
 
 function isSafeDocumentPath(path: string): boolean {

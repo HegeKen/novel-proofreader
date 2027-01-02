@@ -1,19 +1,23 @@
 // ============================================================
-// 小说封面生成弹窗 — 按世界观概述/标签与提及角色头像生成 2:3 竖版封面并应用
+// 小说封面生成弹窗 — 按小说信息与选中参考角色头像生成 2:3 竖版封面并应用
 // ============================================================
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAIConfigStore } from "../stores/aiConfigStore";
 import { useAvatarConfigStore } from "../stores/avatarConfigStore";
+import { useUIStore } from "../stores/uiStore";
 import type { CharacterInfo } from "../types";
+import { generateCoverImagePrompt, isLocalModel } from "../utils/aiClient";
 import {
 	buildCoverPrompt,
 	buildCoverReferenceCandidates,
 	COVER_MAX_HEIGHT,
 	COVER_MAX_WIDTH,
-	findCharactersMentionedInOverview,
 	generateImage,
+	getAvatarServiceLabel,
 	isAvatarServiceConfigured,
 	LOCAL_DREAM_REFERENCE_MAX_SIDE,
 	normalizeAvatarEndpoint,
+	replaceCoverPromptCharacters,
 	resolveCoverDimensions,
 } from "../utils/avatarGenerator";
 import type { CoverPromptSource, CoverReferenceCandidate } from "../utils/avatarGenerator";
@@ -22,7 +26,7 @@ import { Button, Dialog, Field, Input, Textarea } from "./ui";
 import { Icons } from "./Icons";
 
 /** 封面使用角色头像作参考时的去噪强度：仅保留人物基本外观，大幅重绘场景与构图，避免直接复刻参考图 */
-const COVER_REF_DENOISE = 0.9;
+const COVER_REF_DENOISE = 0.95;
 
 interface Props {
 	open: boolean;
@@ -42,11 +46,9 @@ export function CoverGenerateModal({ open, ...rest }: Props) {
 
 function CoverGenerateModalContent({ onClose, novel, characters = [], currentCover, onApply }: Omit<Props, "open">) {
 	const avatarConfig = useAvatarConfigStore((s) => s.avatarConfig);
-	// 概述中提及的角色用于拼接提示词；参考图候选包含全部已生成头像的角色
-	const mentionedCharacters = useMemo(
-		() => findCharactersMentionedInOverview(novel.worldOverview ?? "", characters),
-		[novel.worldOverview, characters],
-	);
+	const aiConfig = useAIConfigStore((s) => s.aiConfig);
+	const localModelConfig = useAIConfigStore((s) => s.localModelConfig);
+	// 参考图候选包含全部已生成头像的角色，标注哪些由概述自动匹配
 	const referenceCandidates = useMemo(
 		() => buildCoverReferenceCandidates(novel.worldOverview ?? "", characters),
 		[novel.worldOverview, characters],
@@ -59,9 +61,16 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 		() => referenceCandidates.filter((item) => !item.mentioned),
 		[referenceCandidates],
 	);
-	const [initialPrompts] = useState(() =>
-		buildCoverPrompt(novel, avatarConfig.coverStylePrompt, avatarConfig.negativePrompt, mentionedCharacters),
-	);
+	const [initialPrompts] = useState(() => {
+		// 初始仅拼接默认选中的参考角色信息；未选中任何角色时不携带角色信息
+		const initialSelected = referenceCandidates.find((item) => item.mentioned) ?? null;
+		return buildCoverPrompt(
+			novel,
+			avatarConfig.coverStylePrompt,
+			avatarConfig.negativePrompt,
+			initialSelected ? [initialSelected.character] : [],
+		);
+	});
 	const [prompt, setPrompt] = useState(initialPrompts.prompt);
 	const [negativePrompt, setNegativePrompt] = useState(initialPrompts.negativePrompt);
 	const [seedInput, setSeedInput] = useState(() => (avatarConfig.seed >= 0 ? String(avatarConfig.seed) : "-1"));
@@ -70,6 +79,7 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 		() => referenceCandidates.find((item) => item.mentioned)?.character.id ?? null,
 	);
 	const [isGenerating, setIsGenerating] = useState(false);
+	const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
 	const [statusText, setStatusText] = useState("");
 	const [stepProgress, setStepProgress] = useState<{ step: number; totalSteps: number } | null>(null);
 	const [elapsedSec, setElapsedSec] = useState(0);
@@ -77,6 +87,8 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 	const [error, setError] = useState<string | null>(null);
 	// 每次生成递增，丢弃关闭弹窗或重新生成后返回的过期结果
 	const runIdRef = useRef(0);
+	// AI 生成提示词请求控制器，关闭或重新触发时中断上一次请求
+	const promptAbortRef = useRef<AbortController | null>(null);
 
 	useEffect(() => {
 		if (!isGenerating) return;
@@ -87,11 +99,31 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 		return () => clearInterval(timer);
 	}, [isGenerating]);
 
+	useEffect(() => {
+		return () => {
+			promptAbortRef.current?.abort();
+			promptAbortRef.current = null;
+		};
+	}, []);
+
 	const configured = isAvatarServiceConfigured(avatarConfig);
+	const aiReady = isLocalModel(localModelConfig) || (!!aiConfig.apiKey && !!aiConfig.baseURL);
+	const busy = isGenerating || isGeneratingPrompt;
 	const endpoint = normalizeAvatarEndpoint(avatarConfig.endpoint);
-	const serviceLabel = avatarConfig.service === "comfyui" ? "ComfyUI" : "LocalDream";
+	const serviceLabel = getAvatarServiceLabel(avatarConfig.service);
 	const dimensions = resolveCoverDimensions(avatarConfig);
 	const selectedReference = referenceCandidates.find((item) => item.character.id === selectedReferenceId) ?? null;
+	// 当前选中参考角色对应的默认提示词；仅当用户手动改过提示词时才作为画面意图补充传给 AI，避免 AI 逐句翻译默认拼接文本
+	const defaultPromptForSelection = useMemo(
+		() =>
+			buildCoverPrompt(
+				novel,
+				avatarConfig.coverStylePrompt,
+				avatarConfig.negativePrompt,
+				selectedReference ? [selectedReference.character] : [],
+			).prompt,
+		[avatarConfig.coverStylePrompt, avatarConfig.negativePrompt, novel, selectedReference],
+	);
 	const referenceHint = useMemo(() => {
 		if (referenceCandidates.length === 0) return "暂无已生成头像的角色，将以文生图方式生成封面";
 		if (!novel.worldOverview?.trim()) {
@@ -103,26 +135,88 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 		return "世界观概述中未匹配到已生成头像的角色，可在下方「手动选择」中指定参考角色；不选则按概述文生图";
 	}, [autoCandidates.length, novel.worldOverview, referenceCandidates.length]);
 
+	const selectReference = useCallback((candidate: CoverReferenceCandidate | null) => {
+		setSelectedReferenceId(candidate?.character.id ?? null);
+		// 同步提示词中的角色描述：仅携带选中的角色信息，未选中时移除角色信息
+		setPrompt((prev) => replaceCoverPromptCharacters(prev, candidate ? [candidate.character] : []));
+	}, []);
+
 	const renderReferenceChip = useCallback(
-		({ character, image }: CoverReferenceCandidate) => (
-			<button
-				key={character.id}
-				type="button"
-				className={`cover-ref-chip ${selectedReferenceId === character.id ? "cover-ref-chip--active" : ""}`}
-				onClick={() => setSelectedReferenceId(character.id)}
-				disabled={isGenerating}
-				title={`以 ${character.name} 的已生成头像作为封面参考`}
-				aria-pressed={selectedReferenceId === character.id}
-			>
-				<img src={image} alt={`${character.name} 参考头像`} />
-				<span>{character.name}</span>
-			</button>
-		),
-		[isGenerating, selectedReferenceId],
+		(candidate: CoverReferenceCandidate) => {
+			const { character, image } = candidate;
+			return (
+				<button
+					key={character.id}
+					type="button"
+					className={`cover-ref-chip ${selectedReferenceId === character.id ? "cover-ref-chip--active" : ""}`}
+					onClick={() => selectReference(candidate)}
+					disabled={busy}
+					title={`以 ${character.name} 的已生成头像作为封面参考`}
+					aria-pressed={selectedReferenceId === character.id}
+				>
+					<img src={image} alt={`${character.name} 参考头像`} />
+					<span>{character.name}</span>
+				</button>
+			);
+		},
+		[busy, selectReference, selectedReferenceId],
 	);
 
+	const handleGeneratePrompt = useCallback(async () => {
+		if (isGenerating || isGeneratingPrompt) return;
+		if (!aiReady) {
+			useUIStore.getState().showToast("请先在设置中配置AI模型", "warning");
+			return;
+		}
+		promptAbortRef.current?.abort();
+		const controller = new AbortController();
+		promptAbortRef.current = controller;
+		setIsGeneratingPrompt(true);
+		try {
+			const result = await generateCoverImagePrompt(
+				{
+					novelName: novel.name,
+					author: novel.author,
+					tags: novel.tags,
+					worldOverview: novel.worldOverview,
+					stylePrompt: avatarConfig.coverStylePrompt,
+					character: selectedReference?.character,
+					currentPrompt:
+						prompt.trim() !== defaultPromptForSelection.trim() ? prompt : undefined,
+				},
+				aiConfig,
+				localModelConfig,
+				controller.signal,
+			);
+			if (controller.signal.aborted || promptAbortRef.current !== controller) return;
+			setPrompt(result);
+			useUIStore.getState().showToast("已生成封面生图提示词", "success");
+		} catch (aiError) {
+			if (controller.signal.aborted) return;
+			const message = aiError instanceof Error ? aiError.message : String(aiError);
+			logger.errorGeneric("[Cover] AI 生成提示词失败", aiError);
+			useUIStore.getState().showToast(`AI 生成提示词失败：${message}`, "error");
+		} finally {
+			if (promptAbortRef.current === controller) {
+				promptAbortRef.current = null;
+				setIsGeneratingPrompt(false);
+			}
+		}
+	}, [
+		aiConfig,
+		aiReady,
+		avatarConfig.coverStylePrompt,
+		defaultPromptForSelection,
+		isGenerating,
+		isGeneratingPrompt,
+		localModelConfig,
+		novel,
+		prompt,
+		selectedReference,
+	]);
+
 	const handleGenerate = useCallback(async () => {
-		if (!configured || isGenerating || !prompt.trim()) return;
+		if (!configured || isGenerating || isGeneratingPrompt || !prompt.trim()) return;
 		const runId = ++runIdRef.current;
 		const parsedSeed = Number.parseInt(seedInput, 10);
 		const coverDims = resolveCoverDimensions(avatarConfig);
@@ -172,11 +266,13 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 				setStepProgress(null);
 			}
 		}
-	}, [avatarConfig, configured, isGenerating, negativePrompt, prompt, seedInput, selectedReference]);
+	}, [avatarConfig, configured, isGenerating, isGeneratingPrompt, negativePrompt, prompt, seedInput, selectedReference]);
 
 	const handleClose = useCallback(() => {
 		runIdRef.current += 1;
+		promptAbortRef.current?.abort();
 		setIsGenerating(false);
+		setIsGeneratingPrompt(false);
 		onClose();
 	}, [onClose]);
 
@@ -206,11 +302,11 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 					</Button>
 					{resultDataUrl ? (
 						<>
-							<Button variant="secondary" onClick={handleGenerate} disabled={isGenerating}>
+							<Button variant="secondary" onClick={handleGenerate} disabled={busy}>
 								<Icons.refresh size={14} />
 								<span>{isGenerating ? "生成中…" : "重新生成"}</span>
 							</Button>
-							<Button variant="primary" onClick={handleApply} disabled={isGenerating}>
+							<Button variant="primary" onClick={handleApply} disabled={busy}>
 								<Icons.check size={14} />
 								<span>使用这张封面</span>
 							</Button>
@@ -219,7 +315,7 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 						<Button
 							variant="primary"
 							onClick={handleGenerate}
-							disabled={!configured || isGenerating || !prompt.trim()}
+							disabled={!configured || busy || !prompt.trim()}
 						>
 							{isGenerating ? <Icons.loader2 size={14} className="animate-spin" /> : <Icons.sparkle size={14} />}
 							<span>{isGenerating ? "生成中…" : "开始生成"}</span>
@@ -272,7 +368,7 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 				<div className="avatar-gen-form">
 					{!configured && (
 						<div className="avatar-gen-alert">
-							请先在 设置 → 角色头像 中配置 {serviceLabel} 服务地址（当前为空）。
+							请先在 设置 → 角色头像 中完成 {serviceLabel} 服务配置（服务地址{avatarConfig.service === "nightmare" ? "与 API 令牌" : ""}不能为空）。
 						</div>
 					)}
 					<Field label="参考角色头像（可手动选择）" hint={referenceHint}>
@@ -284,8 +380,8 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 										<button
 											type="button"
 											className={`cover-ref-chip ${selectedReferenceId === null ? "cover-ref-chip--active" : ""}`}
-											onClick={() => setSelectedReferenceId(null)}
-											disabled={isGenerating}
+											onClick={() => selectReference(null)}
+											disabled={busy}
 											aria-pressed={selectedReferenceId === null}
 										>
 											不使用参考图
@@ -336,14 +432,30 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 					)}
 					<Field
 						label="正向提示词"
-						hint="已拼接封面风格、世界观概述/标签，并约定在封面上方排布小说名、下方排布作者名"
+						hint="已拼接封面风格、小说名称/作者/类别/世界观概述，仅选中参考角色时额外拼接该角色信息，并约定在封面上方排布小说名、下方排布作者名；可点击「AI 生成提示词」让 AI 结合以上信息重写为更精准的生图提示词"
 					>
+						<div className="cover-prompt-actions">
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={handleGeneratePrompt}
+								disabled={isGenerating || isGeneratingPrompt}
+								title={aiReady ? "让 AI 结合小说信息与参考角色生成更精准的生图提示词" : "请先在设置中配置AI模型"}
+							>
+								{isGeneratingPrompt ? (
+									<Icons.loader2 size={14} className="animate-spin" />
+								) : (
+									<Icons.sparkle size={14} />
+								)}
+								<span>{isGeneratingPrompt ? "AI 生成中…" : "AI 生成提示词"}</span>
+							</Button>
+						</div>
 						<Textarea
 							value={prompt}
 							onChange={(e) => setPrompt(e.target.value)}
 							rows={5}
 							placeholder="描述封面的场景、主体与氛围"
-							disabled={isGenerating}
+							disabled={isGenerating || isGeneratingPrompt}
 						/>
 					</Field>
 					<Field label="反向提示词" hint="已排除水印/Logo/乱码字符与错字，保留对封面文字排版的约束">
@@ -352,7 +464,7 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 							onChange={(e) => setNegativePrompt(e.target.value)}
 							rows={2}
 							placeholder="不希望出现的内容"
-							disabled={isGenerating}
+							disabled={busy}
 						/>
 					</Field>
 					<Field label="种子" hint="-1 表示每次随机，固定值可复现同一张图">
@@ -361,7 +473,7 @@ function CoverGenerateModalContent({ onClose, novel, characters = [], currentCov
 							min={-1}
 							value={seedInput}
 							onChange={(e) => setSeedInput(e.target.value)}
-							disabled={isGenerating}
+							disabled={busy}
 						/>
 					</Field>
 					{error && (

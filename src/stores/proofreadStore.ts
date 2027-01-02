@@ -57,6 +57,8 @@ interface ProofreadState {
 	skipAllErrors: (chapterId: number) => void;
 	clearResults: (chapterId: number) => void;
 	clearAllResults: () => void;
+	/** 应用重启后把上次异常退出残留的 checking 状态复位为 pending */
+	resetStaleCheckingStatuses: () => void;
 	setHighlightedParagraph: (index: number | null) => void;
 	setStartLine: (line: number | null) => void;
 	setApplyAnimation: (anim: ApplyAnimation | null) => void;
@@ -77,9 +79,30 @@ export function currentProofreadResultKey(chapterId: number): string {
 	return proofreadResultKey(useNovelStore.getState().currentNovelId, chapterId);
 }
 
-/** 获取章节结果副本，自动扩展数组长度 */
+/** 规范化章节结果：数组下标必须与 paragraphIndex 对齐，并按 paragraphIndex 去重（后者覆盖前者） */
+function normalizeChapterResults(list: ParagraphResult[]): ParagraphResult[] {
+	const byIndex = new Map<number, ParagraphResult>();
+	for (const item of list) {
+		if (!item || typeof item.paragraphIndex !== "number") continue;
+		byIndex.set(item.paragraphIndex, item);
+	}
+	if (byIndex.size === 0) return [];
+	const maxIndex = Math.max(...byIndex.keys());
+	const normalized: ParagraphResult[] = [];
+	for (let i = 0; i <= maxIndex; i++) {
+		const item = byIndex.get(i);
+		if (item) {
+			normalized.push({ ...item, paragraphIndex: i });
+		} else {
+			normalized.push({ paragraphIndex: i, originalText: "", errors: [], status: "pending" as const });
+		}
+	}
+	return normalized;
+}
+
+/** 获取章节结果副本（规范化后自动扩展数组长度） */
 function getChapterResults(results: Record<string, ParagraphResult[]>, key: string, paragraphIndex: number): ParagraphResult[] {
-	const arr = [...(results[key] ?? [])];
+	const arr = normalizeChapterResults(results[key] ?? []);
 	while (arr.length <= paragraphIndex) {
 		arr.push({ paragraphIndex: arr.length, originalText: "", errors: [], status: "pending" as const });
 	}
@@ -157,7 +180,8 @@ export const useProofreadStore = create<ProofreadState>()(
 				set((state) => ({
 					results: {
 						...state.results,
-						[proofreadResultKey(novelId ?? useNovelStore.getState().currentNovelId, chapterId)]: results,
+						[proofreadResultKey(novelId ?? useNovelStore.getState().currentNovelId, chapterId)]:
+							normalizeChapterResults(results),
 					},
 				})),
 
@@ -257,6 +281,26 @@ export const useProofreadStore = create<ProofreadState>()(
 
 			clearAllResults: () => set({ results: {} }),
 
+			resetStaleCheckingStatuses: () =>
+				set((state) => {
+					let changed = false;
+					const results: Record<string, ParagraphResult[]> = {};
+					for (const [key, list] of Object.entries(state.results)) {
+						const normalized = normalizeChapterResults(list);
+						const needsStructureFix =
+							list.length !== normalized.length ||
+							list.some((item, i) => !item || item.paragraphIndex !== i);
+						const next = normalized.map((r) =>
+							r.status === "checking" ? { ...r, status: "pending" as const } : r,
+						);
+						if (needsStructureFix || next.some((r, i) => r.status !== list[i]?.status)) {
+							changed = true;
+						}
+						results[key] = next;
+					}
+					return changed ? { results } : state;
+				}),
+
 			setHighlightedParagraph: (index) => set({ highlightedParagraph: index }),
 
 			setStartLine: (line) => set({ startLine: line }),
@@ -268,7 +312,8 @@ export const useProofreadStore = create<ProofreadState>()(
 				set((state) => {
 					const key = currentProofreadResultKey(chapterId);
 					const chapterResults = state.results[key] ?? [];
-					const updated = [...chapterResults];
+					if (!chapterResults.some((r) => r?.paragraphIndex === paragraphIndex)) return state;
+					const updated = getChapterResults(state.results, key, paragraphIndex);
 					const para = updated[paragraphIndex];
 					if (!para) return state;
 					updated[paragraphIndex] = {

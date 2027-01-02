@@ -1,5 +1,36 @@
 # Proof Reader Changelog
 
+## v0.28.1 (2027-01-02)
+
+### 新增
+
+- **头像 / 封面生成新增 Nightmare 服务商**：设置 → 角色头像新增 Nightmare 选项，默认地址 `http://127.0.0.1:8820`，需填写手机 Nightmare「设置 → 高级 → API」中的令牌；模型改为从 `GET /models` 动态读取的可选下拉项（自动过滤 Wan 视频模型，可手动刷新，并提供「自动选择」使用第一个可用图像模型）；服务地址支持直接粘贴完整 API 链接（如 `http://192.168.31.11:8820/models?token=xxx`），自动提取根地址并把 `token` 参数回填到令牌输入框。生成时先读取 `/models` 并过滤 Wan 视频模型，再提交 `/run`：有参考图走 `img2img`（携带参考图 base64 与去噪强度），否则走 `txt2img`；SDXL / SDXL Swap / Anima 固定画布模型自动将宽高换算为最近 `aspect`（1:1、3:4、2:3、16:9 等），其余模型直接传宽高；随后携带令牌下载 `results[].url` 图片。`avatar_http_request` 与 Web RPC 新增 `authorization` 参数以支持 `Authorization: Bearer` 认证，测试连接会校验令牌并统计已安装图像模型数量；网页版需在 Nightmare 中开启「允许浏览器页面」放行跨域请求（`types/index.ts`、`avatarConfigStore.ts`、`avatarGenerator.ts`、`AvatarSettingsSection.tsx`、`AvatarGenerateModal.tsx`、`CoverGenerateModal.tsx`、`avatar.css`、`avatar.rs`、`web/rpc.rs`、`avatarGenerator.test.ts`）。
+- **新增模型类型标签与统一能力档案**：Rust 模型元数据新增 `model_type`（`general` 通用 / `correction` 纠错专用），预置模型按实际用途标注，导入模型按文件名推断，本地模型配置支持按模型记录手动覆盖标签；前端新增 `modelProfile.ts` 统一解析模型档案（类型来源、提示格式、是否支持通用任务、是否允许自定义校对 Prompt、分块上限）。本地模型设置中外部模型与内置模型均新增「模型类型」选择与当前识别提示，导入模型列表展示类型徽章，校对工具条模型提示补充模型类型；纠错专用模型自动改用固定原生「文本纠错：\n原文」格式、忽略自定义校对 Prompt，并在角色扮演等通用功能中给出明确的不支持提示而不是返回异常内容（`model_manager.rs`、`types/index.ts`、`localModelStore.ts`、`modelProfile.ts`、`aiClient.ts`、`useAICheck.ts`、`LocalModelSettings.tsx`、`ProofreadPanel.tsx`、`modelProfile.test.ts`、`aiClient.test.ts`）。
+
+### 优化
+
+- **大事记事件配图改为标题+内容提示词并压缩参考图至 512px**：生成事件配图时提示词改为以「大事记标题 + 大事记内容」为核心（仍保留封面画风基底与竖版 3:4 构图约束）；选取到的角色参考图在提交前统一按比例压缩到长边 512px 的 JPEG data URL（不改动角色原图），降低图生图请求体积与耗时（`eventIllustration.ts`、`avatarGenerator.ts`、`eventIllustration.test.ts`）。
+- **大事记配图改为竖版 3:4 与左图右文卡片布局**：事件配图生成比例从横版 3:2 改为竖版 3:4（提示词、负面提示词、请求尺寸同步调整为 512×680，输出仍按 512px 长边压缩）；事件卡片标题栏下方改为左侧竖版配图（桌面 128px、移动端 104px）、右侧显示章节/时间等段信息与事件内容及角色标签；「生成/重新生成配图」「清除配图」与编辑、删除按钮统一移到底部操作栏（`eventIllustration.ts`、`NovelEventModal.tsx`、`event.css`、`eventIllustration.test.ts`）。
+- **大事记配图双写落盘到独立图片文件**：事件配图在保留事件 JSON 内 data URL 的同时，新增双写副本 `characters/<novelId>/大事记-<eventId>.<jpg|png|webp>`；保存/替换配图写入文件、清除配图或删除事件清理文件，批量重排不重复写入未变化图片，清空小说数据与清理失效小说时删除对应文件；手动「落盘到内置存储」同步所有事件配图并计入数量；封面/角色/事件图路径统一加入备份校验白名单；写入失败时提示「配图已保存到数据，但图片文件落盘失败」，页面隐藏/卸载前刷新待写队列（`characterImageStorage.ts`、`characterStore.ts`、`storeDiskRegistry.ts`、`appBackup.ts`、`NovelEventModal.tsx` 及对应测试）。
+- **修复事件配图几乎复刻角色参考图**：事件配图图生图此前未传去噪强度，沿用默认 `0.6`，且提示词含 portrait 描述，导致画面被角色头像强烈拉回人像/参考图；新增 `EVENT_IMAGE_REFERENCE_DENOISE = 0.9`，使用参考图时显式提高重绘强度，并将构图提示改为竖版全场景中远景、负面提示排除单人肖像/头像/面部特写，让事件图按场景重新生成同时保留人物特征（`eventIllustration.ts`、`eventIllustration.test.ts`）。
+- **多角色事件配图支持确认参考角色**：大事记涉及多个角色且存在可用角色图时，点击「生成配图」先弹出参考角色选择弹窗（展示候选角色头像与身份信息，可取消），确认后才发送生成请求；被选角色作为图生图参考图推送，其余涉及角色（含无可用图片的角色）自动以性别/年龄/外貌/身份文字描述补充进提示词协助生成；单选或全部无图时保持直接生成（`NovelEventModal.tsx`、`eventIllustration.ts`、`event.css`、`eventIllustration.test.ts`）。
+- **大事记配图支持预览确认保存、替换与清除**：生成完成不再直接写入事件，先弹出「确认保存事件配图」预览弹窗，可选择「保存并使用 / 保存并替换」「重新生成」或「放弃」；放弃时保留原配图（若有），重新生成期间禁用关闭弹窗避免状态错乱；已有配图的事件条目新增「清除配图」按钮与二次确认，确认后从事件中移除已保存配图且不可恢复；事件配图提示文案同步说明新流程（`NovelEventModal.tsx`、`event.css`）。
+- **封面生成新增 AI 优化提示词按钮**：正向提示词上方新增「AI 生成提示词」按钮，点击后由 AI 结合小说名称/作者/题材标签/世界观概述、封面画风基底、用户补充意图与选中参考角色信息，重新构思封面画面并生成更精准的英文生图提示词回填输入框（保留书名与作者署名排版约束）；系统提示词明确禁止逐句翻译，要求先提炼决定性画面定格再转化为镜头/光影/材质等视觉短语，创作调用使用 0.75 温度避免低温直译；默认拼接的提示词不再发给 AI，仅当用户手动修改提示词时才作为补充意图传入；系统提示词与用户提示词均明确约束书名、作者署名及「©作者：」格式必须逐字保留中文原文、严禁翻译/音译/改写，并在 AI 返回结果缺失原文时自动补回书名与作者原文排版约束作为兜底。支持云端 API 与本地模型路由，生成中禁用表单与图片生成，关闭弹窗自动中断请求（`aiClient.ts`、`CoverGenerateModal.tsx`、`avatar.css`、`aiClient.test.ts`、`CoverGenerateModal.test.tsx`）。
+- **封面参考图去噪强度提高至 0.95**：封面使用角色头像作参考时，`COVER_REF_DENOISE` 由 0.9 调整为 0.95，进一步加强场景与构图重绘、弱化对参考头像的复刻；ComfyUI / LocalDream / Nightmare 三个服务统一生效，界面提示同步显示 95%（`CoverGenerateModal.tsx`、`CoverGenerateModal.test.tsx`）。
+
+### 修复
+
+- **修复 Nightmare 渲染中返回 409 直接导致配图/头像/封面生成失败**：`POST /run` 收到 409（`already rendering (api)` / 手机端正在渲染）时不再立即报错，而是先尝试接上已有生成：本应用有同参数生成进行中或刚完成时直接复用其结果、不重复提交；本应用有其他生成进行中时等待其结束再重新提交；无本应用任务占用时轮询 `GET /info` 的 `busy` 状态（等待期间持续提示已等待秒数），空闲后自动重试本次 `/run` 并下载结果，整体仍受 Nightmare 超时上限约束（`avatarGenerator.ts`、`avatarGenerator.test.ts`）。
+- **修复封面提示词携带未选中角色信息**：此前只要世界观概述中提及多个角色，生成封面时提示词会把所有提及角色都拼接进去，且改选参考角色或不使用参考图时提示词不会同步更新。现改为未选择参考角色时提示词只包含小说名称、作者、类别（标签）与世界观概述信息，不携带任何角色描述；选择角色后额外携带且仅携带该选中角色的姓名、性别与档案特征（外貌/年龄/身份），切换或取消参考角色时只替换/移除提示词中的角色片段，保留用户对提示词其余内容的手动编辑（`avatarGenerator.ts`、`CoverGenerateModal.tsx`、`avatarGenerator.test.ts`、`CoverGenerateModal.test.tsx`）。
+- **修复内置纠错模型（chinese-text-correction 等）校对大面积报「网络错误 / AI 返回内容无法解析」**：此类微调模型训练格式为单轮 user「文本纠错：\n原文」且不带 system 指令，此前被统一塞入通用系统提示词导致模型直接结束生成或输出异常；现按模型家族（`family === "correction"` 或模型标识匹配）自动切换为原生「文本纠错：\n原文」单轮消息，不再在 `callBuiltinChat` 内覆盖上层提示词，通用内置模型（如 Qwen3-14B）保持原有纠错指令（`useAICheck.ts`、`aiClient.ts`）（[#2](https://github.com/HegeKen/novel-proofreader/issues/2)）。
+- **修复主界面工具条在本地内置/本地服务模式下显示「未配置模型」**：校对工具条模型标签改为按当前模型来源展示，内置模型显示已加载模型名称、本地服务显示外部模型与服务地址，云端模式才读取 `aiConfig.model`；本地模式下不再误触发云端谷时提示（`ProofreadPanel.tsx`）（[#2](https://github.com/HegeKen/novel-proofreader/issues/2)）。
+- **修复本地推理忽略自定义校对 Prompt**：单段落校对在本地内置/本地服务模式下，若用户将校对 Prompt 改为非默认值则优先使用自定义 Prompt，未自定义时继续使用本地简化 Prompt；内置通用模型的自定义 Prompt 直接按原消息发送，不再被内置纠错模板覆盖（`useAICheck.ts`、`aiClient.ts`）（[#2](https://github.com/HegeKen/novel-proofreader/issues/2)）。
+- **修复日志持续告警「Not in Tauri environment」**：`fileExport` 与 `characterConfigStorage` 的 Tauri 环境判断改用 Tauri 2 的 `__TAURI_INTERNALS__` 检测，避免桌面端误判为非 Tauri 环境跳过小说目录初始化（`fileExport.ts`、`characterConfigStorage.ts`）（[#2](https://github.com/HegeKen/novel-proofreader/issues/2)）。
+- **修复强制退出后校对段落永久卡在「检测中」且重新开始丢进度**：应用启动恢复数据后统一将残留 `checking` 状态复位为 `pending`；修复取消/中断时重置检测中状态误用章节裸 ID 导致结果键（`小说ID:章节ID`）不匹配的问题；点击「开始校对」时按当前章节已有结果从首个未完成段落续校，并在续校时保留已完成段落的错误结果，不再整章重跑或丢失已检出的错误（`proofreadStore.ts`、`App.tsx`、`useAICheck.ts`、`ProofreadPanel.tsx`）（[#2](https://github.com/HegeKen/novel-proofreader/issues/2)）。
+- **修复校对进度可能超过 100% 与问题计数和显示段落不一致**：此前进度把空行占位结果计入「已检测」，导致 18 个非空段落显示为「已检测 37/18 206%」，问题总数也会统计到未显示的占位/重复结果；现进度与问题数统一按实际显示的非空段落统计。同时规范化校对结果存储：数组下标与 `paragraphIndex` 强制对齐并按段落去重（后者覆盖前者），应用启动清理时修复历史错位/重复数据，更新结果不再因压缩数组下标与原始段落索引不一致产生重复条目（`ProofreadPanel.tsx`、`proofreadStore.ts`、`proofreadStore.test.ts`）（[#2](https://github.com/HegeKen/novel-proofreader/issues/2)）。
+- **修复内置推理引擎多字节字符解码丢 token 问题**：生成循环此前遇到非完整 UTF-8 字节回退 token 时直接 `continue` 跳过，既不输出也不调用 `ctx.decode` 推进 KV 缓存，导致后续 logits 过期、输出乱码或空内容；现改为缓存不完整字节等待后续 token 拼接，并保证每个采样 token 都推进解码（`src-tauri/src/llm/engine.rs`）（[#2](https://github.com/HegeKen/novel-proofreader/issues/2)）。
+- **优化内置纠错模型长段落推理稳定性**：Rust 原生采样器增加轻微重复惩罚（`penalties` 128 / 1.08）抑制 1.5B 纠错模型在长文本上复读死循环；前端对纠错模型超过 220 字的段落按句末标点分块逐段推理后拼接，单块空输出自动重试一次、仍为空则保留原文，避免截断或整段被判解析失败（`src-tauri/src/llm/engine.rs`、`src/utils/aiClient.ts`、`src/utils/__tests__/aiClient.test.ts`）（[#2](https://github.com/HegeKen/novel-proofreader/issues/2)）。
+
 ## v0.28.0 (2026-12-28)
 
 ### 新增

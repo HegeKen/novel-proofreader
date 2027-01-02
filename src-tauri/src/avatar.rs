@@ -30,6 +30,7 @@ pub async fn avatar_http_request(
     body_base64: Option<String>,
     content_type: Option<String>,
     timeout_secs: Option<u64>,
+    authorization: Option<String>,
 ) -> Result<AvatarHttpResponse, String> {
     let url = url.trim().to_string();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -49,6 +50,14 @@ pub async fn avatar_http_request(
         "POST" => client.post(&url),
         other => return Err(format!("不支持的请求方法: {}", other)),
     };
+    if let Some(auth) = authorization
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        // 例如 Nightmare 本地 API 的 `Authorization: Bearer <token>`
+        request = request.header(reqwest::header::AUTHORIZATION, auth);
+    }
     if let Some(raw) = body_base64.filter(|b| !b.trim().is_empty()) {
         // 原始字节请求体（如 ComfyUI 上传参考图的 multipart/form-data）
         let bytes = BASE64

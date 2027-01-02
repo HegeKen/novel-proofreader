@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	isCharacterCoverDocumentPath,
+	isCharacterEventImageDocumentPath,
 	isCharacterImageDocumentPath,
 	parseAppBackupData,
 	replaceBackupLocalStorage,
@@ -61,6 +62,23 @@ describe("parseAppBackupData", () => {
 		expect(isCharacterImageDocumentPath("characters/novel-1/林雪-当前头像.png")).toBe(true);
 		expect(isCharacterImageDocumentPath("characters/novel-1/其他文件.jpg")).toBe(false);
 		expect(isCharacterCoverDocumentPath(coverPath)).toBe(true);
+	});
+
+	it("接受事件配图独立文件备份，并拒绝非法事件文件名", () => {
+		const backup = validBackup();
+		const eventImagePath = "characters/novel-1/大事记-evt-1.jpg";
+		backup.documents[eventImagePath] = "AAAA";
+		const parsed = parseAppBackupData(JSON.stringify(backup));
+		expect(parsed.documents[eventImagePath]).toBe("AAAA");
+		expect(isCharacterEventImageDocumentPath(eventImagePath)).toBe(true);
+		expect(isCharacterEventImageDocumentPath("characters/novel-1/大事记-.jpg")).toBe(false);
+		expect(isCharacterEventImageDocumentPath("characters/../大事记-evt-1.jpg")).toBe(false);
+		expect(isCharacterEventImageDocumentPath("characters/novel-1/大事记-evt-1.txt")).toBe(false);
+		expect(isCharacterEventImageDocumentPath("characters/novel-1/其他-照片.jpg")).toBe(false);
+
+		const badBackup = validBackup();
+		badBackup.documents["characters/evil/大事记-bad/../../x.jpg"] = "AAAA";
+		expect(() => parseAppBackupData(JSON.stringify(badBackup))).toThrow();
 	});
 
 	it("兼容旧版按小说与角色分类保存的图片备份", () => {

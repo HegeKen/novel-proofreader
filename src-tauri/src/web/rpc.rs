@@ -228,6 +228,7 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
                 .get("timeoutSecs")
                 .or_else(|| args.get("timeout_secs"))
                 .and_then(|v| v.as_u64());
+            let authorization = opt_string(args, &["authorization"]);
             let result = avatar::avatar_http_request(
                 method,
                 url,
@@ -235,6 +236,7 @@ async fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
                 body_base64,
                 content_type,
                 timeout_secs,
+                authorization,
             )
             .await?;
             json_value(result)

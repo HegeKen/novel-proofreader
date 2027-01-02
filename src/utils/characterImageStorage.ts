@@ -39,6 +39,13 @@ export function getNovelCoverImagePath(novelId: string, extension: string): stri
 	return `characters/${encodeNovelIdSegment(novelId)}/封面.${extension}`;
 }
 
+/** 事件配图文件名前缀：characters/<novelId>/大事记-<eventId>.<扩展名> */
+export const EVENT_IMAGE_FILE_PREFIX = "大事记-";
+
+export function getEventImagePath(novelId: string, eventId: string, extension: string): string {
+	return `characters/${encodeNovelIdSegment(novelId)}/${EVENT_IMAGE_FILE_PREFIX}${sanitizeNovelFilename(eventId)}.${extension}`;
+}
+
 /** 将生成的小说封面同步保存为应用 Documents 内的图片文件 */
 export async function persistGeneratedNovelCover(novelId: string, dataUrl: string): Promise<void> {
 	if (getBuildTarget() === "web" || !novelId.trim()) return;
@@ -102,6 +109,61 @@ async function writeCharacterImage(
 		);
 	} catch (error) {
 		logger.warn("[characterImageStorage]", `保存角色图片失败: ${characterName}/${kind}`, error);
+	}
+}
+
+/** 将事件配图同步保存为独立图片文件副本（事件数据中仍保留 data URL，双写兼容） */
+export async function persistEventImage(
+	novelId: string,
+	eventId: string,
+	dataUrl: string,
+): Promise<boolean> {
+	if (getBuildTarget() === "web") return true;
+	const safeNovelId = novelId.trim();
+	const rawEventId = eventId.trim();
+	if (!safeNovelId || !rawEventId) return false;
+	const decoded = decodeImageDataUrl(dataUrl);
+	if (!decoded) {
+		logger.warn("[characterImageStorage]", `事件配图格式无效，跳过保存: ${rawEventId}`);
+		return false;
+	}
+	const novelDir = `characters/${encodeNovelIdSegment(safeNovelId)}`;
+	try {
+		if (!(await exists(novelDir, DOCUMENT_OPTIONS))) {
+			await mkdir(novelDir, { ...DOCUMENT_OPTIONS, recursive: true });
+		}
+		for (const extension of ["jpg", "png", "webp"] as const) {
+			if (extension === decoded.extension) continue;
+			const oldPath = getEventImagePath(safeNovelId, rawEventId, extension);
+			if (await exists(oldPath, DOCUMENT_OPTIONS)) await remove(oldPath, DOCUMENT_OPTIONS);
+		}
+		await writeFile(
+			getEventImagePath(safeNovelId, rawEventId, decoded.extension),
+			decoded.bytes,
+			DOCUMENT_OPTIONS,
+		);
+		return true;
+	} catch (error) {
+		logger.warn("[characterImageStorage]", `保存事件配图失败: ${rawEventId}`, error);
+		return false;
+	}
+}
+
+/** 清除或删除事件时移除对应的事件配图文件 */
+export async function removeEventImage(novelId: string, eventId: string): Promise<boolean> {
+	if (getBuildTarget() === "web") return true;
+	const safeNovelId = novelId.trim();
+	const rawEventId = eventId.trim();
+	if (!safeNovelId || !rawEventId) return false;
+	try {
+		for (const extension of ["jpg", "png", "webp"] as const) {
+			const path = getEventImagePath(safeNovelId, rawEventId, extension);
+			if (await exists(path, DOCUMENT_OPTIONS)) await remove(path, DOCUMENT_OPTIONS);
+		}
+		return true;
+	} catch (error) {
+		logger.warn("[characterImageStorage]", `删除事件配图失败: ${rawEventId}`, error);
+		return false;
 	}
 }
 

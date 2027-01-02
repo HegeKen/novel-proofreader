@@ -5,9 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	CHARACTER_IMAGE_FILE_NAMES,
 	getCharacterImagePath,
+	getEventImagePath,
 	getNovelCoverImagePath,
 	persistCharacterImages,
+	persistEventImage,
 	removeCharacterImageFiles,
+	removeEventImage,
 	removeLegacyCharacterImageDir,
 } from "../characterImageStorage";
 
@@ -85,6 +88,51 @@ describe("角色图片文件存储", () => {
 		await removeCharacterImageFiles("novel-1", "林雪");
 		expect(fsMocks.remove).toHaveBeenCalledWith("characters/novel-1/林雪-当前头像.jpg", { baseDir: 6 });
 		expect(fsMocks.remove).toHaveBeenCalledWith("characters/novel-1/林雪-三视图.webp", { baseDir: 6 });
+	});
+
+	it("按 novelId 与事件 ID 生成事件配图路径并清理非法字符", () => {
+		expect(getEventImagePath("novel-1", "evt-abc", "jpg"))
+			.toBe("characters/novel-1/大事记-evt-abc.jpg");
+		expect(getEventImagePath("novel:1", "evt/../x", "png"))
+			.toBe("characters/novel%3A1/大事记-evt_._x.png");
+	});
+
+	it("事件配图双写为独立图片文件，并清理旧扩展名副本", async () => {
+		fsMocks.exists.mockResolvedValue(false);
+		const ok = await persistEventImage("novel-1", "evt-abc", image("event"));
+		expect(ok).toBe(true);
+		expect(fsMocks.mkdir).toHaveBeenCalledWith("characters/novel-1", {
+			baseDir: 6,
+			recursive: true,
+		});
+		const writeCall = fsMocks.writeFile.mock.calls.find(
+			([path]) => path === "characters/novel-1/大事记-evt-abc.jpg",
+		);
+		expect(writeCall).toBeTruthy();
+		expect(new TextDecoder().decode(writeCall?.[1] as Uint8Array)).toBe("event");
+
+		vi.clearAllMocks();
+		fsMocks.exists.mockResolvedValue(true);
+		await persistEventImage("novel-1", "evt-abc", `data:image/png;base64,${btoa("png")}`);
+		expect(fsMocks.remove).toHaveBeenCalledWith("characters/novel-1/大事记-evt-abc.jpg", { baseDir: 6 });
+		expect(fsMocks.remove).toHaveBeenCalledWith("characters/novel-1/大事记-evt-abc.webp", { baseDir: 6 });
+		expect(fsMocks.writeFile).toHaveBeenCalledWith(
+			"characters/novel-1/大事记-evt-abc.png",
+			expect.any(Uint8Array),
+			{ baseDir: 6 },
+		);
+	});
+
+	it("清除事件配图时删除全部扩展名文件，写入失败返回 false", async () => {
+		fsMocks.exists.mockResolvedValue(true);
+		await expect(removeEventImage("novel-1", "evt-abc")).resolves.toBe(true);
+		expect(fsMocks.remove).toHaveBeenCalledWith("characters/novel-1/大事记-evt-abc.jpg", { baseDir: 6 });
+		expect(fsMocks.remove).toHaveBeenCalledWith("characters/novel-1/大事记-evt-abc.png", { baseDir: 6 });
+		expect(fsMocks.remove).toHaveBeenCalledWith("characters/novel-1/大事记-evt-abc.webp", { baseDir: 6 });
+
+		fsMocks.writeFile.mockRejectedValueOnce(new Error("disk full"));
+		await expect(persistEventImage("novel-1", "evt-abc", image("event"))).resolves.toBe(false);
+		await expect(persistEventImage("novel-1", "evt-abc", "not-a-data-url")).resolves.toBe(false);
 	});
 
 	it("手动落盘时清理旧版按小说名分目录的照片残留", async () => {

@@ -1,5 +1,5 @@
 // ============================================================
-// 角色头像生成 — 对接远程 ComfyUI 与 LocalDream HTTP API
+// 角色头像生成 — 对接远程 ComfyUI / LocalDream / Nightmare HTTP API
 // 协议编排在前端，桌面/移动端网络请求经 Rust 代理绕过 CORS
 // ============================================================
 import { invoke } from "@tauri-apps/api/core";
@@ -8,13 +8,23 @@ import { getBuildTarget } from "../lib/backend/runtime";
 import { detectImageDimensions } from "./avatarImport";
 import { logger } from "./logger";
 
-/** 两种服务的默认地址 */
+/** 各服务的默认地址 */
 export const DEFAULT_COMFYUI_ENDPOINT = "http://127.0.0.1:8188";
 export const DEFAULT_LOCAL_DREAM_ENDPOINT = "http://127.0.0.1:8081";
+export const DEFAULT_NIGHTMARE_ENDPOINT = "http://127.0.0.1:8820";
 
 /** 按服务类型取默认地址 */
 export function getDefaultAvatarEndpoint(service: AvatarServiceType): string {
-	return service === "localdream" ? DEFAULT_LOCAL_DREAM_ENDPOINT : DEFAULT_COMFYUI_ENDPOINT;
+	if (service === "localdream") return DEFAULT_LOCAL_DREAM_ENDPOINT;
+	if (service === "nightmare") return DEFAULT_NIGHTMARE_ENDPOINT;
+	return DEFAULT_COMFYUI_ENDPOINT;
+}
+
+/** 服务展示名称 */
+export function getAvatarServiceLabel(service: AvatarServiceType): string {
+	if (service === "localdream") return "LocalDream";
+	if (service === "nightmare") return "Nightmare";
+	return "ComfyUI";
 }
 
 /**
@@ -27,7 +37,10 @@ export function resolveEndpointForServiceChange(
 ): string | null {
 	const current = normalizeAvatarEndpoint(currentEndpoint);
 	const isDefault =
-		!current || current === DEFAULT_COMFYUI_ENDPOINT || current === DEFAULT_LOCAL_DREAM_ENDPOINT;
+		!current ||
+		current === DEFAULT_COMFYUI_ENDPOINT ||
+		current === DEFAULT_LOCAL_DREAM_ENDPOINT ||
+		current === DEFAULT_NIGHTMARE_ENDPOINT;
 	return isDefault ? getDefaultAvatarEndpoint(nextService) : null;
 }
 
@@ -196,7 +209,7 @@ export interface ComfyWorkflowParams {
 export interface ImageGenerateRequest extends ComfyWorkflowParams {
 	/** LocalDream SDXL NPU 模式宽高比 */
 	aspectRatio?: string;
-	/** 图生图参考图 data URL，提供后 ComfyUI / LocalDream 均切换为图生图 */
+	/** 图生图参考图 data URL，提供后各服务均切换为图生图 */
 	referenceImageDataUrl?: string;
 	/** 图生图去噪强度（0-1），默认 DEFAULT_IMG2IMG_DENOISE */
 	denoiseStrength?: number;
@@ -328,7 +341,19 @@ const AVATAR_MAX_SIDE = 384;
 const COMFY_POLL_INTERVAL_MS = 1000;
 const COMFY_TIMEOUT_MS = 5 * 60 * 1000;
 const LOCAL_DREAM_TIMEOUT_SECS = 600;
+/** Nightmare 在手机端推理（含模型首次加载）耗时可达数分钟到二十分钟 */
+const NIGHTMARE_TIMEOUT_SECS = 1200;
+/** Nightmare 收到 409 占用后轮询 /info 等待空闲的间隔 */
+const NIGHTMARE_BUSY_POLL_INTERVAL_MS = 1500;
+/** 查询 /info 忙碌状态的单次超时 */
+const NIGHTMARE_BUSY_INFO_TIMEOUT_SECS = 15;
+/** 已结束的 Nightmare 生成记录保留时长：并发或重试请求可接上刚完成的结果 */
+const NIGHTMARE_RUN_RECORD_TTL_MS = 15_000;
 const DEFAULT_TIMEOUT_SECS = 120;
+/** Nightmare 固定画布模型（SDXL / SDXL Swap / Anima）通过 aspect 控制画幅 */
+const NIGHTMARE_FIXED_CANVAS_FAMILIES = new Set(["SDXL", "SDXL_SWAP", "ANIMA"]);
+/** Nightmare 固定画布模型支持的宽高比选项 */
+const NIGHTMARE_ASPECTS = ["1:1", "9:7", "7:9", "4:3", "3:4", "3:2", "2:3", "5:3", "3:5", "16:9", "9:16"];
 /** LocalDream 图生图参考图长边上限：交付前临时压缩为 512px 低画质 JPEG，降低请求体与推理内存（不影响原头像） */
 export const LOCAL_DREAM_REFERENCE_MAX_SIDE = 512;
 const LOCAL_DREAM_REFERENCE_JPEG_QUALITY = 0.5;
@@ -341,9 +366,11 @@ export function normalizeAvatarEndpoint(raw: string): string {
 	return endpoint.replace(/\/+$/, "");
 }
 
-/** 服务地址是否已填写 */
+/** 服务配置是否完整（Nightmare 还需要 API 令牌，令牌可来自输入框或粘贴链接中的 ?token=） */
 export function isAvatarServiceConfigured(config: AvatarConfig): boolean {
-	return !!normalizeAvatarEndpoint(config.endpoint);
+	if (!normalizeAvatarEndpoint(config.endpoint)) return false;
+	if (config.service === "nightmare") return !!resolveNightmareToken(config);
+	return true;
 }
 
 /** 获取画面类型定义，未知值回退为头像 */
@@ -494,9 +521,63 @@ const COVER_GENDER_PERSON: Record<string, string> = {
 	other: "person",
 };
 
+/** 封面构图描述：同时作为角色描述片段的定位锚点 */
+const COVER_COMPOSITION_TEXT =
+	"vertical 2:3 book cover composition, strong central focal subject, foreground and background depth layering, atmospheric perspective";
+const COVER_CHARACTER_SECTION_LEAD = "characters in the cover — ";
+
+/** 拼接封面提示词中的角色描述片段：仅包含传入的选中角色，角色缺少姓名与档案特征时返回空字符串 */
+export function buildCoverCharacterSection(characters: CharacterInfo[]): string {
+	const characterParts = characters
+		.map((c) => {
+			const name = c.name?.trim();
+			const person = COVER_GENDER_PERSON[c.gender] ?? "person";
+			const traits = [c.age, c.appearance, c.identity].map((v) => v?.trim()).filter(Boolean);
+			if (!name && traits.length === 0) return "";
+			const base = name ? `${person} (${name})` : person;
+			return traits.length > 0 ? `${base}: ${traits.join(", ")}` : base;
+		})
+		.filter(Boolean);
+	return characterParts.length > 0 ? `${COVER_CHARACTER_SECTION_LEAD}${characterParts.join("; ")}` : "";
+}
+
+/**
+ * 将正向提示词中的角色描述片段替换为指定角色（仅保留选中角色）；
+ * 未选中角色时移除角色片段，提示词其余内容（含用户手动编辑）保持不变。
+ */
+export function replaceCoverPromptCharacters(prompt: string, characters: CharacterInfo[]): string {
+	const section = buildCoverCharacterSection(characters);
+	const leadIndex = prompt.indexOf(COVER_CHARACTER_SECTION_LEAD);
+	if (leadIndex !== -1) {
+		const compositionIndex = prompt.indexOf(COVER_COMPOSITION_TEXT, leadIndex);
+		// 角色片段由 ", " 与前后内容连接
+		let start = leadIndex;
+		if (prompt.slice(Math.max(0, start - 2), start) === ", ") start -= 2;
+		else if (start > 0 && prompt[start - 1] === ",") start -= 1;
+		const end =
+			compositionIndex === -1
+				? prompt.length
+				: prompt.slice(compositionIndex - 2, compositionIndex) === ", "
+					? compositionIndex - 2
+					: compositionIndex;
+		const before = prompt.slice(0, start);
+		const after = prompt.slice(end);
+		if (!section) {
+			return before.endsWith(", ") && after.startsWith(", ") ? before + after.slice(2) : before + after;
+		}
+		return `${before}, ${section}${after}`;
+	}
+	if (!section) return prompt;
+	const compositionIndex = prompt.indexOf(COVER_COMPOSITION_TEXT);
+	if (compositionIndex !== -1) {
+		return `${prompt.slice(0, compositionIndex)}${section}, ${prompt.slice(compositionIndex)}`;
+	}
+	return prompt.trim() ? `${prompt}, ${section}` : section;
+}
+
 /**
  * 根据小说信息拼接封面提示词：
- * 分层组织为「画风基底 → 题材视觉 → 世界观概述场景主体 → 提及角色 → 构图 → 文字排版」，
+ * 分层组织为「画风基底 → 题材视觉 → 世界观概述场景主体 → 选中角色 → 构图 → 文字排版」，
  * 以世界观概述为主、标签补充题材并映射为英文视觉关键词，
  * 约定在封面上/下方留出干净区域排版小说名与作者名，全量拼接发送不做长度裁剪。
  */
@@ -504,7 +585,7 @@ export function buildCoverPrompt(
 	novel: CoverPromptSource,
 	stylePrompt: string,
 	negativePrompt: string,
-	mentionedCharacters: CharacterInfo[] = [],
+	selectedCharacters: CharacterInfo[] = [],
 ): { prompt: string; negativePrompt: string } {
 	const worldOverview = (novel.worldOverview ?? "").trim().slice(0, 320);
 	const tags = (novel.tags ?? []).map((tag) => tag.trim()).filter(Boolean);
@@ -523,22 +604,12 @@ export function buildCoverPrompt(
 	if (subject) parts.push(subject);
 	if (worldOverview && tags.length > 0) parts.push(`themes: ${tags.join(", ")}`);
 
-	// 3.1) 世界观概述中提及的角色：与参考头像图中的人物外观保持一致
-	const characterParts = mentionedCharacters
-		.map((c) => {
-			const person = COVER_GENDER_PERSON[c.gender] ?? "person";
-			const traits = [c.age, c.appearance, c.identity].map((v) => v?.trim()).filter(Boolean);
-			return traits.length > 0 ? `${person} (${c.name.trim()}): ${traits.join(", ")}` : "";
-		})
-		.filter(Boolean);
-	if (characterParts.length > 0) {
-		parts.push(`characters in the cover — ${characterParts.join("; ")}`);
-	}
+	// 3.1) 仅拼接选中的参考角色：与参考头像图中的人物外观保持一致；未选角色时不携带角色信息
+	const characterSection = buildCoverCharacterSection(selectedCharacters);
+	if (characterSection) parts.push(characterSection);
 
 	// 4) 构图：竖版 2:3、主体居中、前后景层次与大气透视
-	parts.push(
-		"vertical 2:3 book cover composition, strong central focal subject, foreground and background depth layering, atmospheric perspective",
-	);
+	parts.push(COVER_COMPOSITION_TEXT);
 
 	// 5) 文字排版：上方排小说名、下方排作者名，强调留出干净区域并避免画面主体遮挡文字
 	if (name) {
@@ -810,6 +881,104 @@ export function buildComfyWorkflow(
 	};
 }
 
+/** Nightmare /models 返回的模型条目 */
+export interface NightmareModel {
+	id: string;
+	label?: string;
+	family?: string;
+	dit?: boolean;
+	native?: string;
+	steps?: number;
+	cfg?: number;
+	scheduler?: string;
+	features?: string[];
+}
+
+/** 规范化 Nightmare API 令牌：去除空白与误粘贴的 "Bearer " 前缀 */
+function normalizeNightmareToken(raw: string | undefined): string {
+	return (raw ?? "").trim().replace(/^bearer\s+/i, "").trim();
+}
+
+/**
+ * 解析 Nightmare 服务地址：允许粘贴完整 API 链接
+ * （如 http://192.168.31.11:8820/modules?token=xxx 或 /models?token=xxx），
+ * 统一提取根地址（协议 + 主机 + 端口）与链接中的查询令牌
+ */
+export function parseNightmareEndpoint(raw: string | undefined): { endpoint: string; token: string } {
+	const normalized = normalizeAvatarEndpoint(raw ?? "");
+	if (!normalized) return { endpoint: "", token: "" };
+	try {
+		const url = new URL(normalized);
+		const token = (url.searchParams.get("token") ?? "").trim();
+		return { endpoint: `${url.protocol}//${url.host}`, token };
+	} catch {
+		return { endpoint: normalized, token: "" };
+	}
+}
+
+/** 解析 Nightmare 令牌：优先使用输入框令牌，其次使用服务地址链接中的 ?token= */
+function resolveNightmareToken(config: Pick<AvatarConfig, "endpoint" | "nightmareToken">): string {
+	const explicit = normalizeNightmareToken(config.nightmareToken);
+	if (explicit) return explicit;
+	return normalizeNightmareToken(parseNightmareEndpoint(config.endpoint).token);
+}
+
+/** Nightmare 固定画布模型最近宽高比（按对数比例距离，与 Nightmare 的 A1111 接口一致） */
+export function nearestNightmareAspect(width: number, height: number): string {
+	const want = Math.log(Math.max(1, width) / Math.max(1, height));
+	const ratioOf = (aspect: string) => {
+		const [w, h] = aspect.split(":").map(Number);
+		return w / Math.max(1, h);
+	};
+	return NIGHTMARE_ASPECTS.reduce((best, item) =>
+		Math.abs(Math.log(ratioOf(item)) - want) < Math.abs(Math.log(ratioOf(best)) - want) ? item : best,
+	);
+}
+
+/** 获取 Nightmare 已安装的模型列表（需要令牌） */
+async function fetchNightmareModels(endpoint: string, token: string): Promise<NightmareModel[]> {
+	const base = parseNightmareEndpoint(endpoint).endpoint;
+	const res = await avatarHttpRequest(
+		"GET",
+		`${base}/models`,
+		undefined,
+		15,
+		undefined,
+		`Bearer ${token}`,
+	);
+	if (!res.ok) throw new Error(`Nightmare 返回 HTTP ${res.status}：${extractErrorDetail(res.text)}`);
+	const data = asRecord(parseJsonSafe(res.text));
+	const rawModels = Array.isArray(data?.models) ? data.models : [];
+	return rawModels
+		.map((item) => asRecord(item))
+		.filter((item): item is Record<string, unknown> => !!item && typeof item.id === "string" && !!item.id.trim())
+		.map((item) => ({
+			id: (item.id as string).trim(),
+			label: typeof item.label === "string" ? item.label : undefined,
+			family: typeof item.family === "string" ? item.family : undefined,
+			dit: typeof item.dit === "boolean" ? item.dit : undefined,
+			native: typeof item.native === "string" ? item.native : undefined,
+			steps: typeof item.steps === "number" ? item.steps : undefined,
+			cfg: typeof item.cfg === "number" ? item.cfg : undefined,
+			scheduler: typeof item.scheduler === "string" ? item.scheduler : undefined,
+			features: Array.isArray(item.features)
+				? item.features.filter((feature): feature is string => typeof feature === "string")
+				: undefined,
+		}));
+}
+
+/** 列出 Nightmare 已安装的图像模型（供设置页下拉选择，自动规范化地址与令牌并过滤视频模型） */
+export async function listNightmareModels(
+	config: Pick<AvatarConfig, "endpoint" | "nightmareToken">,
+): Promise<NightmareModel[]> {
+	const { endpoint } = parseNightmareEndpoint(config.endpoint);
+	if (!endpoint) throw new Error("请先填写服务地址");
+	const token = resolveNightmareToken(config);
+	if (!token) throw new Error("请先填写 Nightmare API 令牌");
+	const models = await fetchNightmareModels(endpoint, token);
+	return models.filter((item) => item.family?.toUpperCase() !== "WAN");
+}
+
 /** 测试头像服务连通性，返回可展示的成功信息 */
 export async function testAvatarService(config: AvatarConfig): Promise<string> {
 	const endpoint = normalizeAvatarEndpoint(config.endpoint);
@@ -819,6 +988,13 @@ export async function testAvatarService(config: AvatarConfig): Promise<string> {
 		if (!res.ok) throw new Error(`ComfyUI 返回 HTTP ${res.status}：${extractErrorDetail(res.text)}`);
 		const checkpoints = await fetchComfyCheckpoints(endpoint).catch(() => []);
 		return checkpoints.length > 0 ? `连接成功，检测到 ${checkpoints.length} 个模型` : "连接成功";
+	}
+	if (config.service === "nightmare") {
+		const token = resolveNightmareToken(config);
+		if (!token) throw new Error("请先填写 Nightmare API 令牌");
+		const models = await fetchNightmareModels(endpoint, token);
+		const imageModels = models.filter((item) => item.family?.toUpperCase() !== "WAN");
+		return imageModels.length > 0 ? `连接成功，检测到 ${imageModels.length} 个模型` : "连接成功";
 	}
 	const res = await avatarHttpRequest("POST", `${endpoint}/tokenize`, { prompt: "test" }, 10);
 	if (!res.ok) throw new Error(`LocalDream 返回 HTTP ${res.status}：${extractErrorDetail(res.text)}`);
@@ -854,7 +1030,7 @@ export async function generateAvatar(
 	);
 }
 
-/** 通用图片生成：按配置选择 ComfyUI 或 LocalDream，头像与封面共用 */
+/** 通用图片生成：按配置选择 ComfyUI / LocalDream / Nightmare，头像与封面共用 */
 export async function generateImage(
 	config: AvatarConfig,
 	request: ImageGenerateRequest,
@@ -874,7 +1050,10 @@ export async function generateImage(
 	if (config.service === "comfyui") {
 		return generateWithComfyUI(config, endpoint, request, onProgress);
 	}
-	return generateWithLocalDream(config, endpoint, request, onProgress);
+	if (config.service === "localdream") {
+		return generateWithLocalDream(config, endpoint, request, onProgress);
+	}
+	return generateWithNightmare(config, endpoint, request, onProgress);
 }
 
 async function generateWithComfyUI(
@@ -976,9 +1155,11 @@ async function generateWithComfyUI(
 	return { dataUrl, seed };
 }
 
-/** LocalDream 图生图参考图处理结果 */
+/** 图生图参考图处理结果（LocalDream / 事件配图等） */
 export interface LocalDreamReferenceImage {
 	bytes: Uint8Array;
+	/** 压缩后的 JPEG data URL；压缩失败时回退原 data URL */
+	dataUrl: string;
 	/** 源图/输出图尺寸（无法识别时为 0） */
 	width: number;
 	height: number;
@@ -987,7 +1168,7 @@ export interface LocalDreamReferenceImage {
 }
 
 /**
- * 为 LocalDream 准备图生图参考图：
+ * 准备图生图参考图（LocalDream 及事件配图）：
  * 交付前临时按比例压缩到长边不超过 maxSide 并重编码为低画质 JPEG；
  * 只影响本次请求体，不会改动角色原头像；解码失败时回退原始字节。
  */
@@ -1018,11 +1199,19 @@ export async function prepareLocalDreamReferenceImage(
 		const resizedUrl = canvas.toDataURL("image/jpeg", LOCAL_DREAM_REFERENCE_JPEG_QUALITY);
 		const resized = parseDataUrlBytes(resizedUrl);
 		if (!resized) throw new Error("参考图压缩编码失败");
-		return { bytes: resized.bytes, width: targetWidth, height: targetHeight, compressed: true };
+		return { bytes: resized.bytes, dataUrl: resizedUrl, width: targetWidth, height: targetHeight, compressed: true };
 	} catch (error) {
-		logger.warn("[Avatar] LocalDream 参考图压缩失败，沿用原图:", error);
-		return { bytes: parsed.bytes, width: dims?.width ?? 0, height: dims?.height ?? 0, compressed: false };
+		logger.warn("[Avatar] 参考图压缩失败，沿用原图:", error);
+		return { bytes: parsed.bytes, dataUrl, width: dims?.width ?? 0, height: dims?.height ?? 0, compressed: false };
 	}
+}
+
+/**
+ * 将参考图按比例压缩到指定长边上限后返回 JPEG data URL（压缩失败回退原图）
+ */
+export async function compressReferenceImageDataUrl(dataUrl: string, maxSide = 512): Promise<string> {
+	const prepared = await prepareLocalDreamReferenceImage(dataUrl, maxSide);
+	return prepared.dataUrl;
 }
 
 async function generateWithLocalDream(
@@ -1148,6 +1337,340 @@ async function generateWithLocalDream(
 		seed: finalSeed,
 	});
 	return { dataUrl, seed: finalSeed };
+}
+
+/** Nightmare 空闲等待选项 */
+export interface NightmareIdleWaitOptions {
+	/** 总等待上限（毫秒）；未传 deadline 时生效 */
+	timeoutMs?: number;
+	/** 轮询间隔（毫秒） */
+	pollIntervalMs?: number;
+	/** 等待截止时间戳（毫秒），优先于 timeoutMs */
+	deadline?: number;
+	/** 等待期间状态回调 */
+	onProgress?: (progress: AvatarProgress) => void;
+}
+
+/**
+ * 等待 Nightmare 退出忙碌状态：轮询 GET /info 的 busy 字段。
+ * 返回 true 表示服务已空闲，false 表示等待超时；单次查询失败会继续重试直到超时。
+ */
+export async function waitForNightmareIdle(
+	baseEndpoint: string,
+	authorization: string,
+	options: NightmareIdleWaitOptions = {},
+): Promise<boolean> {
+	const startedAt = Date.now();
+	const deadline = options.deadline ?? startedAt + (options.timeoutMs ?? NIGHTMARE_TIMEOUT_SECS * 1000);
+	const interval = Math.max(10, options.pollIntervalMs ?? NIGHTMARE_BUSY_POLL_INTERVAL_MS);
+	let lastError = "";
+	for (;;) {
+		const remaining = deadline - Date.now();
+		if (remaining <= 0) {
+			if (lastError) logger.warn("[Avatar] 等待 Nightmare 空闲超时", { lastError });
+			return false;
+		}
+		try {
+			const res = await avatarHttpRequest(
+				"GET",
+				`${baseEndpoint}/info`,
+				undefined,
+				NIGHTMARE_BUSY_INFO_TIMEOUT_SECS,
+				undefined,
+				authorization,
+			);
+			const info = res.ok ? asRecord(parseJsonSafe(res.text)) : null;
+			if (info && info.busy === false) return true;
+			lastError = res.ok ? "Nightmare 仍在渲染" : `HTTP ${res.status}：${extractErrorDetail(res.text)}`;
+		} catch (error) {
+			lastError = error instanceof Error ? error.message : String(error);
+		}
+		const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+		options.onProgress?.({
+			statusText: `Nightmare 正在渲染其他任务，等待空闲后继续…（已等待 ${elapsedSec} 秒）`,
+		});
+		const waitMs = Math.min(interval, Math.max(0, deadline - Date.now()));
+		if (waitMs <= 0) return false;
+		await delay(waitMs);
+	}
+}
+
+/** Nightmare 单次生成记录：409 时可接上同参数结果，或等待其结束后再提交 */
+interface NightmareRunRecord {
+	id: number;
+	/** 请求特征（随机种子归一化），用于判断是否同一次生成 */
+	signature: string;
+	promise: Promise<AvatarGenerateResult>;
+	/** 是否仍在进行 */
+	running: boolean;
+	/** 结束时间戳（用于过期清理） */
+	settledAt: number;
+	/** 成功生成的结果（失败时不设置），供刚完成的并发/重试请求接上 */
+	result?: AvatarGenerateResult;
+}
+
+const nightmareRunRecords = new Map<string, NightmareRunRecord[]>();
+let nightmareRunRecordSeq = 0;
+
+/** 清理指定服务地址下已结束超过保留时长的生成记录 */
+function pruneNightmareRunRecords(key: string): NightmareRunRecord[] {
+	const records = nightmareRunRecords.get(key) ?? [];
+	const now = Date.now();
+	const alive = records.filter(
+		(record) => record.running || now - record.settledAt < NIGHTMARE_RUN_RECORD_TTL_MS,
+	);
+	if (alive.length > 0) nightmareRunRecords.set(key, alive);
+	else nightmareRunRecords.delete(key);
+	return alive;
+}
+
+/** 在截止时间前等待 Promise，超时返回 null */
+async function waitWithinDeadline<T>(promise: Promise<T>, deadline: number): Promise<T | null> {
+	const remaining = deadline - Date.now();
+	if (remaining <= 0) return null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise<null>((resolve) => {
+				timer = setTimeout(() => resolve(null), remaining);
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+/**
+ * 409 后的等待策略：
+ * 1. 本应用更早发起的生成仍在进行：等待它们结束（服务锁随后释放，可直接重新提交）；
+ * 2. 无本应用进行中任务（手机 App 或其他客户端占用）：轮询 /info 直到空闲。
+ * 返回 true 表示可以重新提交，false 表示等待超时。
+ */
+async function waitForNightmareBusyRelease(
+	busyDetail: string,
+	runKey: string,
+	baseEndpoint: string,
+	authorization: string,
+	selfId: number,
+	deadline: number,
+	onProgress?: (progress: AvatarProgress) => void,
+): Promise<boolean> {
+	// 只等待更早发起的请求，避免多个并发请求在 409 后互相等待形成死锁
+	const others = pruneNightmareRunRecords(runKey).filter(
+		(item) => item.running && item.id < selfId,
+	);
+	if (others.length > 0) {
+		logger.info("[Avatar]", "Nightmare 忙碌，等待本应用进行中的渲染结束", { count: others.length });
+		onProgress?.({ statusText: "Nightmare 正在渲染上一项任务，等待完成后继续…" });
+		const settled = await waitWithinDeadline(
+			Promise.allSettled(others.map((item) => item.promise)),
+			deadline,
+		);
+		return !!settled && Date.now() < deadline;
+	}
+	logger.info("[Avatar]", "Nightmare 忙碌且无本应用进行中任务，轮询等待空闲", { detail: busyDetail });
+	onProgress?.({ statusText: "Nightmare 正在渲染其他任务，等待空闲后继续…" });
+	return waitForNightmareIdle(baseEndpoint, authorization, { deadline, onProgress });
+}
+
+/** 解析 Nightmare /run 成功响应并下载结果图片 */
+async function finishNightmareRun(
+	res: AvatarHttpResult,
+	baseEndpoint: string,
+	authorization: string,
+	params: ImageGenerateRequest,
+	modelId: string,
+	seed: number,
+	onProgress?: (progress: AvatarProgress) => void,
+): Promise<AvatarGenerateResult> {
+	const json = asRecord(parseJsonSafe(res.text));
+	if (!json) throw new Error(`Nightmare 返回了无法识别的结果：${extractErrorDetail(res.text)}`);
+	if (typeof json.error === "string" && json.error.trim()) {
+		throw new Error(`Nightmare 生成失败：${json.error.trim()}`);
+	}
+	const results = Array.isArray(json.results)
+		? json.results
+				.map((item) => asRecord(item))
+				.filter((item): item is Record<string, unknown> => !!item)
+		: [];
+	const result =
+		results.find((item) => item.kind === "image" && typeof item.url === "string") ??
+		results.find((item) => typeof item.url === "string");
+	const resultUrl = typeof result?.url === "string" ? result.url.trim() : "";
+	if (!resultUrl) throw new Error("Nightmare 未返回图片结果");
+
+	onProgress?.({ statusText: "下载生成结果…" });
+	// /run 返回的 results[].url 是相对地址，需要拼接服务地址后携带令牌下载
+	const absoluteUrl = /^https?:\/\//i.test(resultUrl)
+		? resultUrl
+		: `${baseEndpoint}${resultUrl.startsWith("/") ? "" : "/"}${resultUrl}`;
+	const imageRes = await avatarHttpRequest(
+		"GET",
+		absoluteUrl,
+		undefined,
+		DEFAULT_TIMEOUT_SECS,
+		undefined,
+		authorization,
+	);
+	if (!imageRes.ok) {
+		throw new Error(`下载 Nightmare 生成图片失败（HTTP ${imageRes.status}）：${extractErrorDetail(imageRes.text)}`);
+	}
+	const dataUrl = await imageBytesToAvatarDataUrl(imageRes.bytes, imageRes.contentType || "image/png", params);
+	logger.info("[Avatar] Nightmare 生成完成", { model: modelId, bytes: imageRes.bytes.length, seed });
+	return { dataUrl, seed };
+}
+
+async function generateWithNightmare(
+	config: AvatarConfig,
+	endpoint: string,
+	params: ImageGenerateRequest,
+	onProgress?: (progress: AvatarProgress) => void,
+): Promise<AvatarGenerateResult> {
+	const token = resolveNightmareToken(config);
+	if (!token) throw new Error("请先在 设置 → 角色头像 中填写 Nightmare API 令牌");
+	const authorization = `Bearer ${token}`;
+	// 允许 endpoint 为粘贴的完整 API 链接，统一取根地址拼接接口路径
+	const baseEndpoint = parseNightmareEndpoint(endpoint).endpoint;
+
+	onProgress?.({ statusText: "读取 Nightmare 模型列表…" });
+	const models = await fetchNightmareModels(endpoint, token);
+	// Wan 系列为视频模型，不能用于图片生成
+	const imageModels = models.filter((item) => item.family?.toUpperCase() !== "WAN");
+	const wantedModel = config.nightmareModel.trim();
+	const model = wantedModel ? imageModels.find((item) => item.id === wantedModel) : imageModels[0];
+	if (!model) {
+		throw new Error(
+			wantedModel
+				? `Nightmare 未安装图像模型「${wantedModel}」，请检查设置或在手机端下载`
+				: "Nightmare 未安装可用的图像模型，请先在手机端下载",
+		);
+	}
+
+	const seed = resolveSeed(params.seed);
+	const selectedModel = model;
+	const body: Record<string, unknown> = {
+		flow: params.referenceImageDataUrl ? "img2img" : "txt2img",
+		model: selectedModel.id,
+		prompt: params.prompt,
+		negative: params.negativePrompt,
+		seed,
+		steps: params.steps,
+		cfg: params.cfgScale,
+	};
+	// SDXL / SDXL Swap / Anima 画布固定，只能通过 aspect 选择画幅；其余模型直接传宽高
+	if (NIGHTMARE_FIXED_CANVAS_FAMILIES.has((selectedModel.family ?? "").toUpperCase())) {
+		body.aspect = nearestNightmareAspect(params.width, params.height);
+	} else {
+		body.width = params.width;
+		body.height = params.height;
+	}
+	if (params.referenceImageDataUrl) {
+		const parsed = parseDataUrlBytes(params.referenceImageDataUrl);
+		if (!parsed) throw new Error("参考图格式无效，无法进行图生图");
+		body.denoise = params.denoiseStrength ?? DEFAULT_IMG2IMG_DENOISE;
+		body.images = { image: encodeBase64(parsed.bytes) };
+	}
+
+	const runKey = `${baseEndpoint}\u0000${token}`;
+	// 随机种子（-1）视为同一次生成请求，固定种子按种子区分
+	const runSignature = JSON.stringify({
+		...body,
+		seed: params.seed >= 0 ? seed : "random",
+	});
+	const recordId = ++nightmareRunRecordSeq;
+	const deadline = Date.now() + NIGHTMARE_TIMEOUT_SECS * 1000;
+	const runPromise = runNightmareGeneration();
+	const record: NightmareRunRecord = {
+		id: recordId,
+		signature: runSignature,
+		promise: runPromise,
+		running: true,
+		settledAt: 0,
+	};
+	nightmareRunRecords.set(runKey, [...pruneNightmareRunRecords(runKey), record]);
+	const settleRecord = (result?: AvatarGenerateResult) => {
+		record.running = false;
+		record.settledAt = Date.now();
+		if (result) record.result = result;
+	};
+	void runPromise.then(
+		(result) => settleRecord(result),
+		() => settleRecord(),
+	);
+	try {
+		return await runPromise;
+	} finally {
+		pruneNightmareRunRecords(runKey);
+	}
+
+	async function runNightmareGeneration(): Promise<AvatarGenerateResult> {
+		for (;;) {
+			// 已有同参数生成在进行或刚完成：直接接上其结果，避免重复渲染或 409
+			const reusable = pruneNightmareRunRecords(runKey)
+				.filter(
+					(item) =>
+						item.id !== recordId &&
+						item.signature === runSignature &&
+						(item.running || item.result),
+				)
+				.sort((a, b) => b.id - a.id)[0];
+			if (reusable?.result) {
+				logger.info("[Avatar]", "Nightmare 接上刚完成的同参数生成结果");
+				return reusable.result;
+			}
+			if (reusable) {
+				logger.info("[Avatar]", "Nightmare 已有相同生成进行中，等待接上结果");
+				onProgress?.({ statusText: "Nightmare 正在渲染相同任务，等待接上结果…" });
+				try {
+					const reused = await waitWithinDeadline(reusable.promise, deadline);
+					if (reused) return reused;
+				} catch (error) {
+					logger.warn("[Avatar]", "接上 Nightmare 进行中生成失败，改为重新提交:", error);
+				}
+				if (Date.now() >= deadline) {
+					throw new Error("Nightmare 生成超时：等待已有渲染结果超时");
+				}
+				continue;
+			}
+
+			const remainingSecs = Math.ceil((deadline - Date.now()) / 1000);
+			if (remainingSecs <= 0) {
+				throw new Error("Nightmare 生成超时：等待渲染任务完成超时");
+			}
+			onProgress?.({ statusText: `Nightmare 生成中（${selectedModel.label || selectedModel.id}）…` });
+			const res = await avatarHttpRequest(
+				"POST",
+				`${baseEndpoint}/run`,
+				body,
+				remainingSecs,
+				undefined,
+				authorization,
+			);
+			if (res.ok) {
+				return finishNightmareRun(res, baseEndpoint, authorization, params, selectedModel.id, seed, onProgress);
+			}
+			if (res.status !== 409) {
+				throw new Error(`Nightmare 生成失败（HTTP ${res.status}）：${extractErrorDetail(res.text)}`);
+			}
+
+			// 409：已有渲染占用服务（本应用上一请求、手机 App 或其他客户端），等待/接上后重新提交
+			const busyDetail = extractErrorDetail(res.text);
+			logger.warn("[Avatar]", "Nightmare 收到 409，已有渲染进行中", { detail: busyDetail });
+			const released = await waitForNightmareBusyRelease(
+				busyDetail,
+				runKey,
+				baseEndpoint,
+				authorization,
+				recordId,
+				deadline,
+				onProgress,
+			);
+			if (!released) {
+				throw new Error(`Nightmare 生成失败（HTTP 409）：${busyDetail}（等待已有渲染完成超时）`);
+			}
+		}
+	}
 }
 
 /** 上传图生图参考图到 ComfyUI，返回 LoadImage 可用的图片名 */
@@ -1313,6 +1836,7 @@ async function avatarHttpRequest(
 	body: unknown,
 	timeoutSecs = DEFAULT_TIMEOUT_SECS,
 	raw?: AvatarRawRequest,
+	authorization?: string,
 ): Promise<AvatarHttpResult> {
 	if (shouldUseRustProxy()) {
 		const response = await invoke<TauriProxyResponse>("avatar_http_request", {
@@ -1322,6 +1846,7 @@ async function avatarHttpRequest(
 			bodyBase64: raw ? encodeBase64(raw.bytes) : null,
 			contentType: raw ? raw.contentType : null,
 			timeoutSecs,
+			authorization: authorization ?? null,
 		});
 		const bytes = decodeBase64(response.bodyBase64);
 		return {
@@ -1336,13 +1861,13 @@ async function avatarHttpRequest(
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutSecs * 1000);
 	try {
+		const headers: Record<string, string> = {};
+		if (raw) headers["Content-Type"] = raw.contentType;
+		else if (body !== undefined) headers["Content-Type"] = "application/json";
+		if (authorization) headers.Authorization = authorization;
 		const response = await fetch(url, {
 			method,
-			headers: raw
-				? { "Content-Type": raw.contentType }
-				: body === undefined
-					? undefined
-					: { "Content-Type": "application/json" },
+			headers: Object.keys(headers).length > 0 ? headers : undefined,
 			body: raw
 				? new Blob([raw.bytes.slice().buffer as ArrayBuffer], { type: raw.contentType })
 				: body === undefined

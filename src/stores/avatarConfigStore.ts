@@ -1,5 +1,5 @@
 // ============================================================
-// 角色头像生成配置 Store — 远程 ComfyUI / LocalDream 服务参数
+// 角色头像生成配置 Store — 远程 ComfyUI / LocalDream / Nightmare 服务参数
 // ============================================================
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -7,6 +7,7 @@ import { createDiskPersistedStorage } from "../utils/diskPersistence";
 import {
 	DEFAULT_COMFYUI_ENDPOINT,
 	DEFAULT_LOCAL_DREAM_ENDPOINT,
+	DEFAULT_NIGHTMARE_ENDPOINT,
 	normalizeAvatarEndpoint,
 } from "../utils/avatarGenerator";
 import type { AvatarConfig } from "../types";
@@ -35,6 +36,8 @@ export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
 	comfyCheckpoint: "",
 	comfyWorkflowJson: "",
 	localDreamScheduler: "dpm",
+	nightmareToken: "",
+	nightmareModel: "",
 };
 
 /** 旧版本默认的动漫风提示词，升级时替换为写实默认 */
@@ -66,6 +69,14 @@ export const useAvatarConfigStore = create<AvatarConfigState>()(
 					normalizeAvatarEndpoint(merged.endpoint) === DEFAULT_COMFYUI_ENDPOINT
 				) {
 					merged.endpoint = DEFAULT_LOCAL_DREAM_ENDPOINT;
+				}
+				// Nightmare 同样避免沿用其他服务的默认地址
+				if (
+					merged.service === "nightmare" &&
+					(normalizeAvatarEndpoint(merged.endpoint) === DEFAULT_COMFYUI_ENDPOINT ||
+						normalizeAvatarEndpoint(merged.endpoint) === DEFAULT_LOCAL_DREAM_ENDPOINT)
+				) {
+					merged.endpoint = DEFAULT_NIGHTMARE_ENDPOINT;
 				}
 				return {
 					...current,

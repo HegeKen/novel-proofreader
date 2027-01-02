@@ -36,6 +36,8 @@ import {
 	mergeErrorsIntoStore,
 } from "../utils/proofreadPipeline";
 import { logger, clipForLog } from "../utils/logger";
+import { normalizeCJKVariants } from "../utils/normalizeCJK";
+import { CORRECTION_PROMPT_PREFIX, resolveModelProfile } from "../utils/modelProfile";
 import { startProofreadService, stopProofreadService } from "../utils/androidService";
 import { Semaphore } from "../utils/concurrent";
 import type {
@@ -74,13 +76,14 @@ function markParseFailure(chapterId: number, paragraphIndex: number, text: strin
 }
 
 /** 把章节内仍处于 checking 的段落重置为 pending（取消/中断后调用，避免永久转圈） */
-function resetCheckingParagraphs(chapterId: number): void {
+function resetCheckingParagraphs(chapterId: number, novelId?: string | null): void {
 	const state = useProofreadStore.getState();
-	const results = state.results[chapterId];
+	const key = proofreadResultKey(novelId ?? useNovelStore.getState().currentNovelId, chapterId);
+	const results = state.results[key];
 	if (!results) return;
-	results.forEach((result, index) => {
+	results.forEach((result) => {
 		if (result?.status === "checking") {
-			state.updateParagraphResult(chapterId, index, { status: "pending" });
+			state.updateParagraphResult(chapterId, result.paragraphIndex, { status: "pending" }, novelId);
 		}
 	});
 }
@@ -116,8 +119,48 @@ function buildSingleParagraphMessages(
 	language: "zh" | "en" = "zh",
 ): ChatMessage[] {
 	const useLocalPrompt = isLocalModel(localModelConfig);
+	const isBuiltin = useLocalPrompt && localModelConfig.modelSource === "local-builtin";
+	const profile = resolveModelProfile(localModelConfig);
+	// 用户把校对 Prompt 改成与默认值不同时视为自定义，本地推理同样生效
+	const hasCustomPrompt =
+		!!promptConfig.proofread &&
+		promptConfig.proofread.trim() !== "" &&
+		promptConfig.proofread !== PROOFREAD_SYSTEM_PROMPT;
+
+	// 纠错专用模型固定使用原生单轮格式，不接受 system 指令与自定义 Prompt，否则容易空响应
+	if (profile.type === "correction") {
+		return [{ role: "user", content: `${CORRECTION_PROMPT_PREFIX}${normalizeCJKVariants(text)}` }];
+	}
+
+	if (isBuiltin) {
+		if (hasCustomPrompt) {
+			const basePrompt = pickSystemPrompt(
+				language,
+				promptConfig.proofread,
+				PROOFREAD_SYSTEM_PROMPT,
+				EN_PROOFREAD_SYSTEM_PROMPT,
+			);
+			return [
+				{ role: "system", content: buildProofreadSystemPrompt(basePrompt, ignoredWords, language) },
+				{ role: "user", content: buildProofreadUserPrompt(text, ignoredWords, language) },
+			];
+		}
+		const plainText = normalizeCJKVariants(text);
+		// 通用内置模型：用固定系统指令要求直接输出纠正后的完整句子
+		return [
+			{
+				role: "system",
+				content:
+					"你是一个中文文本纠错专家。请纠正输入句子中的错别字、语法错误、的/地/得混用等问题。只输出纠正后的完整句子，禁止输出思考过程、解释、原因或任何标记（包括<think>标签）。如果原句没有错误，原样输出原句。",
+			},
+			{ role: "user", content: plainText },
+		];
+	}
+
 	const basePrompt = useLocalPrompt
-		? (language === "en" ? EN_LOCAL_PROOFREAD_SYSTEM_PROMPT : LOCAL_PROOFREAD_SYSTEM_PROMPT)
+		? hasCustomPrompt
+			? pickSystemPrompt(language, promptConfig.proofread, PROOFREAD_SYSTEM_PROMPT, EN_PROOFREAD_SYSTEM_PROMPT)
+			: (language === "en" ? EN_LOCAL_PROOFREAD_SYSTEM_PROMPT : LOCAL_PROOFREAD_SYSTEM_PROMPT)
 		: pickSystemPrompt(language, promptConfig.proofread, PROOFREAD_SYSTEM_PROMPT, EN_PROOFREAD_SYSTEM_PROMPT);
 	return [
 		{ role: "system", content: buildProofreadSystemPrompt(basePrompt, ignoredWords, language) },
@@ -156,6 +199,7 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 		ignoredWords,
 		controller,
 		maxConcurrent,
+		startFrom,
 	} = opts;
 	const language = resolveNovelLanguage(currentNovelId);
 	const chapterId = chapter.id;
@@ -168,24 +212,64 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 	logger.proofread(`段落分割完成: 总段落数=${paragraphs.length}`);
 	const MAX_CHARS_PER_BATCH = 450;
 
+	// 续校：startFrom 之前的段落保留已有结果（不重复检测、不丢失已检出的错误）
+	const indexMap = buildParagraphIndexMap(chapter.content);
+	const filteredIndexByOriginal = new Map<number, number>();
+	indexMap.forEach((originalIndex, filteredIndex) => {
+		filteredIndexByOriginal.set(originalIndex, filteredIndex);
+	});
+	const shouldProcessLine = (originalIndex: number): boolean =>
+		(filteredIndexByOriginal.get(originalIndex) ?? -1) >= startFrom;
+	const existingResults =
+		useProofreadStore.getState().results[proofreadResultKey(currentNovelId, chapterId)] ?? [];
+
 	// 初始化每个段落的结果（保留原始索引）
-	const initial: ParagraphResult[] = paragraphs.map((p, i) => ({
-		paragraphIndex: i,
-		originalText: p,
-		errors: [],
-		status: p.trim() === "" ? "done" : "pending", // 空段落直接标记为完成
-	}));
+	const initial: ParagraphResult[] = paragraphs.map((p, i) => {
+		if (p.trim() === "") {
+			return {
+				paragraphIndex: i,
+				originalText: p,
+				errors: [],
+				status: "done" as const,
+			};
+		}
+		if (!shouldProcessLine(i)) {
+			const prev = existingResults[i];
+			if (prev && prev.originalText === p && prev.status !== "pending" && prev.status !== "checking") {
+				return { ...prev, paragraphIndex: i, originalText: p };
+			}
+			return {
+				paragraphIndex: i,
+				originalText: p,
+				errors: [],
+				status: "done" as const,
+			};
+		}
+		return {
+			paragraphIndex: i,
+			originalText: p,
+			errors: [],
+			status: "pending" as const,
+		};
+	});
 	setResults(chapterId, initial);
 
 	// 将段落分成多个批次（基于字符数而非段落数）
 	const batches: { start: number; end: number }[] = [];
-	let batchStart = 0;
+	let batchStart = -1;
 	let currentCharCount = 0;
 
 	for (let i = 0; i < paragraphs.length; i++) {
 		const para = paragraphs[i];
-		// 跳过空段落，不计入字符数
+		// 跳过空段落与续校起始位置之前的段落，不计入字符数
 		if (para.trim() === "") continue;
+		if (!shouldProcessLine(i)) continue;
+
+		if (batchStart < 0) {
+			batchStart = i;
+			currentCharCount = para.length;
+			continue;
+		}
 
 		currentCharCount += para.length;
 
@@ -198,13 +282,15 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 	}
 
 	// 处理最后一批
-	if (batchStart < paragraphs.length) {
+	if (batchStart >= 0) {
 		batches.push({ start: batchStart, end: paragraphs.length });
 	}
 
 	logger.proofread(`批次构建完成: 总批次数=${batches.length}, 批次详情:`, batches.map((b, idx) => `批次${idx + 1}: ${b.start}-${b.end}`).join(', '));
 
-	const isBuiltinModel = localModelConfig.modelSource === "local-builtin";
+	const useSimpleCorrectionFlow =
+		localModelConfig.modelSource === "local-builtin" ||
+		resolveModelProfile(localModelConfig).type === "correction";
 
 	// 处理单个批次
 	const processBatch = async (batch: { start: number; end: number }) => {
@@ -228,8 +314,8 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 				}
 			}
 
-			// 内置纠错模型不支持章节级 JSON 输入，改为逐段处理
-			if (isBuiltinModel) {
+			// 内置模型与纠错专用模型不支持章节级 JSON 输入，改为逐段处理
+			if (useSimpleCorrectionFlow) {
 				const errorsByLine: ProofreadError[][] = paragraphs.map(() => []);
 				const failedLines = new Set<number>();
 				for (const lineIdxStr of Object.keys(textByLine)) {
@@ -316,7 +402,7 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 			}
 		} catch (err: unknown) {
 			if (err instanceof DOMException && err.name === "AbortError") {
-				resetCheckingParagraphs(chapterId);
+				resetCheckingParagraphs(chapterId, currentNovelId);
 				return;
 			}
 			const msg = err instanceof Error ? err.message : String(err);
@@ -350,7 +436,7 @@ async function runChapterCheck(opts: ProofreadRunOptions): Promise<void> {
 
 	// 被取消时不能标记为已完成，并把残留的 checking 复位
 	if (controller.signal.aborted) {
-		resetCheckingParagraphs(chapterId);
+		resetCheckingParagraphs(chapterId, currentNovelId);
 		return;
 	}
 
@@ -389,12 +475,20 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 	// 建立过滤后索引到原始索引的映射
 	const indexMap = buildParagraphIndexMap(chapter.content);
 
+	// 续校时保留 startFrom 之前段落已有的完成/错误结果，避免再次开始校对时丢失已检出的错误
+	const existingResults =
+		useProofreadStore.getState().results[proofreadResultKey(currentNovelId, chapterId)] ?? [];
+
 	// 关键：初始化所有段落（包括空段落），确保数组索引与原始段落索引一致
 	const initial: ParagraphResult[] = allLines.map((p, originalIndex) => {
 		// 找到该段落在过滤后的索引
 		const filteredIndex = indexMap.indexOf(originalIndex);
-		// 如果是有效段落且在 startFrom 之前，标记为已跳过
+		// 如果是有效段落且在 startFrom 之前，保留已有结果或标记为已跳过
 		if (filteredIndex >= 0 && filteredIndex < startFrom) {
+			const prev = existingResults[originalIndex];
+			if (prev && prev.originalText === p && prev.status !== "pending" && prev.status !== "checking") {
+				return { ...prev, paragraphIndex: originalIndex, originalText: p };
+			}
 			return {
 				paragraphIndex: originalIndex,
 				originalText: p,
@@ -421,7 +515,9 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 	});
 	setResults(chapterId, initial);
 
-	const isBuiltinModel = localModelConfig.modelSource === "local-builtin";
+	const useSimpleCorrectionFlow =
+		localModelConfig.modelSource === "local-builtin" ||
+		resolveModelProfile(localModelConfig).type === "correction";
 
 	// 处理单个段落
 	const processParagraphItem = async (filteredIdx: number) => {
@@ -457,7 +553,7 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 				paragraphIndex: originalIndex,
 				paragraphs: allLines,
 				ignoredWords: relevantIgnoredWords,
-				correctedTextMode: isBuiltinModel,
+				correctedTextMode: useSimpleCorrectionFlow,
 			});
 			if (!parsed.parsed) {
 				// 响应无法解析时显式报错，不再静默当作「没有错误」
@@ -540,9 +636,9 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 				return;
 			}
 
-			// 内置纠错模型不支持双段落 JSON 输入，改为逐段处理
-			if (isBuiltinModel) {
-				logger.proofread(`内置模型双段落改为逐段处理`);
+			// 内置模型与纠错专用模型不支持双段落 JSON 输入，改为逐段处理
+			if (useSimpleCorrectionFlow) {
+				logger.proofread(`内置/纠错专用模型双段落改为逐段处理`);
 				await processParagraphItem(idx1);
 				if (!controller.signal.aborted) {
 					await processParagraphItem(idx2);
@@ -670,7 +766,7 @@ async function runParagraphCheck(opts: ProofreadRunOptions): Promise<void> {
 
 	// 被取消的章节不能标记为已完成，并把残留的 checking 复位
 	if (controller.signal.aborted) {
-		resetCheckingParagraphs(chapterId);
+		resetCheckingParagraphs(chapterId, currentNovelId);
 		return;
 	}
 
@@ -794,14 +890,15 @@ export function useAICheck() {
 		abortRef.current = null;
 
 		// 只把仍在检测中的段落复位为 pending，已完成/已出错的结果保持不变
-		const { chapters: latestChapters, currentChapterIndex: latestChapterIndex } = useNovelStore.getState();
+		const { chapters: latestChapters, currentChapterIndex: latestChapterIndex, currentNovelId: latestNovelId } =
+			useNovelStore.getState();
 		const chapter = latestChapters[latestChapterIndex];
 		if (chapter) {
 			const state = useProofreadStore.getState();
-			const results = state.results[chapter.id] ?? [];
-			results.forEach((result, index) => {
+			const results = state.results[proofreadResultKey(latestNovelId, chapter.id)] ?? [];
+			results.forEach((result) => {
 				if (result?.status === "checking") {
-					state.updateParagraphResult(chapter.id, index, { status: "pending" });
+					state.updateParagraphResult(chapter.id, result.paragraphIndex, { status: "pending" }, latestNovelId);
 				}
 			});
 			logger.proofread(`已将检测中的段落状态重置为 pending`);
@@ -892,7 +989,9 @@ export function useAICheck() {
 					paragraphIndex: originalIndex,
 					paragraphs: allParagraphs,
 					ignoredWords,
-					correctedTextMode: localModelConfig.modelSource === "local-builtin",
+					correctedTextMode:
+						localModelConfig.modelSource === "local-builtin" ||
+						resolveModelProfile(localModelConfig).type === "correction",
 				});
 				if (!parsed.parsed) {
 					// 单行检测无法解析时同样显式报错，避免看起来“没有错误”

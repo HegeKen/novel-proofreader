@@ -50,6 +50,8 @@ pub fn set_models_dir(base: PathBuf) {
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
+    /// 任务类型标签（general 通用 / correction 纠错专用）
+    pub model_type: String,
     /// 所属模型家族（qwen / gemma / glm / deepseek / minicpm / yi / llama / correction / imported）
     pub family: String,
     pub filename: String,
@@ -60,6 +62,16 @@ pub struct ModelInfo {
     pub recommended: bool,
 }
 
+/// 按文件名推断导入模型类型（仅识别常见纠错模型命名，其余按通用模型处理）
+pub fn infer_imported_model_type(filename: &str) -> String {
+    let lower = filename.to_ascii_lowercase();
+    if lower.contains("correction") || lower.contains("errorcorrector") || filename.contains("纠错") {
+        "correction".to_string()
+    } else {
+        "general".to_string()
+    }
+}
+
 /// 预置模型列表（按模型家族归类，家族内按体积从小到大排列）
 pub fn get_preset_models() -> Vec<ModelInfo> {
     vec![
@@ -68,6 +80,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen3-0.6b-q8_0".to_string(),
             name: "Qwen3 0.6B (Q8_0)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "Qwen3-0.6B-Q8_0.gguf".to_string(),
             url: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf".to_string(),
             size_mb: 610,
@@ -79,6 +92,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen2.5-0.5b-q8_0".to_string(),
             name: "Qwen 2.5 0.5B (Q8_0)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "qwen2.5-0.5b-instruct-q8_0.gguf".to_string(),
             url: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q8_0.gguf".to_string(),
             size_mb: 644,
@@ -90,6 +104,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen3-1.7b-q4_k_m".to_string(),
             name: "Qwen3 1.7B (Q4_K_M)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "Qwen3-1.7B-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf".to_string(),
             size_mb: 1056,
@@ -101,6 +116,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen2.5-1.5b-q8_0".to_string(),
             name: "Qwen 2.5 1.5B (Q8_0)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "qwen2.5-1.5b-instruct-q8_0.gguf".to_string(),
             url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q8_0.gguf".to_string(),
             size_mb: 1807,
@@ -112,6 +128,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen2.5-3b-instruct-q4_k_m".to_string(),
             name: "Qwen 2.5 3B (Q4_K_M)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "qwen2.5-3b-instruct-q4_k_m.gguf".to_string(),
             url: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf".to_string(),
             size_mb: 2007,
@@ -123,6 +140,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen3-4b-instruct-2507-q4_k_m".to_string(),
             name: "Qwen3 4B Instruct 2507 (Q4_K_M)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf".to_string(),
             size_mb: 2382,
@@ -134,6 +152,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen3.8-4b-distill-q6_k".to_string(),
             name: "Qwen3.8 4B Distill (Q6_K)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "Qwen3.8-4B-Q6_K.gguf".to_string(),
             url: "https://huggingface.co/empero-ai/Qwen3.8-4B-Distill-GGUF/resolve/main/Qwen3.8-4B-Q6_K.gguf".to_string(),
             size_mb: 3398,
@@ -145,6 +164,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen2.5-7b-instruct-q3_k_m".to_string(),
             name: "Qwen 2.5 7B (Q3_K_M)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "qwen2.5-7b-instruct-q3_k_m.gguf".to_string(),
             url: "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/main/qwen2.5-7b-instruct-q3_k_m.gguf".to_string(),
             size_mb: 3632,
@@ -156,6 +176,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen3-8b-q4_k_m".to_string(),
             name: "Qwen3 8B (Q4_K_M)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "Qwen3-8B-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf".to_string(),
             size_mb: 4795,
@@ -167,6 +188,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen3-14b-q4_k_m".to_string(),
             name: "Qwen3 14B (Q4_K_M)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "Qwen3-14B-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/unsloth/Qwen3-14B-GGUF/resolve/main/Qwen3-14B-Q4_K_M.gguf".to_string(),
             size_mb: 8585,
@@ -178,6 +200,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "qwen2.5-14b-instruct-q4_k_m".to_string(),
             name: "Qwen 2.5 14B (Q4_K_M)".to_string(),
             family: "qwen".to_string(),
+            model_type: "general".to_string(),
             filename: "Qwen2.5-14B-Instruct-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf".to_string(),
             size_mb: 8572,
@@ -190,6 +213,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "gemma-3-1b-it-q4_k_m".to_string(),
             name: "Gemma 3 1B (Q4_K_M)".to_string(),
             family: "gemma".to_string(),
+            model_type: "general".to_string(),
             filename: "gemma-3-1b-it-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf".to_string(),
             size_mb: 769,
@@ -201,6 +225,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "gemma-3-4b-it-q4_k_m".to_string(),
             name: "Gemma 3 4B (Q4_K_M)".to_string(),
             family: "gemma".to_string(),
+            model_type: "general".to_string(),
             filename: "gemma-3-4b-it-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf".to_string(),
             size_mb: 2375,
@@ -213,6 +238,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "glm-4-9b-0414-q4_k_m".to_string(),
             name: "GLM-4 9B 0414 (Q4_K_M)".to_string(),
             family: "glm".to_string(),
+            model_type: "general".to_string(),
             filename: "GLM-4-9B-0414-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/unsloth/GLM-4-9B-0414-GGUF/resolve/main/GLM-4-9B-0414-Q4_K_M.gguf".to_string(),
             size_mb: 5881,
@@ -225,6 +251,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "deepseek-r1-distill-qwen-7b-q4_k_m".to_string(),
             name: "DeepSeek R1 Distill Qwen 7B (Q4_K_M)".to_string(),
             family: "deepseek".to_string(),
+            model_type: "general".to_string(),
             filename: "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf".to_string(),
             size_mb: 4466,
@@ -237,6 +264,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "minicpm4-8b-q4_k_m".to_string(),
             name: "MiniCPM4 8B (Q4_K_M)".to_string(),
             family: "minicpm".to_string(),
+            model_type: "general".to_string(),
             filename: "MiniCPM4-8B-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/openbmb/MiniCPM4-8B-GGUF/resolve/main/MiniCPM4-8B-Q4_K_M.gguf".to_string(),
             size_mb: 4735,
@@ -249,6 +277,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "yi-1.5-6b-chat-q4_k_m".to_string(),
             name: "Yi-1.5 6B Chat (Q4_K_M)".to_string(),
             family: "yi".to_string(),
+            model_type: "general".to_string(),
             filename: "Yi-1.5-6B-Chat-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/bartowski/Yi-1.5-6B-Chat-GGUF/resolve/main/Yi-1.5-6B-Chat-Q4_K_M.gguf".to_string(),
             size_mb: 3504,
@@ -261,6 +290,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "llama-3.1-8b-instruct-q4_k_m".to_string(),
             name: "Llama 3.1 8B Instruct (Q4_K_M)".to_string(),
             family: "llama".to_string(),
+            model_type: "general".to_string(),
             filename: "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf".to_string(),
             size_mb: 4693,
@@ -273,6 +303,7 @@ pub fn get_preset_models() -> Vec<ModelInfo> {
             id: "chinese-text-correction-1.5b-q4_k_m".to_string(),
             name: "Chinese Text Correction 1.5B (Q4_K_M)".to_string(),
             family: "correction".to_string(),
+            model_type: "correction".to_string(),
             filename: "chinese-text-correction-1.5b.Q4_K_M.gguf".to_string(),
             url: "https://huggingface.co/QuantFactory/chinese-text-correction-1.5b-GGUF/resolve/main/chinese-text-correction-1.5b.Q4_K_M.gguf".to_string(),
             size_mb: 940,
@@ -385,6 +416,7 @@ pub fn scan_available_models() -> Vec<ModelInfo> {
                     models.push(ModelInfo {
                         id: format!("user-imported-{}", filename),
                         name: filename.replace(".gguf", "").replace('_', " "),
+                        model_type: infer_imported_model_type(filename),
                         family: "imported".to_string(),
                         filename: filename.to_string(),
                         url: String::new(),
@@ -542,6 +574,7 @@ pub fn import_model_from_reader<R: std::io::Read>(
     Ok(ModelInfo {
         id: format!("user-imported-{}", final_filename),
         name: final_filename.replace(".gguf", "").replace('_', " "),
+        model_type: infer_imported_model_type(&final_filename),
         family: "imported".to_string(),
         filename: final_filename,
         url: String::new(),
@@ -769,10 +802,31 @@ mod tests {
         for m in &models {
             assert!(!m.id.is_empty());
             assert!(!m.family.is_empty(), "模型必须归属到某个家族: {}", m.id);
+            assert!(
+                m.model_type == "general" || m.model_type == "correction",
+                "模型类型标签非法: {} -> {}",
+                m.id,
+                m.model_type
+            );
             assert!(m.filename.ends_with(".gguf"));
             assert!(m.url.starts_with("https://"));
             assert!(m.size_mb > 0);
         }
+        let correction = models
+            .iter()
+            .find(|m| m.id == "chinese-text-correction-1.5b-q4_k_m")
+            .expect("必须存在纠错专用预置模型");
+        assert_eq!(correction.model_type, "correction");
+    }
+
+    #[test]
+    fn test_infer_imported_model_type() {
+        assert_eq!(
+            infer_imported_model_type("chinese-text-correction-1.5b.Q4_K_M.gguf"),
+            "correction"
+        );
+        assert_eq!(infer_imported_model_type("中文纠错模型.gguf"), "correction");
+        assert_eq!(infer_imported_model_type("Qwen3-14B-Q4_K_M.gguf"), "general");
     }
 
     #[test]
@@ -789,6 +843,7 @@ mod tests {
         let ghost = ModelInfo {
             id: "ghost".to_string(),
             name: "不存在的模型".to_string(),
+            model_type: "general".to_string(),
             family: "imported".to_string(),
             filename: "__ghost_model_never_exists__.gguf".to_string(),
             url: "https://example.com/x.gguf".to_string(),

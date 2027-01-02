@@ -8,6 +8,13 @@ import { generateId } from "./id";
 import { useAppMetaStore } from "../stores/appMetaStore";
 import { ensureBuiltinModelReadyForTask } from "./modelLoadGate";
 import { normalizeLocalEndpoint } from "./localEndpoint";
+import {
+	CORRECTION_CHUNK_MAX_CHARS,
+	CORRECTION_MODEL_CAPABILITY_ERROR,
+	CORRECTION_PROMPT_PREFIX,
+	isCorrectionNativeMessages,
+	resolveModelProfile,
+} from "./modelProfile";
 
 export interface ChatMessage {
 	role: "system" | "user" | "assistant";
@@ -67,7 +74,12 @@ function buildAnthropicHeaders(config: AIConfig, provider: AIProvider): Record<s
 }
 
 /** 将 ChatMessage[] 转换为 Anthropic 格式（system 提取到顶层） */
-function buildAnthropicBody(messages: ChatMessage[], model: string, maxTokens: number): Record<string, unknown> {
+function buildAnthropicBody(
+	messages: ChatMessage[],
+	model: string,
+	maxTokens: number,
+	temperature = 0.1,
+): Record<string, unknown> {
 	const systemMessages = messages.filter(m => m.role === "system");
 	const chatMessages = messages.filter(m => m.role !== "system");
 
@@ -75,7 +87,7 @@ function buildAnthropicBody(messages: ChatMessage[], model: string, maxTokens: n
 		model,
 		messages: chatMessages,
 		max_tokens: maxTokens,
-		temperature: 0.1,
+		temperature,
 	};
 	if (systemMessages.length > 0) {
 		body.system = systemMessages.map(m => m.content).join("\n\n");
@@ -330,6 +342,7 @@ export async function sendChatCompletion(
 	messages: ChatMessage[],
 	config: AIConfig,
 	signal?: AbortSignal,
+	temperature = 0.1,
 ): Promise<string> {
 	const startTime = Date.now();
 	const provider = detectProvider(config.baseURL);
@@ -356,7 +369,7 @@ export async function sendChatCompletion(
 
 	if (apiFormat === "anthropic") {
 		headers = buildAnthropicHeaders(config, provider);
-		body = buildAnthropicBody(messages, config.model, minMaxTokens);
+		body = buildAnthropicBody(messages, config.model, minMaxTokens, temperature);
 	} else {
 		headers = {
 			"Content-Type": "application/json",
@@ -373,7 +386,7 @@ export async function sendChatCompletion(
 		body = {
 			model: config.model,
 			messages,
-			temperature: 0.1,
+			temperature,
 		};
 		if (provider === "mimo") {
 			body.max_completion_tokens = minMaxTokens;
@@ -624,6 +637,15 @@ export function isLocalModel(localConfig: LocalModelConfig): boolean {
 }
 
 /**
+ * 判断当前内置模型是否属于中文纠错专用微调模型。
+ * 兼容旧调用；新代码统一通过 `resolveModelProfile` 获取模型能力档案。
+ */
+export function isBuiltinCorrectionModel(localConfig: LocalModelConfig): boolean {
+	if (localConfig.modelSource !== "local-builtin") return false;
+	return resolveModelProfile(localConfig).type === "correction";
+}
+
+/**
  * 发送 Chat Completion（按模型来源自动路由：云端 API / 本地外部服务 / 内置模型）
  */
 export async function sendChatCompletionAuto(
@@ -631,9 +653,10 @@ export async function sendChatCompletionAuto(
 	config: AIConfig,
 	localConfig: LocalModelConfig,
 	signal?: AbortSignal,
+	temperature = 0.1,
 ): Promise<string> {
 	if (!isLocalModel(localConfig)) {
-		return sendChatCompletion(messages, config, signal);
+		return sendChatCompletion(messages, config, signal, temperature);
 	}
 
 	if (localConfig.modelSource === "local-builtin") {
@@ -643,26 +666,138 @@ export async function sendChatCompletionAuto(
 	// local-external：以本地服务端点和模型覆盖云端配置；API Key 可选（LM Studio 启用鉴权时必填）
 	// 规范化端点为 origin 级基地址（剥离误粘贴的 /api/v1/chat 等路径），再拼 /v1
 	const extBaseURL = `${normalizeLocalEndpoint(localConfig.externalEndpoint)}/v1`;
-	return sendChatCompletion(
-		messages,
-		{
-			...config,
-			baseURL: extBaseURL,
-			model: localConfig.externalModel,
-			apiKey: localConfig.externalApiKey,
-		},
-		signal,
-	);
+	const extConfig: AIConfig = {
+		...config,
+		baseURL: extBaseURL,
+		model: localConfig.externalModel,
+		apiKey: localConfig.externalApiKey,
+	};
+	const profile = resolveModelProfile(localConfig);
+	if (profile.type === "correction") {
+		const correctionText = getCorrectionRequestText(messages);
+		if (correctionText === null) {
+			throw new Error(CORRECTION_MODEL_CAPABILITY_ERROR);
+		}
+		return runCorrectionChunks(
+			correctionText,
+			profile.maxCharsPerRequest,
+			async (chunk) => {
+				const reply = await sendChatCompletion(
+					[{ role: "user", content: `${CORRECTION_PROMPT_PREFIX}${chunk}` }],
+					extConfig,
+					signal,
+					temperature,
+				);
+				return reply.trim();
+			},
+			signal,
+		);
+	}
+	return sendChatCompletion(messages, extConfig, signal, temperature);
+}
+
+/** 提取纠错原生请求中的原文；非纠错请求返回 null */
+function getCorrectionRequestText(messages: ReadonlyArray<{ role: string; content: string }>): string | null {
+	if (!isCorrectionNativeMessages(messages)) return null;
+	return messages[0].content.slice(CORRECTION_PROMPT_PREFIX.length);
+}
+
+/** 纠错请求分段执行：单块空输出重试一次，仍为空则保留原文，避免整段被判解析失败 */
+async function runCorrectionChunks(
+	text: string,
+	maxChars: number | undefined,
+	runChunk: (chunk: string) => Promise<string>,
+	signal?: AbortSignal,
+): Promise<string> {
+	const chunks = splitCorrectionChunks(text, maxChars ?? CORRECTION_CHUNK_MAX_CHARS);
+	const parts: string[] = [];
+	for (const chunk of chunks) {
+		if (signal?.aborted) {
+			throw new DOMException("请求已取消", "AbortError");
+		}
+		let part = await runChunk(chunk);
+		if (!part) {
+			if (signal?.aborted) {
+				throw new DOMException("请求已取消", "AbortError");
+			}
+			part = await runChunk(chunk);
+			if (!part) {
+				logger.warn("[AI] 内置纠错模型对片段返回空内容，保留原文:", chunk.slice(0, 80));
+				part = chunk;
+			}
+		}
+		parts.push(part);
+	}
+	return parts.join("");
+}
+
+/**
+ * 将过长段落按句末标点切成不超过 maxChars 的片段（1.5B 纠错模型在 300 字以上容易截断/复读）
+ * 仅用于纠错专用模型；正常长度的段落会原样返回单片段
+ */
+export function splitCorrectionChunks(text: string, maxChars = CORRECTION_CHUNK_MAX_CHARS): string[] {
+	const chars = Array.from(text);
+	if (chars.length <= maxChars) return [text];
+
+	const sentences: string[] = [];
+	let current = "";
+	for (let i = 0; i < chars.length; i++) {
+		current += chars[i];
+		if ("。！？!?；;…\n".includes(chars[i])) {
+			// 把连续的句末标点（如 ？！”、……）并入同一句
+			while (i + 1 < chars.length && "。！？!?；;…”’」』".includes(chars[i + 1])) {
+				i++;
+				current += chars[i];
+			}
+			sentences.push(current);
+			current = "";
+		}
+	}
+	if (current) sentences.push(current);
+
+	const chunks: string[] = [];
+	let buffer = "";
+	const flush = () => {
+		if (buffer) {
+			chunks.push(buffer);
+			buffer = "";
+		}
+	};
+	for (const sentence of sentences) {
+		const sentenceLen = Array.from(sentence).length;
+		if (sentenceLen > maxChars) {
+			flush();
+			const sentenceChars = Array.from(sentence);
+			for (let i = 0; i < sentenceChars.length; i += maxChars) {
+				chunks.push(sentenceChars.slice(i, i + maxChars).join(""));
+			}
+		} else if (Array.from(buffer).length + sentenceLen > maxChars) {
+			flush();
+			buffer = sentence;
+		} else {
+			buffer += sentence;
+		}
+	}
+	flush();
+	return chunks;
+}
+
+function cleanBuiltinOutput(output: string): string {
+	return output
+		.replace(/<\|im_start\|>/g, "")
+		.replace(/<\|im_end\|>/g, "")
+		.replace(/<think>[\s\S]*?<\/think>/g, "")
+		.replace(/<\/?think>/g, "")
+		.trim();
 }
 
 /**
  * 调用内置本地模型（Rust llama.cpp 引擎，通过 Tauri Command）
  * 仅在桌面应用环境可用；浏览器/测试环境调用会抛出明确错误
  *
- * 注意：内置模型多为中文纠错专用模型（如 ChineseErrorCorrector4-4B），
- * 训练目标是输出"纠正后的完整句子"，而非 JSON 错误列表。
- * 因此校对请求会自动使用简化的纠错 prompt，输出纠正后句子，
- * 由前端 diff 生成错误列表。
+ * 注意：内置校对请求的提示词已由上层（useAICheck）按模型类型构建并适配：
+ * 纠错微调模型（chinese-text-correction 等）使用单轮「文本纠错：\n原文」，
+ * 通用模型使用固定纠错指令或用户自定义 Prompt；这里只负责拼装 ChatML 并调用 Rust 引擎。
  */
 async function callBuiltinChat(
 	messages: ChatMessage[],
@@ -678,54 +813,46 @@ async function callBuiltinChat(
 		throw new DOMException("请求已取消", "AbortError");
 	}
 
-	// 检测是否为校对请求（system prompt 包含"校对"或"文字编辑"）
+	const profile = resolveModelProfile(localConfig);
+	const correctionText = getCorrectionRequestText(messages);
+	// 纠错专用模型只承担逐段校对，其他功能直接给出明确提示，避免输出无意义内容
+	if (profile.type === "correction" && correctionText === null) {
+		throw new Error(CORRECTION_MODEL_CAPABILITY_ERROR);
+	}
+
+	// 检测是否为校对请求（仅用于日志区分；具体提示词由上层按模型类型构建）
 	const systemMsg = messages.find((m) => m.role === "system");
 	const userMsg = messages.find((m) => m.role === "user");
 	const isProofread =
-		systemMsg?.content.includes("校对") || systemMsg?.content.includes("文字编辑");
+		correctionText !== null ||
+		systemMsg?.content.includes("校对") ||
+		systemMsg?.content.includes("文字编辑") ||
+		systemMsg?.content.includes("纠错") ||
+		userMsg?.content.includes("请检查以下文本：");
 
-	let adaptedMessages = messages;
-	if (isProofread && userMsg) {
-		// 从校对 user prompt 中提取待纠正纯文本：
-		// buildProofreadUserPrompt 生成的指令前缀/忽略词约束会让蒸馏类通用模型
-		// 复述指令（如"用户要求我检查文本中的错别字…"）而非执行纠错，
-		// 纠错任务说明已由下方专用 system prompt 承载，user 只保留纯文本
-		let userText = userMsg.content;
-		const prefixIdx = userText.indexOf("请检查以下文本：\n\n");
-		if (prefixIdx >= 0) {
-			userText = userText.slice(prefixIdx + "请检查以下文本：\n\n".length);
-		}
-		const constraintIdx = userText.indexOf("\n\n【强制约束】");
-		if (constraintIdx >= 0) {
-			userText = userText.slice(0, constraintIdx);
-		}
-
-		// 校对专用模型使用简化 prompt：直接输出纠正后的完整句子
-		adaptedMessages = [
-			{
-				role: "system",
-				content:
-					"你是一个中文文本纠错专家。请纠正输入句子中的错别字、语法错误、的/地/得混用等问题。只输出纠正后的完整句子，禁止输出思考过程、解释、原因或任何标记（包括<think>标签）。如果原句没有错误，原样输出原句。",
-			},
-			{ role: "user", content: userText },
-		];
-	}
-
-	// 将消息拼装为 ChatML 格式（Qwen 系列模型原生模板）
-	const prompt =
-		adaptedMessages
-			.map((m) => `<|im_start|>${m.role}\n${m.content}<|im_end|>`)
-			.join("\n") + "\n<|im_start|>assistant\n";
+	const runBuiltinPrompt = async (msgs: ChatMessage[]): Promise<string> => {
+		// 将消息拼装为 ChatML 格式（Qwen 系列模型原生模板）
+		const prompt =
+			msgs
+				.map((m) => `<|im_start|>${m.role}\n${m.content}<|im_end|>`)
+				.join("\n") + "\n<|im_start|>assistant\n";
+		const output = await invoke<string>("llm_inference", { prompt });
+		return cleanBuiltinOutput(output);
+	};
 
 	try {
-		const output = await invoke<string>("llm_inference", { prompt });
-		// 清理模型偶尔回显的 ChatML 控制标记与思考块，避免混入正文
-		const cleaned = output
-			.replace(/<\|im_start\|>/g, "")
-			.replace(/<\|im_end\|>/g, "")
-			.replace(/<think>[\s\S]*?<\/think>/g, "")
-			.replace(/<\/?think>/g, "")
-			.trim();
+		const cleaned =
+			correctionText !== null && profile.type === "correction"
+				? await runCorrectionChunks(
+						correctionText,
+						profile.maxCharsPerRequest,
+						(chunk) =>
+							runBuiltinPrompt([
+								{ role: "user", content: `${CORRECTION_PROMPT_PREFIX}${chunk}` },
+							]),
+						signal,
+					)
+				: await runBuiltinPrompt(messages);
 		if (isProofread) {
 			logger.info(
 				"[AI] 内置模型校对输出（纠正后句子）:",
@@ -734,6 +861,9 @@ async function callBuiltinChat(
 		}
 		return cleaned;
 	} catch (err: unknown) {
+		if (err instanceof DOMException && err.name === "AbortError") {
+			throw err;
+		}
 		const msg = err instanceof Error ? err.message : String(err);
 		throw new Error(`内置模型推理失败: ${msg}`, { cause: err });
 	}
@@ -763,6 +893,10 @@ export async function* callLocalStream(
 	localConfig: LocalModelConfig,
 	signal?: AbortSignal,
 ): AsyncGenerator<string> {
+	const profile = resolveModelProfile(localConfig);
+	if (profile.type === "correction") {
+		throw new Error(CORRECTION_MODEL_CAPABILITY_ERROR);
+	}
 	const url = `${normalizeLocalEndpoint(localConfig.externalEndpoint)}/v1/chat/completions`;
 
 	const body = {
@@ -1882,6 +2016,134 @@ export const VOICE_DESIGN_SYSTEM_PROMPT = `你是一位专业的声音设计师�
 
 输入：角色名：赵铁柱，性别：男，定位：男主，年龄：48岁。东北豪爽汉子，性格耿直，东北口音。
 输出：四十八岁的中年男性，粗犷豪迈，直爽干练，语速平稳像日常聊天，东北口音。`;
+
+/** 封面 AI 提示词生成：参考角色信息 */
+export interface CoverPromptCharacterInfo {
+	name: string;
+	gender?: string;
+	age?: string;
+	identity?: string;
+	socialStatus?: string;
+	appearance?: string;
+	notes?: string;
+}
+
+/** 封面 AI 提示词生成输入 */
+export interface CoverImagePromptInput {
+	novelName?: string;
+	author?: string;
+	tags?: string[];
+	worldOverview?: string;
+	stylePrompt?: string;
+	character?: CoverPromptCharacterInfo;
+	currentPrompt?: string;
+}
+
+const COVER_IMAGE_PROMPT_SYSTEM_PROMPT = `你是一位电影级书籍封面美术指导兼 AI 绘画提示词工程师。你的任务不是翻译文字，而是根据小说设定「重新构思」一张有视觉冲击力的 2:3 竖版封面，并输出可直接驱动 Stable Diffusion / SDXL / FLUX 的英文生图提示词。
+
+## 创作流程（必须按此思考，但不要输出思考过程）
+1. 从小说信息中提炼：核心冲突、最有画面感的决定性瞬间、故事发生的环境与时代氛围。
+2. 设计一个明确的画面定格：主角是谁、在做什么、位于画面何处、周围有哪些关键道具与人物、前景/中景/背景如何安排。
+3. 用镜头语言落地：景别（特写/中景/远景/俯拍/仰拍）、光线方向与质感（逆光、侧光、霓虹、火光、晨雾等）、时间与天气、色彩基调、材质细节、景深与焦段。
+4. 再转化为精准的英文视觉短语。
+
+## 硬性要求
+- 严禁逐句翻译世界观概述、参考角色档案或用户给出的中文描述；不要复述抽象剧情、人物关系、心理活动、背景故事等画不出来的内容。
+- 不要写完整英文句子或故事解说（禁止出现 "a story about..."、"the world where..."、"this novel describes..." 等），只输出逗号分隔的英文视觉短语与关键词。
+- 用具体、可绘制的视觉名词、动作、服饰、道具、环境、光影、色彩、镜头与艺术风格词，让画面更精准；避免空洞堆砌（如大量 best quality、masterpiece）。
+- 构图必须是 2:3 竖版书籍封面：画面上方预留干净区域排布中文书名，下方预留干净区域排布作者署名；主体不可遮挡文字，文字清晰可读、字形正确。
+- 小说书名与作者信息属于画面排版文字，必须逐字保留中文原文（书名原文、作者名原文、©作者：署名格式），严禁翻译成英文、音译、缩写或改写；提示词中必须原样包含书名与作者原文，排版说明只能用英文描述位置与样式。
+- 若提供了参考角色，以该角色作为封面人物原型，准确体现其性别、年龄、身份、外貌与服饰特征，保证与参考头像人物一致；若提供了画风基底，必须遵循该画风。
+- 中文只用于必须原样保留的中文书名、作者署名与少量专有名词，其余全部使用精准英文视觉词汇。
+- 严禁出现水印、Logo、签名、乱码、错字；不得改动画面的中文书名与作者署名原文。
+- 只输出最终的一段英文提示词本身，不要输出解释、标题、引号、列表或 markdown 代码块。`;
+
+/** 清洗 AI 返回的封面提示词：去掉代码块、前缀标签、包裹引号与多余换行 */
+export function sanitizeCoverImagePrompt(raw: string): string {
+	let text = raw.trim();
+	text = text.replace(/^```[a-zA-Z]*\s*/, "").replace(/\s*```$/, "").trim();
+	text = text.replace(
+		/^(?:here(?:'s| is)[^:\n]*[:：]\s*|(?:正向提示词|生图提示词|提示词|positive prompt|prompt)\s*[:：]\s*)/i,
+		"",
+	);
+	text = text.replace(/^["'“”]+|["'“”]+$/g, "").trim();
+	text = text
+		.replace(/\s*\n+\s*/g, ", ")
+		.replace(/\s*,\s*,\s*/g, ", ")
+		.replace(/\s{2,}/g, " ");
+	return text.replace(/^[,，\s]+|[,，\s]+$/g, "").trim();
+}
+
+/**
+ * 让 AI 基于小说信息、封面画风与选中参考角色生成更精准的封面生图提示词
+ */
+export async function generateCoverImagePrompt(
+	input: CoverImagePromptInput,
+	config: AIConfig,
+	localConfig: LocalModelConfig,
+	signal?: AbortSignal,
+): Promise<string> {
+	if (!isLocalModel(localConfig) && (!config.apiKey || !config.baseURL)) {
+		throw new Error("AI配置不完整");
+	}
+
+	const genderMap: Record<string, string> = { male: "男", female: "女", other: "其他" };
+	const character = input.character;
+	const characterParts = character
+		? [
+				character.name?.trim() ? `姓名：${character.name.trim()}` : "",
+				character.gender ? `性别：${genderMap[character.gender] ?? character.gender}` : "",
+				character.age?.trim() ? `年龄：${character.age.trim()}` : "",
+				character.identity?.trim() ? `身份：${character.identity.trim()}` : "",
+				character.socialStatus?.trim() ? `社会地位：${character.socialStatus.trim()}` : "",
+				character.appearance?.trim() ? `外貌：${character.appearance.trim()}` : "",
+				character.notes?.trim() ? `角色档案：${character.notes.trim().slice(0, 500)}` : "",
+			].filter(Boolean)
+		: [];
+
+	const userLines = [
+		"【小说信息】",
+		`书名：${input.novelName?.trim() || "未命名小说"}`,
+		input.author?.trim() ? `作者：${input.author.trim()}` : "",
+		input.tags?.length ? `题材标签：${input.tags.join("、")}` : "",
+		input.stylePrompt?.trim() ? `封面画风基底：${input.stylePrompt.trim()}` : "",
+		input.worldOverview?.trim()
+			? `世界观概述（仅作创作素材，请提炼为画面，不要逐句翻译）：\n${input.worldOverview.trim().slice(0, 1200)}`
+			: "",
+		characterParts.length > 0
+			? `【参考角色设定】（封面人物需与其保持一致）：${characterParts.join("，")}`
+			: "",
+		input.currentPrompt?.trim()
+			? `【用户补充的画面意图】（仅吸收画面元素并重新组织，不要逐句翻译）：${input.currentPrompt.trim()}`
+			: "",
+	].filter(Boolean);
+
+	const userPrompt = `${userLines.join("\n")}\n\n【创作任务】\n请围绕一个最有张力、最能代表该小说的封面定格画面，重新创作一段细节丰富的英文生图提示词。必须包含 2:3 竖版构图、画面上方中文书名「${input.novelName?.trim() || "未命名小说"}」与下方作者署名「©作者：${input.author?.trim() || "作者名"}」的排版留白，并明确主体不遮挡文字。\n【排版文字约束】书名「${input.novelName?.trim() || "未命名小说"}」与作者署名「©作者：${input.author?.trim() || "作者名"}」必须逐字保留中文原文，严禁翻译成英文、音译、缩写或改写；提示词中必须原样出现这两段中文。只输出提示词本身，不要翻译原文。`;
+	const messages: ChatMessage[] = [
+		{ role: "system", content: COVER_IMAGE_PROMPT_SYSTEM_PROMPT },
+		{ role: "user", content: userPrompt },
+	];
+
+	// 提示词创作需要一定发散度，避免低温下退化成逐句翻译
+	const response = await sendChatCompletionAuto(messages, config, localConfig, signal, 0.75);
+	const cleaned = sanitizeCoverImagePrompt(response);
+	if (!cleaned) throw new Error("AI 未返回有效的生图提示词");
+	// 兜底强制保留书名与作者原文，避免 AI 将排版文字翻译成英文
+	const novelName = input.novelName?.trim() || "未命名小说";
+	const author = input.author?.trim();
+	const requiredClauses: string[] = [];
+	if (!cleaned.includes(novelName)) {
+		requiredClauses.push(
+			`the Chinese book title "${novelName}" printed verbatim at the top of the cover, keep the original Chinese text untranslated and unaltered`,
+		);
+	}
+	if (author && !cleaned.includes(author)) {
+		requiredClauses.push(
+			`the author credit "©作者：${author}" printed verbatim at the bottom of the cover, keep the original Chinese name untranslated and unaltered`,
+		);
+	}
+	return [cleaned, ...requiredClauses].join(", ");
+}
 
 /**
  * 基于角色信息生成音色设计描述

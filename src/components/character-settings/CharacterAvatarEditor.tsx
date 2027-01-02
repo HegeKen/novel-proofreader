@@ -177,7 +177,7 @@ export function CharacterAvatarEditor({ character, onApply, onImported }: Props)
 						)}
 					</div>
 					<p className="char-hint">
-						支持导入本地 JPG / PNG / WebP / GIF / BMP 图片，选择后可拖动、缩放裁切画面或整图导入；保留原始/超分分辨率（长边上限 2048），并作为后续图生图参考。也可使用 设置 → 角色头像 中配置的 ComfyUI / LocalDream 服务生成；点击头像可放大预览
+						支持导入本地 JPG / PNG / WebP / GIF / BMP 图片，选择后可拖动、缩放裁切画面或整图导入；保留原始/超分分辨率（长边上限 2048），并作为后续图生图参考。也可使用 设置 → 角色头像 中配置的 ComfyUI / LocalDream / Nightmare 服务生成；点击头像可放大预览
 					</p>
 				</div>
 			</div>

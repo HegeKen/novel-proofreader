@@ -7,6 +7,7 @@ import {
 	DEFAULT_COMFYUI_ENDPOINT,
 	DEFAULT_IMG2IMG_DENOISE,
 	DEFAULT_LOCAL_DREAM_ENDPOINT,
+	DEFAULT_NIGHTMARE_ENDPOINT,
 	LOCAL_DREAM_REFERENCE_MAX_SIDE,
 	buildAvatarPrompt,
 	buildComfyWorkflow,
@@ -21,15 +22,22 @@ import {
 	findCharactersMentionedInOverview,
 	findImg2ImgReference,
 	generateAvatar,
+	getAvatarServiceLabel,
+	isAvatarServiceConfigured,
+	listNightmareModels,
+	nearestNightmareAspect,
+	parseNightmareEndpoint,
 	normalizeAvatarEndpoint,
 	parseSseDataPayloads,
 	prepareLocalDreamReferenceImage,
+	replaceCoverPromptCharacters,
 	resolveAvatarDimensions,
 	getDefaultAvatarEndpoint,
 	resolveCoverDimensions,
 	resolveEndpointForServiceChange,
 	resolveImg2ImgDenoise,
 	testAvatarService,
+	waitForNightmareIdle,
 } from "../avatarGenerator";
 import type { AvatarGenerateParams, ComfyWorkflowParams } from "../avatarGenerator";
 import type { AvatarConfig } from "../../types";
@@ -138,11 +146,16 @@ describe("buildAvatarPrompt", () => {
 });
 
 describe("服务地址默认值切换", () => {
-	it("两种服务有各自的默认地址", () => {
+	it("每种服务有各自的默认地址", () => {
 		expect(DEFAULT_COMFYUI_ENDPOINT).toBe("http://127.0.0.1:8188");
 		expect(DEFAULT_LOCAL_DREAM_ENDPOINT).toBe("http://127.0.0.1:8081");
+		expect(DEFAULT_NIGHTMARE_ENDPOINT).toBe("http://127.0.0.1:8820");
 		expect(getDefaultAvatarEndpoint("comfyui")).toBe(DEFAULT_COMFYUI_ENDPOINT);
 		expect(getDefaultAvatarEndpoint("localdream")).toBe(DEFAULT_LOCAL_DREAM_ENDPOINT);
+		expect(getDefaultAvatarEndpoint("nightmare")).toBe(DEFAULT_NIGHTMARE_ENDPOINT);
+		expect(getAvatarServiceLabel("comfyui")).toBe("ComfyUI");
+		expect(getAvatarServiceLabel("localdream")).toBe("LocalDream");
+		expect(getAvatarServiceLabel("nightmare")).toBe("Nightmare");
 	});
 
 	it("切换到 LocalDream 时把默认 ComfyUI 地址或空地址替换为 8081", () => {
@@ -153,6 +166,34 @@ describe("服务地址默认值切换", () => {
 		expect(resolveEndpointForServiceChange(DEFAULT_LOCAL_DREAM_ENDPOINT, "comfyui")).toBe(
 			DEFAULT_COMFYUI_ENDPOINT,
 		);
+	});
+
+	it("切换到 Nightmare 时替换其他服务默认地址为 8820，且配置必须包含令牌", () => {
+		expect(resolveEndpointForServiceChange(DEFAULT_COMFYUI_ENDPOINT, "nightmare")).toBe(
+			DEFAULT_NIGHTMARE_ENDPOINT,
+		);
+		expect(resolveEndpointForServiceChange(DEFAULT_LOCAL_DREAM_ENDPOINT, "nightmare")).toBe(
+			DEFAULT_NIGHTMARE_ENDPOINT,
+		);
+		expect(resolveEndpointForServiceChange(DEFAULT_NIGHTMARE_ENDPOINT, "comfyui")).toBe(
+			DEFAULT_COMFYUI_ENDPOINT,
+		);
+		expect(
+			isAvatarServiceConfigured({
+				...DEFAULT_AVATAR_CONFIG,
+				service: "nightmare",
+				endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+				nightmareToken: "  ",
+			}),
+		).toBe(false);
+		expect(
+			isAvatarServiceConfigured({
+				...DEFAULT_AVATAR_CONFIG,
+				service: "nightmare",
+				endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+				nightmareToken: "secret",
+			}),
+		).toBe(true);
 	});
 
 	it("保留用户自定义的远程地址", () => {
@@ -199,6 +240,46 @@ describe("小说封面提示词与尺寸", () => {
 		expect(tagsOnly.prompt).not.toContain("author name");
 		const nameOnly = buildCoverPrompt({ name: "孤城" }, "style", "");
 		expect(nameOnly.prompt).toContain("孤城");
+	});
+
+	it("仅拼接选中角色信息，未选中角色时不携带任何角色描述", () => {
+		const novel = { name: "星海", author: "墨鱼", worldOverview: "少年林雪驾驶飞船穿越星海", tags: ["科幻"] };
+		const lin = { id: "c1", name: "林雪", gender: "female" as const, appearance: "长发白衣" };
+		const su = { id: "c2", name: "苏晚", gender: "female" as const, appearance: "短发黑衣" };
+		const none = buildCoverPrompt(novel, "style", "");
+		expect(none.prompt).not.toContain("characters in the cover");
+		expect(none.prompt).not.toContain("woman (林雪)");
+		expect(none.prompt).not.toContain("woman (苏晚)");
+
+		const selected = buildCoverPrompt(novel, "style", "", [su]);
+		expect(selected.prompt).toContain("characters in the cover — woman (苏晚): 短发黑衣");
+		expect(selected.prompt).not.toContain("woman (林雪)");
+		expect(selected.prompt).not.toContain("长发白衣");
+		const selectedLin = buildCoverPrompt(novel, "style", "", [lin]);
+		expect(selectedLin.prompt).toContain("woman (林雪): 长发白衣");
+		expect(selectedLin.prompt).not.toContain("woman (苏晚)");
+	});
+
+	it("切换选中角色时仅替换提示词中的角色片段并保留手动编辑内容", () => {
+		const novel = { name: "星海", author: "墨鱼", worldOverview: "星海之旅", tags: ["科幻"] };
+		const lin = { id: "c1", name: "林雪", gender: "female" as const, appearance: "长发白衣" };
+		const su = { id: "c2", name: "苏晚", gender: "female" as const, appearance: "短发黑衣" };
+		const base = buildCoverPrompt(novel, "style", "", [lin]).prompt;
+		const edited = `${base}, custom manual detail`;
+
+		// 改选另一角色：移除旧角色并只携带新角色，手动追加内容保留
+		const switched = replaceCoverPromptCharacters(edited, [su]);
+		expect(switched).toContain("woman (苏晚): 短发黑衣");
+		expect(switched).not.toContain("林雪");
+		expect(switched).toContain("custom manual detail");
+		expect(switched).toContain("vertical 2:3 book cover composition");
+
+		// 取消选择：完整移除角色片段，不留下多余分隔符
+		const cleared = replaceCoverPromptCharacters(switched, []);
+		expect(cleared).not.toContain("characters in the cover");
+		expect(cleared).not.toContain("苏晚");
+		expect(cleared).not.toContain(", ,");
+		expect(cleared).toContain("custom manual detail");
 	});
 
 	it("封面固定 2:3 竖版并保持 8 的倍数", () => {
@@ -472,6 +553,43 @@ describe("testAvatarService", () => {
 			"http://127.0.0.1:8081/tokenize",
 			expect.objectContaining({ method: "POST" }),
 		);
+	});
+
+	it("Nightmare 测试携带令牌读取 /models 并统计图像模型数量", async () => {
+		const fetchMock = vi.fn().mockResolvedValueOnce(
+			jsonResponse({
+				models: [
+					{ id: "sd15", family: "SD15" },
+					{ id: "sdxl", family: "SDXL" },
+					{ id: "wan21", family: "WAN" },
+				],
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const message = await testAvatarService({
+			...DEFAULT_AVATAR_CONFIG,
+			service: "nightmare",
+			endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+			nightmareToken: "secret",
+		});
+		expect(message).toBe("连接成功，检测到 2 个模型");
+		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(url).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/models`);
+		expect((init.headers as Record<string, string>).Authorization).toBe("Bearer secret");
+	});
+
+	it("Nightmare 未填写令牌时抛出错误", async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		await expect(
+			testAvatarService({
+				...DEFAULT_AVATAR_CONFIG,
+				service: "nightmare",
+				endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+				nightmareToken: "  ",
+			}),
+		).rejects.toThrow(/令牌/);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("未填写地址时抛出错误", async () => {
@@ -925,5 +1043,495 @@ describe("ComfyUI 输出图片选择", () => {
 		expect(findFirstImage(entry, "sub/ref.png")).toEqual({ filename: "final_preview.png", type: "temp" });
 		// 输出中只有参考图时返回 null，而不是把参考图当成品
 		expect(findFirstImage({ outputs: { "1": { images: [{ filename: "ref.png", type: "output" }] } } }, "ref.png")).toBeNull();
+	});
+});
+
+describe("Nightmare 服务", () => {
+	const referenceDataUrl = `data:image/jpeg;base64,${btoa("hello")}`;
+
+	/** 模拟图片解码所需的 Image / Canvas / Blob URL 环境 */
+	function stubNightmareCanvas(width = 832, height = 1248): void {
+		vi.stubGlobal(
+			"Image",
+			class extends LoadingImage {
+				constructor() {
+					super(width, height);
+				}
+			},
+		);
+		vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+			fillStyle: "",
+			fillRect: vi.fn(),
+			drawImage: vi.fn(),
+		} as unknown as CanvasRenderingContext2D);
+		vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
+			`data:image/jpeg;base64,${btoa("nightmare")}`,
+		);
+		URL.createObjectURL = vi.fn(() => "blob:nightmare");
+		URL.revokeObjectURL = vi.fn();
+	}
+
+	it("固定画布模型（SDXL）换算 aspect，携带令牌读取模型、提交 txt2img 并下载结果", async () => {
+		stubNightmareCanvas(832, 1248);
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(
+				jsonResponse({
+					models: [
+						{ id: "sdxl", label: "SDXL Base", family: "SDXL", dit: false, native: "1024" },
+						{ id: "wan21", label: "Wan 2.1", family: "WAN" },
+					],
+				}),
+			)
+			.mockResolvedValueOnce(
+				jsonResponse({
+					run: "run-1",
+					ms: 1200,
+					results: [{ node: "generate", kind: "image", w: 832, h: 1248, url: "/results/run-1/output.png" }],
+					failed: [],
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(new Uint8Array([1, 2, 3]), {
+					status: 200,
+					headers: { "Content-Type": "image/png" },
+				}),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+		const progress: string[] = [];
+		const result = await generateAvatar(
+			{
+				...DEFAULT_AVATAR_CONFIG,
+				service: "nightmare",
+				endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+				nightmareToken: "Bearer secret",
+				nightmareModel: "sdxl",
+			},
+			{ ...baseParams, shotType: "fullBody" },
+			(update) => {
+				if (update.statusText) progress.push(update.statusText);
+			},
+		);
+		expect(result.dataUrl).toBe(`data:image/jpeg;base64,${btoa("nightmare")}`);
+		expect(result.seed).toBe(42);
+		expect(progress.some((text) => text.includes("读取 Nightmare 模型列表"))).toBe(true);
+		expect(progress.some((text) => text.includes("Nightmare 生成中"))).toBe(true);
+
+		const [modelsUrl, modelsInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(modelsUrl).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/models`);
+		expect((modelsInit.headers as Record<string, string>).Authorization).toBe("Bearer secret");
+
+		const [runUrl, runInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+		expect(runUrl).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/run`);
+		expect((runInit.headers as Record<string, string>).Authorization).toBe("Bearer secret");
+		const body = JSON.parse(String(runInit.body)) as Record<string, unknown>;
+		expect(body).toMatchObject({
+			flow: "txt2img",
+			model: "sdxl",
+			seed: 42,
+			steps: 20,
+			cfg: 7,
+			negative: expect.stringContaining("lowres"),
+		});
+		expect(String(body.prompt)).toContain("full body shot");
+		// 512×768 固定画布换算为 2:3，不再传 width/height
+		expect(body.aspect).toBe("2:3");
+		expect(body.width).toBeUndefined();
+		expect(body.height).toBeUndefined();
+
+		const [imageUrl, imageInit] = fetchMock.mock.calls[2] as [string, RequestInit];
+		expect(imageUrl).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/results/run-1/output.png`);
+		expect((imageInit.headers as Record<string, string>).Authorization).toBe("Bearer secret");
+	});
+
+	it("留空模型时自动选首个图像模型，非固定画布传宽高，图生图走 img2img 并携带参考图", async () => {
+		stubNightmareCanvas(512, 680);
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(
+				jsonResponse({
+					models: [
+						{ id: "wan21", family: "WAN" },
+						{ id: "sd15", label: "SD 1.5", family: "SD15" },
+					],
+				}),
+			)
+			.mockResolvedValueOnce(
+				jsonResponse({
+					run: "run-2",
+					results: [{ node: "generate", kind: "image", w: 512, h: 680, url: "/results/run-2/output.png" }],
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(new Uint8Array([9, 8]), {
+					status: 200,
+					headers: { "Content-Type": "image/png" },
+				}),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+		const dimensions = resolveAvatarDimensions(DEFAULT_AVATAR_CONFIG, "halfBody");
+		await generateAvatar(
+			{
+				...DEFAULT_AVATAR_CONFIG,
+				service: "nightmare",
+				endpoint: `${DEFAULT_NIGHTMARE_ENDPOINT}/`,
+				nightmareToken: "secret",
+				nightmareModel: "",
+			},
+			{ ...baseParams, shotType: "halfBody", referenceImage: referenceDataUrl },
+		);
+		expect(fetchMock.mock.calls[0][0]).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/models`);
+		const [, runInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+		const body = JSON.parse(String(runInit.body)) as Record<string, unknown>;
+		expect(body).toMatchObject({
+			flow: "img2img",
+			model: "sd15",
+			width: dimensions.width,
+			height: dimensions.height,
+			denoise: resolveImg2ImgDenoise("halfBody", undefined),
+			images: { image: btoa("hello") },
+			cfg: 7,
+		});
+		expect(body.aspect).toBeUndefined();
+	});
+
+	it("未填写令牌时不发起请求", async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		await expect(
+			generateAvatar(
+				{
+					...DEFAULT_AVATAR_CONFIG,
+					service: "nightmare",
+					endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+					nightmareToken: "   ",
+				},
+				baseParams,
+			),
+		).rejects.toThrow(/令牌/);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("支持粘贴完整 /models?token= API 链接，自动提取根地址与查询令牌", async () => {
+		const fullUrl =
+			"http://192.168.31.11:8820/models?token=78a7a050c188a50e2be50f0e1a2e16acee287a636bf6245e";
+		expect(parseNightmareEndpoint(fullUrl)).toEqual({
+			endpoint: "http://192.168.31.11:8820",
+			token: "78a7a050c188a50e2be50f0e1a2e16acee287a636bf6245e",
+		});
+		expect(
+			isAvatarServiceConfigured({
+				...DEFAULT_AVATAR_CONFIG,
+				service: "nightmare",
+				endpoint: fullUrl,
+				nightmareToken: "",
+			}),
+		).toBe(true);
+		const fetchMock = vi.fn().mockResolvedValueOnce(
+			jsonResponse({
+				models: [
+					{
+						id: "moss_image_4step",
+						label: "MOSS-Image SFT (4 steps)",
+						family: "MOSS",
+						dit: true,
+						native: "1024x1024",
+						steps: 4,
+						cfg: 1,
+						scheduler: "euler",
+					},
+				],
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const models = await listNightmareModels({ endpoint: fullUrl, nightmareToken: "" });
+		expect(models.map((item) => item.id)).toEqual(["moss_image_4step"]);
+		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(url).toBe("http://192.168.31.11:8820/models");
+		expect((init.headers as Record<string, string>).Authorization).toBe(
+			"Bearer 78a7a050c188a50e2be50f0e1a2e16acee287a636bf6245e",
+		);
+	});
+
+	it("listNightmareModels 供设置页下拉读取模型，规范化令牌并过滤视频模型", async () => {
+		const fetchMock = vi.fn().mockResolvedValueOnce(
+			jsonResponse({
+				models: [
+					{ id: "sd15", label: "SD 1.5", family: "SD15" },
+					{ id: "wan21", family: "WAN" },
+					{ id: "sdxl", family: "SDXL" },
+				],
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const models = await listNightmareModels({
+			endpoint: `${DEFAULT_NIGHTMARE_ENDPOINT}/`,
+			nightmareToken: "Bearer secret",
+		});
+		expect(models.map((item) => item.id)).toEqual(["sd15", "sdxl"]);
+		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(url).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/models`);
+		expect((init.headers as Record<string, string>).Authorization).toBe("Bearer secret");
+	});
+
+	it("令牌无效（401）时抛出服务端错误", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValueOnce(jsonResponse({ error: "a token is needed. /t/<token>/…" }, 401)),
+		);
+		await expect(
+			generateAvatar(
+				{
+					...DEFAULT_AVATAR_CONFIG,
+					service: "nightmare",
+					endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+					nightmareToken: "wrong",
+				},
+				baseParams,
+			),
+		).rejects.toThrow(/401.*a token is needed/);
+	});
+
+	it("收到 409（已有渲染）时轮询 /info 等待空闲并重新提交，返回生成结果", async () => {
+		stubNightmareCanvas(512, 680);
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(jsonResponse({ models: [{ id: "sd15", family: "SD15" }] }))
+			.mockResolvedValueOnce(jsonResponse({ error: "already rendering (api)" }, 409))
+			.mockResolvedValueOnce(jsonResponse({ app: "nightmare", version: "1.6.487", api: 1, busy: false }))
+			.mockResolvedValueOnce(
+				jsonResponse({
+					run: "run-retry",
+					results: [
+						{ node: "output", kind: "image", w: 512, h: 680, url: "/results/run-retry/output.png" },
+					],
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(new Uint8Array([3, 4]), {
+					status: 200,
+					headers: { "Content-Type": "image/png" },
+				}),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+		const statuses: string[] = [];
+		const result = await generateAvatar(
+			{
+				...DEFAULT_AVATAR_CONFIG,
+				service: "nightmare",
+				endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+				nightmareToken: "secret",
+				nightmareModel: "sd15",
+			},
+			{ ...baseParams, prompt: "nightmare recovery portrait", seed: 101 },
+			(update) => {
+				if (update.statusText) statuses.push(update.statusText);
+			},
+		);
+		expect(result.dataUrl).toBe(`data:image/jpeg;base64,${btoa("nightmare")}`);
+		expect(fetchMock).toHaveBeenCalledTimes(5);
+		const [infoUrl, infoInit] = fetchMock.mock.calls[2] as [string, RequestInit];
+		expect(infoUrl).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/info`);
+		expect(infoInit.method).toBe("GET");
+		expect((infoInit.headers as Record<string, string>).Authorization).toBe("Bearer secret");
+		const [retryUrl] = fetchMock.mock.calls[3] as [string];
+		expect(retryUrl).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/run`);
+		expect(statuses.some((text) => text.includes("等待"))).toBe(true);
+		expect(statuses.some((text) => text.includes("Nightmare 生成中"))).toBe(true);
+	});
+
+	it("同参数生成已在进行时接上其结果，不重复提交 /run", async () => {
+		stubNightmareCanvas(512, 512);
+		let resolveRun!: (response: Response) => void;
+		const pendingRun = new Promise<Response>((resolve) => {
+			resolveRun = resolve;
+		});
+		let runCalls = 0;
+		let imageCalls = 0;
+		const fetchMock = vi.fn((url: string) => {
+			if (url.endsWith("/models")) {
+				return Promise.resolve(jsonResponse({ models: [{ id: "sd15", family: "SD15" }] }));
+			}
+			if (url.endsWith("/run")) {
+				runCalls += 1;
+				return pendingRun;
+			}
+			if (url.includes("/results/")) {
+				imageCalls += 1;
+				return Promise.resolve(
+					new Response(new Uint8Array([5, 6]), {
+						status: 200,
+						headers: { "Content-Type": "image/png" },
+					}),
+				);
+			}
+			return Promise.reject(new Error(`unexpected request: ${url}`));
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		const config = {
+			...DEFAULT_AVATAR_CONFIG,
+			service: "nightmare" as const,
+			endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+			nightmareToken: "secret",
+			nightmareModel: "sd15",
+		};
+		const params = { ...baseParams, prompt: "nightmare concurrent duplicate", seed: 202 };
+		const first = generateAvatar(config, params);
+		await vi.waitFor(() => expect(runCalls).toBe(1));
+		const statuses: string[] = [];
+		const second = generateAvatar(config, params, (update) => {
+			if (update.statusText) statuses.push(update.statusText);
+		});
+		await vi.waitFor(() => expect(statuses.some((text) => text.includes("接上"))).toBe(true));
+		expect(runCalls).toBe(1);
+		resolveRun(
+			jsonResponse({
+				run: "run-shared",
+				results: [
+					{ node: "output", kind: "image", w: 512, h: 512, url: "/results/run-shared/output.png" },
+				],
+			}),
+		);
+		const [firstResult, secondResult] = await Promise.all([first, second]);
+		expect(firstResult.dataUrl).toBe(`data:image/jpeg;base64,${btoa("nightmare")}`);
+		expect(secondResult.dataUrl).toBe(firstResult.dataUrl);
+		expect(runCalls).toBe(1);
+		expect(imageCalls).toBe(1);
+	});
+
+	it("已有不同参数生成进行中时，等待其结束后重新提交本次生成", async () => {
+		stubNightmareCanvas(512, 512);
+		let resolveFirstRun!: (response: Response) => void;
+		const firstRun = new Promise<Response>((resolve) => {
+			resolveFirstRun = resolve;
+		});
+		let firstFinished = false;
+		let runCalls = 0;
+		const imageUrls: string[] = [];
+		const fetchMock = vi.fn((url: string) => {
+			if (url.endsWith("/models")) {
+				return Promise.resolve(jsonResponse({ models: [{ id: "sd15", family: "SD15" }] }));
+			}
+			if (url.endsWith("/run")) {
+				runCalls += 1;
+				if (runCalls === 1) return firstRun;
+				if (!firstFinished) {
+					return Promise.resolve(jsonResponse({ error: "already rendering (api)" }, 409));
+				}
+				return Promise.resolve(
+					jsonResponse({
+						run: "run-b",
+						results: [
+							{ node: "output", kind: "image", w: 512, h: 512, url: "/results/run-b/output.png" },
+						],
+					}),
+				);
+			}
+			if (url.includes("/results/")) {
+				imageUrls.push(url);
+				return Promise.resolve(
+					new Response(new Uint8Array([7, 8]), {
+						status: 200,
+						headers: { "Content-Type": "image/png" },
+					}),
+				);
+			}
+			return Promise.reject(new Error(`unexpected request: ${url}`));
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		const config = {
+			...DEFAULT_AVATAR_CONFIG,
+			service: "nightmare" as const,
+			endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+			nightmareToken: "secret",
+			nightmareModel: "sd15",
+		};
+		const first = generateAvatar(config, { ...baseParams, prompt: "nightmare earlier run", seed: 301 });
+		await vi.waitFor(() => expect(runCalls).toBe(1));
+		const statuses: string[] = [];
+		const second = generateAvatar(
+			config,
+			{ ...baseParams, prompt: "nightmare later run", seed: 302 },
+			(update) => {
+				if (update.statusText) statuses.push(update.statusText);
+			},
+		);
+		await vi.waitFor(() => expect(runCalls).toBe(2));
+		expect(statuses.some((text) => text.includes("等待完成"))).toBe(true);
+		// 第一个生成完成后释放占用，第二个请求重新提交
+		firstFinished = true;
+		resolveFirstRun(
+			jsonResponse({
+				run: "run-a",
+				results: [{ node: "output", kind: "image", w: 512, h: 512, url: "/results/run-a/output.png" }],
+			}),
+		);
+		const [firstResult, secondResult] = await Promise.all([first, second]);
+		expect(firstResult.dataUrl).toBe(`data:image/jpeg;base64,${btoa("nightmare")}`);
+		expect(secondResult.dataUrl).toBe(firstResult.dataUrl);
+		expect(runCalls).toBe(3);
+		expect(imageUrls).toEqual([
+			`${DEFAULT_NIGHTMARE_ENDPOINT}/results/run-a/output.png`,
+			`${DEFAULT_NIGHTMARE_ENDPOINT}/results/run-b/output.png`,
+		]);
+	});
+
+	it("waitForNightmareIdle 轮询 /info 直到空闲，超时返回 false", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(jsonResponse({ app: "nightmare", busy: true }))
+			.mockResolvedValueOnce(jsonResponse({ app: "nightmare", busy: false }));
+		vi.stubGlobal("fetch", fetchMock);
+		const statuses: string[] = [];
+		const idle = await waitForNightmareIdle(DEFAULT_NIGHTMARE_ENDPOINT, "Bearer secret", {
+			timeoutMs: 500,
+			pollIntervalMs: 10,
+			onProgress: (update) => {
+				if (update.statusText) statuses.push(update.statusText);
+			},
+		});
+		expect(idle).toBe(true);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(statuses.some((text) => text.includes("等待空闲"))).toBe(true);
+		const [infoUrl, infoInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(infoUrl).toBe(`${DEFAULT_NIGHTMARE_ENDPOINT}/info`);
+		expect((infoInit.headers as Record<string, string>).Authorization).toBe("Bearer secret");
+
+		const timeoutFetch = vi
+			.fn()
+			.mockImplementation(() => Promise.resolve(jsonResponse({ app: "nightmare", busy: true })));
+		vi.stubGlobal("fetch", timeoutFetch);
+		const timedOut = await waitForNightmareIdle(DEFAULT_NIGHTMARE_ENDPOINT, "Bearer secret", {
+			timeoutMs: 60,
+			pollIntervalMs: 10,
+		});
+		expect(timedOut).toBe(false);
+	});
+
+	it("配置的模型未安装时给出明确错误", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(jsonResponse({ models: [{ id: "sd15", family: "SD15" }] }));
+		vi.stubGlobal("fetch", fetchMock);
+		await expect(
+			generateAvatar(
+				{
+					...DEFAULT_AVATAR_CONFIG,
+					service: "nightmare",
+					endpoint: DEFAULT_NIGHTMARE_ENDPOINT,
+					nightmareToken: "secret",
+					nightmareModel: "missing",
+				},
+				baseParams,
+			),
+		).rejects.toThrow(/未安装图像模型/);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("固定画布模型最近宽高比按对数比例匹配", () => {
+		expect(nearestNightmareAspect(512, 512)).toBe("1:1");
+		expect(nearestNightmareAspect(512, 768)).toBe("2:3");
+		expect(nearestNightmareAspect(904, 512)).toBe("16:9");
+		expect(nearestNightmareAspect(512, 680)).toBe("3:4");
 	});
 });

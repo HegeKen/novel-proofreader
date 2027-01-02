@@ -20,7 +20,8 @@ import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { ConfirmModal } from "./config/ConfirmModal";
 import { useAvatarConfigStore } from "../stores/avatarConfigStore";
 import { isAvatarServiceConfigured } from "../utils/avatarGenerator";
-import { generateEventIllustration } from "../utils/eventIllustration";
+import { generateEventIllustration, findEventReferenceCandidates } from "../utils/eventIllustration";
+import type { EventReferenceCandidate } from "../utils/eventIllustration";
 import { splitChapters } from "../utils/chapterSplit";
 import { loadNovelContent } from "../utils/fileExport";
 import { loadNovelText, getNovelStorageKey } from "../utils/novelStorage";
@@ -259,10 +260,27 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 	const dismissEventUpdateBanner = useNovelStore((s) => s.dismissEventUpdateBanner);
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
 	const promptConfig = useConfigStore((s) => s.promptConfig);
-	// 事件配图生成：复用头像图片服务配置（ComfyUI / LocalDream）
+	// 事件配图生成：复用头像图片服务配置（ComfyUI / LocalDream / Nightmare）
 	const avatarConfig = useAvatarConfigStore((s) => s.avatarConfig);
 	const avatarConfigured = isAvatarServiceConfigured(avatarConfig);
 	const [generatingImageEventId, setGeneratingImageEventId] = useState<string | null>(null);
+	// 多角色事件配图：发送请求前等待用户确认参考角色
+	const [pendingEventImage, setPendingEventImage] = useState<{
+		event: NovelEvent;
+		involved: CharacterInfo[];
+		candidates: EventReferenceCandidate[];
+	} | null>(null);
+	const [selectedReferenceCharacterId, setSelectedReferenceCharacterId] = useState("");
+	// 生成完成但尚未保存的事件配图预览（用户决定保存、替换、重新生成或放弃）
+	const [pendingGeneratedImage, setPendingGeneratedImage] = useState<{
+		eventId: string;
+		event: NovelEvent;
+		involved: CharacterInfo[];
+		referenceCharacterId?: string;
+		dataUrl: string;
+		referenceUsed: boolean;
+	} | null>(null);
+	const [showClearImageConfirm, setShowClearImageConfirm] = useState<string | null>(null);
 
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const editFormRef = useRef<HTMLDivElement>(null);
@@ -281,6 +299,9 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 	// 关闭弹窗时同步重置最小化状态
 	const handleDialogClose = useCallback(() => {
 		setMinimized(false);
+		setPendingEventImage(null);
+		setPendingGeneratedImage(null);
+		setShowClearImageConfirm(null);
 		onMinimizedChange?.(false);
 		onClose();
 	}, [onClose, onMinimizedChange]);
@@ -478,30 +499,43 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 	const handleDelete = useCallback(
 		(eventId: string) => {
 			if (!novelId) return;
-			removeEvent(novelId, eventId);
+			void removeEvent(novelId, eventId).then((ok) => {
+				useUIStore
+					.getState()
+					.showToast(
+						ok ? "大事记已删除" : "大事记已删除，但配图文件清理失败",
+						ok ? "success" : "warning",
+					);
+			});
 			setShowDeleteConfirm(null);
-			useUIStore.getState().showToast("大事记已删除", "success");
 		},
 		[novelId, removeEvent],
 	);
 
-	/** 生成事件配图：依据事件描述与涉及角色信息，已有角色生成图时以图生图保持人物一致 */
-	const handleGenerateEventImage = useCallback(
-		async (evt: NovelEvent) => {
+	/** 实际发送事件配图请求（已确定参考角色），生成完成后先进入预览待用户确认保存 */
+	const executeGenerateEventImage = useCallback(
+		async (evt: NovelEvent, involved: CharacterInfo[], referenceCharacterId?: string) => {
 			if (!novelId || generatingImageEventId !== null || !avatarConfigured) return;
-			const involved = evt.involvedCharacterIds
-				.map((id) => characters.find((c) => c.id === id))
-				.filter((c): c is CharacterInfo => Boolean(c));
 			setGeneratingImageEventId(evt.id);
 			try {
 				const { dataUrl, referenceUsed } = await generateEventIllustration(
 					avatarConfig,
-					{ event: evt, characters: involved, negativePrompt: avatarConfig.negativePrompt },
+					{
+						event: evt,
+						characters: involved,
+						referenceCharacterId,
+						negativePrompt: avatarConfig.negativePrompt,
+					},
 				);
-				updateEvent(novelId, evt.id, { image: dataUrl });
-				useUIStore
-					.getState()
-					.showToast(referenceUsed ? "配图已生成（已参考角色图片）" : "配图已生成", "success");
+				setPendingGeneratedImage({
+					eventId: evt.id,
+					event: evt,
+					involved,
+					referenceCharacterId,
+					dataUrl,
+					referenceUsed,
+				});
+				useUIStore.getState().showToast("配图已生成，请确认保存", "success");
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				logger.errorGeneric("[NovelEventModal]", "生成事件配图失败:", error);
@@ -510,7 +544,96 @@ export const NovelEventModal: React.FC<NovelEventModalProps> = ({
 				setGeneratingImageEventId(null);
 			}
 		},
-		[novelId, generatingImageEventId, avatarConfigured, avatarConfig, characters, updateEvent],
+		[novelId, generatingImageEventId, avatarConfigured, avatarConfig],
+	);
+
+	/**
+	 * 生成事件配图：依据事件标题与内容生成提示词；
+	 * 涉及多个角色且有可用参考图时，先让用户确认推送哪个角色作为参考图，其余角色以提示词补充
+	 */
+	const handleGenerateEventImage = useCallback(
+		(evt: NovelEvent) => {
+			if (!novelId || generatingImageEventId !== null || !avatarConfigured) return;
+			const involved = evt.involvedCharacterIds
+				.map((id) => characters.find((c) => c.id === id))
+				.filter((c): c is CharacterInfo => Boolean(c));
+			const candidates = findEventReferenceCandidates(involved);
+			if (involved.length > 1 && candidates.length > 0) {
+				setSelectedReferenceCharacterId(candidates[0].character.id);
+				setPendingEventImage({ event: evt, involved, candidates });
+				return;
+			}
+			void executeGenerateEventImage(evt, involved, candidates[0]?.character.id);
+		},
+		[
+			novelId,
+			generatingImageEventId,
+			avatarConfigured,
+			characters,
+			executeGenerateEventImage,
+		],
+	);
+
+	const handleCancelReferencePick = useCallback(() => {
+		setPendingEventImage(null);
+	}, []);
+
+	const handleConfirmReferencePick = useCallback(() => {
+		const pending = pendingEventImage;
+		if (!pending) return;
+		const referenceCharacterId = selectedReferenceCharacterId || pending.candidates[0]?.character.id;
+		setPendingEventImage(null);
+		void executeGenerateEventImage(pending.event, pending.involved, referenceCharacterId);
+	}, [executeGenerateEventImage, pendingEventImage, selectedReferenceCharacterId]);
+
+	/** 保存预览中的配图（已有配图时即替换），并等待独立图片文件双写结果 */
+	const handleSaveGeneratedImage = useCallback(() => {
+		const pending = pendingGeneratedImage;
+		if (!pending || !novelId) return;
+		const replacing = Boolean(storeEvents.find((e) => e.id === pending.eventId)?.image);
+		setPendingGeneratedImage(null);
+		void updateEvent(novelId, pending.eventId, { image: pending.dataUrl }).then((ok) => {
+			useUIStore
+				.getState()
+				.showToast(
+					ok
+						? replacing
+							? "配图已保存并替换"
+							: "配图已保存"
+						: "配图已保存到数据，但图片文件落盘失败",
+					ok ? "success" : "warning",
+				);
+		});
+	}, [novelId, pendingGeneratedImage, storeEvents, updateEvent]);
+
+	/** 放弃本次生成的配图，保留原有配图（若有） */
+	const handleDiscardGeneratedImage = useCallback(() => {
+		if (pendingGeneratedImage && generatingImageEventId === pendingGeneratedImage.eventId) return;
+		setPendingGeneratedImage(null);
+	}, [generatingImageEventId, pendingGeneratedImage]);
+
+	/** 按相同事件与参考角色重新生成预览图 */
+	const handleRegeneratePreviewImage = useCallback(() => {
+		const pending = pendingGeneratedImage;
+		if (!pending || generatingImageEventId !== null) return;
+		void executeGenerateEventImage(pending.event, pending.involved, pending.referenceCharacterId);
+	}, [executeGenerateEventImage, generatingImageEventId, pendingGeneratedImage]);
+
+	/** 清除已保存的事件配图，并清理对应的独立图片文件 */
+	const handleClearEventImage = useCallback(
+		(eventId: string) => {
+			if (!novelId) return;
+			setShowClearImageConfirm(null);
+			void updateEvent(novelId, eventId, { image: undefined }).then((ok) => {
+				useUIStore
+					.getState()
+					.showToast(
+						ok ? "已清除事件配图" : "已清除事件配图，但图片文件清理失败",
+						ok ? "success" : "warning",
+					);
+			});
+		},
+		[novelId, updateEvent],
 	);
 
 	const toggleCharacter = useCallback((charId: string) => {
@@ -972,6 +1095,12 @@ ${eventsJson}`;
 
 	if (!show || !novelId) return null;
 
+	const previewReplacing = pendingGeneratedImage
+		? Boolean(storeEvents.find((e) => e.id === pendingGeneratedImage.eventId)?.image)
+		: false;
+	const previewRegenerating =
+		pendingGeneratedImage !== null && generatingImageEventId === pendingGeneratedImage.eventId;
+
 	return (<>
 		<Dialog
 			open={show && !!novelId && !minimized}
@@ -1200,7 +1329,7 @@ ${eventsJson}`;
 							{sortedEvents.length > 0 && (
 								<span className="event-list-hint">
 									{avatarConfigured
-										? "点击每条大事记的「生成配图」可生成事件插图（优先参考涉及角色的已生成头像）"
+										? "点击每条大事记的「生成配图」可生成事件插图（多角色时可选择参考头像，生成后可确认保存或清除）"
 										: "请先在 设置 → 角色头像 中配置图片服务，即可为每条大事记生成配图"}
 								</span>
 							)}
@@ -1228,7 +1357,62 @@ ${eventsJson}`;
 										<div className="event-item-header">
 											<div className="event-item-order">{idx + 1}</div>
 											<div className="event-item-title">{evt.title}</div>
-											<div className="event-item-actions">
+										</div>
+										<div className="event-item-body">
+											{evt.image && (
+												<div className="event-item-image-wrap">
+													<img
+														className="event-item-image"
+														src={evt.image}
+														alt={`${evt.title} 配图`}
+														loading="lazy"
+													/>
+												</div>
+											)}
+											<div className="event-item-content">
+												<div className="event-item-meta">
+													{evt.chapter && (
+														<span className="event-item-chapter">
+															{(() => {
+																// 优先使用拆分的 volume 字段（卷·章），否则回退旧格式
+																if (evt.volume) {
+																	return `${evt.volume}·${evt.chapter}`;
+																}
+																if (evt.chapter.includes("·")) {
+																	return evt.chapter;
+																}
+																const volume = getVolumeForChapter(evt.chapter);
+																return volume
+																	? `${volume}·${evt.chapter}`
+																	: evt.chapter;
+															})()}
+														</span>
+													)}
+													{evt.timeInfo && (
+														<span className="event-item-time-info">{evt.timeInfo}</span>
+													)}
+												</div>
+												{evt.description && (
+													<div className="event-item-desc">{evt.description}</div>
+												)}
+												{evt.involvedCharacterIds.length > 0 && (
+													<div className="event-item-characters">
+														{evt.involvedCharacterIds.map((cid) => {
+															const ch = characters.find((c) => c.id === cid);
+															return ch ? (
+																<span key={cid} className="event-item-character-tag">
+																	{ch.name}
+																</span>
+															) : null;
+														})}
+													</div>
+												)}
+											</div>
+										</div>
+
+										{/* 卡片底部操作栏：事件配图、编辑、删除 */}
+										<div className="event-item-footer">
+											<div className="event-item-footer-main">
 												{/* 事件配图按钮使用可见文字标签，避免纯图标难以发现 */}
 												<Button
 													size="sm"
@@ -1266,6 +1450,19 @@ ${eventsJson}`;
 																: "生成配图"}
 													</span>
 												</Button>
+												{evt.image && (
+													<Button
+														size="sm"
+														variant="secondary"
+														onClick={() => setShowClearImageConfirm(evt.id)}
+														disabled={editingId !== null || generatingImageEventId !== null}
+													>
+														<Icons.x size={14} />
+														<span>清除配图</span>
+													</Button>
+												)}
+											</div>
+											<div className="event-item-footer-actions">
 												<IconButton
 													size="sm"
 													label="编辑"
@@ -1285,54 +1482,30 @@ ${eventsJson}`;
 												</IconButton>
 											</div>
 										</div>
-										<div className="event-item-body">
-											{evt.image && (
-												<img
-													className="event-item-image"
-													src={evt.image}
-													alt={`${evt.title} 配图`}
-													loading="lazy"
-												/>
-											)}
-											<div className="event-item-meta">
-												{evt.chapter && (
-													<span className="event-item-chapter">
-														{(() => {
-															// 优先使用拆分的 volume 字段（卷·章），否则回退旧格式
-															if (evt.volume) {
-																return `${evt.volume}·${evt.chapter}`;
-															}
-															if (evt.chapter.includes("·")) {
-																return evt.chapter;
-															}
-															const volume = getVolumeForChapter(evt.chapter);
-															return volume 
-																? `${volume}·${evt.chapter}`
-																: evt.chapter;
-														})()}
-													</span>
-												)}
-												{evt.timeInfo && (
-													<span className="event-item-time-info">{evt.timeInfo}</span>
-												)}
-											</div>
-											{evt.description && (
-												<div className="event-item-desc">{evt.description}</div>
-											)}
-											{evt.involvedCharacterIds.length > 0 && (
-												<div className="event-item-characters">
-													{evt.involvedCharacterIds.map((cid) => {
-														const ch = characters.find((c) => c.id === cid);
-														return ch ? (
-															<span key={cid} className="event-item-character-tag">
-																{ch.name}
-															</span>
-														) : null;
-													})}
-												</div>
-											)}
-										</div>
 
+										{showClearImageConfirm === evt.id && (
+											<div className="event-delete-confirm">
+												<span className="event-delete-confirm-text">
+													确定清除「{evt.title}」的配图？清除后无法恢复。
+												</span>
+												<div className="event-delete-confirm-actions">
+													<Button
+														size="sm"
+														variant="secondary"
+														onClick={() => setShowClearImageConfirm(null)}
+													>
+														取消
+													</Button>
+													<Button
+														size="sm"
+														variant="danger"
+														onClick={() => handleClearEventImage(evt.id)}
+													>
+														清除
+													</Button>
+												</div>
+											</div>
+										)}
 										{/* 删除确认 */}
 										{showDeleteConfirm === evt.id && (
 											<div className="event-delete-confirm">
@@ -1368,6 +1541,131 @@ ${eventsJson}`;
 						))}
 					</div>
 
+			<Dialog
+				open={pendingEventImage !== null}
+				onClose={handleCancelReferencePick}
+				title="选择配图参考角色"
+				icon={<Icons.sparkle size={16} />}
+				size="md"
+				footer={
+					<>
+						<Button variant="secondary" onClick={handleCancelReferencePick}>
+							取消
+						</Button>
+						<Button
+							variant="primary"
+							onClick={handleConfirmReferencePick}
+							disabled={!selectedReferenceCharacterId}
+						>
+							<Icons.sparkle size={14} />
+							<span>确认并生成</span>
+						</Button>
+					</>
+				}
+			>
+				{pendingEventImage && (
+					<div className="event-ref-picker">
+						<p className="event-ref-picker-desc">
+							该大事记涉及多个角色，请选择一位作为图生图参考图（提交前会压缩至 512px）；其余角色将以文字描述补充进提示词协助生成。
+						</p>
+						<div className="event-ref-picker-list" role="radiogroup" aria-label="选择参考角色">
+							{pendingEventImage.candidates.map(({ character, image }) => {
+								const selected = character.id === selectedReferenceCharacterId;
+								const meta = [character.identity, character.age].filter(Boolean).join(" · ");
+								return (
+									<button
+										key={character.id}
+										type="button"
+										role="radio"
+										aria-checked={selected}
+										className="event-ref-picker-item"
+										onClick={() => setSelectedReferenceCharacterId(character.id)}
+									>
+										<img
+											className="event-ref-picker-avatar"
+											src={image}
+											alt={character.name}
+										/>
+										<span className="event-ref-picker-info">
+											<span className="event-ref-picker-name">{character.name}</span>
+											{meta && <span className="event-ref-picker-meta">{meta}</span>}
+										</span>
+										{selected && (
+											<Icons.check size={16} className="event-ref-picker-check" />
+										)}
+									</button>
+								);
+							})}
+						</div>
+						<div className="event-ref-picker-extra">
+							<span>将以提示词补充的其余角色：</span>
+							{pendingEventImage.involved
+								.filter((c) => c.id !== selectedReferenceCharacterId)
+								.map((c) => (
+									<span key={c.id} className="event-ref-picker-tag">
+										{c.name}
+									</span>
+								))}
+						</div>
+					</div>
+				)}
+			</Dialog>
+			<Dialog
+				open={pendingGeneratedImage !== null}
+				onClose={handleDiscardGeneratedImage}
+				title="确认保存事件配图"
+				icon={<Icons.sparkle size={16} />}
+				size="lg"
+				footer={
+					<>
+						<Button
+							variant="secondary"
+							onClick={handleDiscardGeneratedImage}
+							disabled={previewRegenerating}
+						>
+							放弃
+						</Button>
+						<Button
+							variant="secondary"
+							onClick={handleRegeneratePreviewImage}
+							disabled={previewRegenerating}
+						>
+							{previewRegenerating ? (
+								<Icons.loader2 size={14} className="animate-spin" />
+							) : (
+								<Icons.refresh size={14} />
+							)}
+							<span>{previewRegenerating ? "生成中…" : "重新生成"}</span>
+						</Button>
+						<Button
+							variant="primary"
+							onClick={handleSaveGeneratedImage}
+							disabled={previewRegenerating}
+						>
+							<Icons.check size={14} />
+							<span>{previewReplacing ? "保存并替换" : "保存并使用"}</span>
+						</Button>
+					</>
+				}
+			>
+				{pendingGeneratedImage && (
+					<div className="event-image-preview">
+						<img
+							className="event-image-preview-img"
+							src={pendingGeneratedImage.dataUrl}
+							alt="生成的配图预览"
+						/>
+						<p className="event-image-preview-desc">
+							{previewReplacing
+								? "保存后将替换该大事记当前的配图；放弃则保留原配图。"
+								: "保存后将在该大事记中展示；放弃则不会写入。"}
+							{pendingGeneratedImage.referenceUsed
+								? " 本次已参考所选角色图片。"
+								: " 本次未使用角色参考图。"}
+						</p>
+					</div>
+				)}
+			</Dialog>
 			<ConfirmModal
 				show={showRegenerateConfirm}
 				title="重新生成大事记"

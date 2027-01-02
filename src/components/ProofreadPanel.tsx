@@ -6,6 +6,7 @@ import { useNovelStore } from "../stores/novelStore";
 import { useProofreadStore, proofreadResultKey } from "../stores/proofreadStore";
 import { useTtsStore } from "../stores/ttsStore";
 import { useAIConfigStore } from "../stores/aiConfigStore";
+import { useLocalModelStore } from "../stores/localModelStore";
 import { useAICheck } from "../hooks/useAICheck";
 import { locateTextWithFallback } from "../utils/proofreadPipeline";
 import { findWhitespaceInsensitive } from "../utils/textSearch";
@@ -17,7 +18,6 @@ import { IgnoredWordsManager } from "./IgnoredWordsManager";
 import { ProofreadQueuePanel } from "./ProofreadQueuePanel";
 import { PeakHourBanner } from "./PeakHourBanner";
 import { useUIStore } from "../stores/uiStore";
-import { useProofreadMetaStore } from "../stores/proofreadMetaStore";
 import {
 	buildProofreadReport,
 	renderReportMarkdown,
@@ -32,6 +32,7 @@ import {
 } from "../utils/proofreadSnapshot";
 import { logger } from "../utils/logger";
 import { registerBackHandler } from "../utils/mobileBack";
+import { resolveModelProfile } from "../utils/modelProfile";
 
 import type { ToastMessage } from "./Toast";
 import type { CheckGranularity, ProofreadError, ParagraphResult } from "../types";
@@ -53,6 +54,8 @@ const ANIM_NEW_MS = 1200;
 
 export function ProofreadPanel() {
 	const aiConfig = useAIConfigStore((s) => s.aiConfig);
+	const localModelConfig = useAIConfigStore((s) => s.localModelConfig);
+	const builtinState = useLocalModelStore((s) => s.builtin);
 	const chapters = useNovelStore((s) => s.chapters);
 	const currentNovelId = useNovelStore((s) => s.currentNovelId);
 	const currentChapterIndex = useNovelStore((s) => s.currentChapterIndex);
@@ -105,6 +108,42 @@ export function ProofreadPanel() {
 		);
 	}, [results, currentNovelId]);
 
+	/** 工具条显示的当前生效模型（本地内置/本地服务模式不读取云端 aiConfig.model） */
+	const activeModel = useMemo(() => {
+		if (localModelConfig.enabled && localModelConfig.modelSource === "local-builtin") {
+			const allModels = [
+				...builtinState.presetModels,
+				...builtinState.downloadedModels,
+				...builtinState.importedModels,
+			];
+			const loaded = builtinState.loadedModelId
+				? allModels.find((m) => m.id === builtinState.loadedModelId)
+				: undefined;
+			const label = loaded?.name || loaded?.filename || builtinState.loadedModelId || "内置模型（未加载）";
+			const engineText = builtinState.engineReady ? "Rust 原生推理" : "Rust 原生推理（引擎不可用）";
+			const typeText = resolveModelProfile(localModelConfig).typeLabel;
+			return {
+				label,
+				isLocal: true,
+				title: `当前模型：${label}\n模型类型：${typeText}\n模型来源：内置模型\n推理引擎：${engineText}`,
+			};
+		}
+		if (localModelConfig.enabled && localModelConfig.modelSource === "local-external") {
+			const label = localModelConfig.externalModel || "未选择本地模型";
+			const typeText = resolveModelProfile(localModelConfig).typeLabel;
+			return {
+				label,
+				isLocal: true,
+				title: `当前模型：${label}\n模型类型：${typeText}\n模型来源：本地服务\n服务地址：${localModelConfig.externalEndpoint}`,
+			};
+		}
+		return {
+			label: aiConfig.model || "未配置模型",
+			isLocal: false,
+			title: `当前模型：${aiConfig.model}\n模型类型：通用模型\n接口：${aiConfig.baseURL}`,
+		};
+	}, [aiConfig.baseURL, aiConfig.model, builtinState, localModelConfig]);
+
 	// Android 返回键：关闭校对页的浮层
 	useEffect(() => {
 		return registerBackHandler(() => {
@@ -138,17 +177,6 @@ export function ProofreadPanel() {
 	const totalLines = chapter
 		? getNonEmptyParagraphs(chapter.content).length
 		: 0;
-	
-	// 计算已检测完成的段落数
-	const checkedLines = useMemo(() => {
-		return chapterResults.filter((r) => r.status === "done" || r.status === "error").length;
-	}, [chapterResults]);
-
-	// 计算进度百分比
-	const progressPercent = useMemo(() => {
-		if (totalLines === 0) return 0;
-		return Math.round((checkedLines / totalLines) * 100);
-	}, [checkedLines, totalLines]);
 
 	// 建立过滤后索引到原始索引的映射
 	const paragraphIndexMap = useMemo(() => {
@@ -194,6 +222,17 @@ export function ProofreadPanel() {
 		});
 	}, [chapter, chapterResults, paragraphIndexMap]);
 
+	// 只统计非空显示段落，避免空行占位结果把进度算到超过 100%
+	const checkedLines = useMemo(() => {
+		return displayResults.filter((r) => r.status === "done" || r.status === "error").length;
+	}, [displayResults]);
+
+	// 计算进度百分比
+	const progressPercent = useMemo(() => {
+		if (totalLines === 0) return 0;
+		return Math.round((checkedLines / totalLines) * 100);
+	}, [checkedLines, totalLines]);
+
 	// 切换章节时，自动把段落列表以"待校对"状态渲染出来（如果没有已有结果）
 	const lastChapterIdRef = useRef<number | null>(null);
 	useEffect(() => {
@@ -203,20 +242,8 @@ export function ProofreadPanel() {
 		}
 		if (lastChapterIdRef.current === chapter.id) return;
 		lastChapterIdRef.current = chapter.id;
-		// 切换章节时重置起始行；若存在未完成的校对进度，恢复到上次中断位置
-		const progress = currentNovelId
-			? useProofreadMetaStore.getState().getProofreadProgress(currentNovelId, chapter.id)
-			: undefined;
-		if (
-			progress &&
-			!progress.completed &&
-			progress.lastParagraphIndex >= 0 &&
-			progress.lastParagraphIndex < paragraphIndexMap.length
-		) {
-			setStartLine(paragraphIndexMap[progress.lastParagraphIndex]);
-		} else {
-			setStartLine(null);
-		}
+		// 切换章节时重置起始行，续校位置在点击「开始校对」时按已有结果推断
+		setStartLine(null);
 		// 如果该章节还没有校对结果，初始化为待校对列表（过滤掉空段落）
 		const existing = useProofreadStore.getState().results[proofreadResultKey(currentNovelId, chapter.id)];
 		if (!existing || existing.length === 0) {
@@ -238,17 +265,34 @@ export function ProofreadPanel() {
 		// 将原始索引转换为过滤后索引
 		const filteredStartLine = startLine !== null ? paragraphIndexMap.indexOf(startLine) : -1;
 		let actualStartLine = filteredStartLine >= 0 ? filteredStartLine : 0;
-		// 起始行未手动指定时，尝试从上次中断的校对进度继续
-		if (filteredStartLine < 0 && currentNovelId && chapter) {
-			const progress = useProofreadMetaStore.getState().getProofreadProgress(currentNovelId, chapter.id);
-			if (
-				progress &&
-				!progress.completed &&
-				progress.lastParagraphIndex >= 0 &&
-				progress.lastParagraphIndex < paragraphIndexMap.length
-			) {
-				actualStartLine = progress.lastParagraphIndex + 1;
-				addToast("info", `已从上次中断位置（第 ${paragraphIndexMap[progress.lastParagraphIndex] + 1} 段）继续检测`);
+		// 未手动指定起始行时，根据当前章节已有结果从首个未完成段落续校：
+		// 异常退出后已检出的段落保持不变，避免点击开始校对时整章重跑并丢失已有错误
+		if (filteredStartLine < 0 && chapter) {
+			const existingResults =
+				useProofreadStore.getState().results[proofreadResultKey(currentNovelId, chapter.id)] ?? [];
+			const resultByIndex = new Map(existingResults.map((r) => [r.paragraphIndex, r]));
+			const paragraphs = getNonEmptyParagraphs(chapter.content);
+			let firstIncomplete = -1;
+			let hasCompletedBefore = false;
+			for (let i = 0; i < paragraphs.length; i++) {
+				const originalIndex = paragraphIndexMap[i];
+				const prev = resultByIndex.get(originalIndex);
+				const isComplete =
+					!!prev &&
+					prev.originalText === paragraphs[i] &&
+					(prev.status === "done" || prev.status === "error");
+				if (!isComplete) {
+					firstIncomplete = i;
+					break;
+				}
+				hasCompletedBefore = true;
+			}
+			if (hasCompletedBefore && firstIncomplete > 0) {
+				actualStartLine = firstIncomplete;
+				addToast(
+					"info",
+					`已从上次中断位置（第 ${paragraphIndexMap[firstIncomplete] + 1} 段）继续检测`,
+				);
 			}
 		}
 		logger.proofread(`handleStartCheck 开始检测: granularity=${granularity}, startLine(原始)=${startLine ?? 0}, filteredStartLine=${actualStartLine}, totalLines=${totalLines}`);
@@ -910,11 +954,12 @@ export function ProofreadPanel() {
 		);
 	}
 
-	const normalErrors = chapterResults.reduce(
+	// 统计口径与显示段落保持一致，避免空行/历史残留结果产生虚高问题数
+	const normalErrors = displayResults.reduce(
 		(sum, r) => sum + r.errors.length,
 		0,
 	);
-	const remainingNormalErrors = chapterResults.reduce(
+	const remainingNormalErrors = displayResults.reduce(
 		(sum, r) =>
 			sum + r.errors.filter((e) => !e.applied && !e.skipped).length,
 		0,
@@ -926,7 +971,7 @@ export function ProofreadPanel() {
 
 	return (
 		<div className="proof-panel notranslate" translate="no">
-			<PeakHourBanner baseURL={aiConfig.baseURL} model={aiConfig.model} />
+			<PeakHourBanner baseURL={activeModel.isLocal ? "" : aiConfig.baseURL} model={aiConfig.model} />
 
 			{/* 顶部工具条：范围 / 起始 / 模型 / 统计 / 开始取消 */}
 			<div className="proof-bar">
@@ -949,10 +994,10 @@ export function ProofreadPanel() {
 					<span className="proof-bar-spacer" />
 					<span
 						className="proof-bar-model"
-						title={`当前模型：${aiConfig.model}\n接口：${aiConfig.baseURL}`}
+						title={activeModel.title}
 					>
 						<Icons.brain size={12} />
-						<span className="truncate">{aiConfig.model || "未配置模型"}</span>
+						<span className="truncate">{activeModel.label}</span>
 					</span>
 					<IconButton size="sm" label="返回顶部" onClick={handleScrollToTop}>
 						<Icons.chevronUp size={15} />

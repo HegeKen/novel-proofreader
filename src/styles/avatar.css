@@ -313,6 +313,11 @@
 	word-break: break-word;
 }
 
+.cover-prompt-actions {
+	display: flex;
+	justify-content: flex-end;
+}
+
 .avatar-gen-endpoint {
 	margin: 0;
 	font-family: var(--font-mono);
@@ -349,6 +354,17 @@
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
 	gap: var(--sp-4);
+}
+
+.cfg-avatar-nightmare-model-row {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+}
+
+.cfg-avatar-nightmare-model-row .ui-select {
+	flex: 1;
+	min-width: 0;
 }
 
 /* 头像导入裁切弹窗 */

@@ -7,7 +7,7 @@ import { writeTextFile, writeFile, exists, readTextFile, mkdir, readDir, remove,
 import { logger } from './logger';
 
 function isTauri(): boolean {
-	return typeof window !== 'undefined' && '__TAURI__' in window;
+	return isTauriRuntime();
 }
 
 /** 判断当前是否为 Tauri 运行时（v2 注入 __TAURI_INTERNALS__） */
